@@ -205,7 +205,7 @@ export function App() {
           <button type="button" className={flyout === "media" ? "active" : ""} onClick={() => setFlyout(flyout === "media" ? null : "media")} title="Media library" aria-label="Media library">🖼️<span className="rail-label">Media</span></button>
           <button type="button" className={flyout === "templates" ? "active" : ""} onClick={() => setFlyout(flyout === "templates" ? null : "templates")} title="Templates" aria-label="Templates">📐<span className="rail-label">Templates</span></button>
           <button type="button" className={flyout === "script" ? "active" : ""} onClick={() => setFlyout(flyout === "script" ? null : "script")} title="Script import" aria-label="Script import">📜<span className="rail-label">Script</span></button>
-          <button type="button" className={flyout === "captions" ? "active" : ""} onClick={() => setFlyout(flyout === "captions" ? null : "captions")} title="Captions" aria-label="CC Captions">CC<span className="rail-label">Captions</span></button>
+          <button type="button" className={flyout === "captions" ? "active" : ""} onClick={() => setFlyout(flyout === "captions" ? null : "captions")} title="Captions">CC<span className="rail-label">Captions</span></button>
           <button type="button" className={flyout === "rigging" ? "active" : ""} onClick={() => setFlyout(flyout === "rigging" ? null : "rigging")} title="Custom character rigging" aria-label="Custom character rigging">🧍<span className="rail-label">Rigging</span></button>
         </nav>
         {flyout && (

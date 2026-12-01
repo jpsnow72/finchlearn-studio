@@ -151,7 +151,16 @@ describe("studio editor round 7 fixes (issues #218, #221, #143)", () => {
       fileURLToPath(new URL("../App.tsx", import.meta.url)),
       "utf8",
     );
-    expect(app).toContain('aria-label="CC Captions"');
+    // The name comes from the button content itself (the CC glyph plus
+    // the Captions rail label). An aria-label override in either word
+    // order failed the axe label-content-name-mismatch check in the
+    // 2026-12-01 promotion verify (issue #523), because the visible
+    // text nodes are extracted without a joining space.
+    expect(app).toContain(
+      "title=\"Captions\">CC<span className=\"rail-label\">Captions</span>",
+    );
+    expect(app).not.toContain("aria-label=\"Captions CC\"");
+    expect(app).not.toContain("aria-label=\"CC Captions\"");
   });
 });
 
