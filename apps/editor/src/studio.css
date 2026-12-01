@@ -187,7 +187,7 @@ input[type="range"] { accent-color: var(--accent); }
 .scene-item.active { border-color: var(--accent2); }
 .scene-card { min-width: 0; }
 .scene-select {
-  width: 100%; display: flex; align-items: center; gap: 8px;
+  width: 100%; min-height: 44px; display: flex; align-items: center; gap: 8px;
   background: transparent; border: none; padding: 8px 10px; text-align: left;
 }
 .scene-num {
@@ -200,10 +200,14 @@ input[type="range"] { accent-color: var(--accent); }
 .scene-name-input { width: 100%; padding: 2px 4px; }
 .scene-meta { font-size: 12px; color: var(--muted); }
 .scene-actions { display: flex; gap: 4px; padding: 0 8px 8px; }
-.scene-actions button { padding: 3px 8px; }
+/* Scene action targets (#516, SC 2.5.8): the icon-only reorder,
+   duplicate, and delete actions get at least 24x24 CSS px hit bounds;
+   the strip layout allows 36px, so that is the floor here, with the
+   scene select row itself at a 44px touch height. */
+.scene-actions button { padding: 6px 8px; min-width: 36px; min-height: 36px; }
 .scene-seam { flex: 0 0 112px; display: flex; align-items: center; }
 .scene-seam label { display: flex; align-items: center; gap: 4px; color: var(--muted); }
-.scene-seam select { width: 88px; padding: 4px; }
+.scene-seam select { width: 88px; padding: 4px; min-height: 36px; }
 
 /* Props */
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; font-size: 13px; }
@@ -293,9 +297,19 @@ input[type="range"] { accent-color: var(--accent); }
 .timeline-lane-name { position: absolute; inset: 0 auto 0 0; width: 70px; display: flex; align-items: center; padding-left: 4px; color: var(--muted); font-size: 11px; }
 .timeline-lane-track { position: absolute; inset: 0 0 0 70px; background: var(--bg); }
 .timeline-clip { position: absolute; top: 4px; bottom: 4px; z-index: 1; display: flex; align-items: center; min-width: 10px; overflow: hidden; border: 1px solid var(--accent2); border-radius: 5px; background: var(--bg3); cursor: pointer; }
-.timeline-clip.selected { border-color: var(--accent); background: var(--accent2); }
+/* Selected clip state (#519): selection is never carried by color
+   alone; the selected clip also gains an outline and a bold label
+   with a check marker in the label text itself. */
+.timeline-clip.selected { border-color: var(--accent); background: var(--accent2); outline: 2px solid var(--accent); outline-offset: -2px; }
+.timeline-clip.selected .timeline-clip-label { font-weight: 700; }
 .timeline-clip-label { overflow: hidden; padding: 0 8px; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
-.timeline-trim-handle { position: absolute; top: 0; bottom: 0; z-index: 2; width: 8px; padding: 0; border: 0; border-radius: 0; background: var(--accent); cursor: ew-resize; }
+/* Trim handle hit bounds (#516, SC 2.5.8): the visible bar stays 8px,
+   but the button hit area is 16px wide so the boundary target is not
+   a sub-minimum sliver; the bar is painted by the ::after strip. */
+.timeline-trim-handle { position: absolute; top: 0; bottom: 0; z-index: 2; width: 16px; min-height: 24px; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: ew-resize; }
+.timeline-trim-handle::after { content: ""; position: absolute; top: 0; bottom: 0; width: 8px; background: var(--accent); }
+.timeline-trim-handle.start::after { left: 0; }
+.timeline-trim-handle.end::after { right: 0; }
 .timeline-trim-handle.start { left: 0; }
 .timeline-trim-handle.end { right: 0; }
 .timeline-playhead { position: absolute; inset: 0 auto 0 0; z-index: 3; width: 2px; background: var(--danger); pointer-events: none; }
@@ -308,7 +322,13 @@ input[type="range"] { accent-color: var(--accent); }
    layout at all times, so the toggle only exists on narrow viewports
    (see the <=820px block at the end of this file). */
 .studio-panels-toggle { display: none; }
-.timeline-marker-chip { position: absolute; top: 6px; z-index: 1; transform: translateX(-50%); max-width: 110px; overflow: hidden; padding: 2px 7px; border-color: var(--accent2); border-radius: 20px; background: var(--bg3); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+/* Playhead and clip boundary fields (#519, SC 2.5.7): numeric time
+   fields and step controls sit beside the scrub slider and the clip
+   lanes, so no timeline value is reachable only by dragging. */
+.timeline-playhead-field, .clip-boundary-field { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.timeline-playhead-field input, .clip-boundary-field input { width: 76px; }
+.tl-scene:focus-visible, .scene-actions button:focus-visible, .timeline-clip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.timeline-marker-chip { position: absolute; top: 6px; z-index: 1; transform: translateX(-50%); max-width: 110px; min-height: 24px; overflow: hidden; padding: 2px 7px; border-color: var(--accent2); border-radius: 20px; background: var(--bg3); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .cue-points { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
 .cue-points-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cue-points-title { font-size: 12px; font-weight: 600; }

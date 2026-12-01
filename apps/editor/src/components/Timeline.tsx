@@ -7,6 +7,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { projectTimeline } from "@finch-studio/animation";
 import type { AudioObject } from "@finch-studio/core";
@@ -167,6 +168,87 @@ export function Timeline({
     selectClip(clipId);
   };
 
+  const seekBy = (deltaMs: number) => {
+    setPlaying(false);
+    setTMs(Math.max(0, Math.min(sceneDuration, local + deltaMs)));
+  };
+
+  const seekToSeconds = (value: string) => {
+    const seconds = Number(value);
+    if (!Number.isFinite(seconds)) return;
+    setPlaying(false);
+    setTMs(Math.max(0, Math.min(sceneDuration, seconds * 1000)));
+  };
+
+  const setClipBoundarySeconds = (
+    clipId: string,
+    edge: "start" | "duration",
+    value: string,
+  ) => {
+    const clip = clips.find((item) => item.id === clipId);
+    const seconds = Number(value);
+    if (!clip || !Number.isFinite(seconds)) return;
+    const range = timelineClipRange(clip, sceneDuration);
+    if (edge === "start") {
+      const startMs = Math.max(
+        0,
+        Math.min(seconds * 1000, range.startMs + range.durationMs - 100),
+      );
+      updateClip(clipId, {
+        startMs,
+        durationMs: range.startMs + range.durationMs - startMs,
+        trimEdge: "start",
+      });
+    } else {
+      const durationMs = Math.max(
+        100,
+        Math.min(sceneDuration - range.startMs, seconds * 1000),
+      );
+      updateClip(clipId, { durationMs, trimEdge: "end" });
+    }
+  };
+
+  const trimWithKeys = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    clipId: string,
+    edge: "start" | "end",
+  ) => {
+    const stepMs = event.shiftKey ? 1000 : 100;
+    let deltaMs = 0;
+    let absoluteMs: number | null = null;
+    if (event.key === "ArrowLeft") deltaMs = -stepMs;
+    else if (event.key === "ArrowRight") deltaMs = stepMs;
+    else if (event.key === "Home") absoluteMs = 0;
+    else if (event.key === "End") absoluteMs = sceneDuration;
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+    const clip = clips.find((item) => item.id === clipId);
+    if (!clip) return;
+    const range = timelineClipRange(clip, sceneDuration);
+    beginTimelineEdit();
+    if (edge === "start") {
+      const target = absoluteMs ?? range.startMs + deltaMs;
+      const startMs = Math.max(
+        0,
+        Math.min(target, range.startMs + range.durationMs - 100),
+      );
+      updateClip(clipId, {
+        startMs,
+        durationMs: range.startMs + range.durationMs - startMs,
+        trimEdge: "start",
+      });
+    } else {
+      const target = absoluteMs ?? range.startMs + range.durationMs + deltaMs;
+      const endMs = Math.max(
+        range.startMs + 100,
+        Math.min(sceneDuration, target),
+      );
+      updateClip(clipId, { durationMs: endMs - range.startMs, trimEdge: "end" });
+    }
+    endTimelineEdit();
+  };
+
   const changePlayhead = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (!gridRef.current) return;
     const bounds = gridRef.current.getBoundingClientRect();
@@ -255,6 +337,34 @@ export function Timeline({
           <span className="tl-time">
             {(local / 1000).toFixed(1)}s / {(sceneDuration / 1000).toFixed(1)}s
           </span>
+          <button
+            type="button"
+            onClick={(event) => seekBy(event.shiftKey ? -1000 : -100)}
+            aria-label="Step playhead back"
+            title="Step playhead back 0.1s (Shift: 1s)"
+          >
+            {"\u23EE"} Step back
+          </button>
+          <button
+            type="button"
+            onClick={(event) => seekBy(event.shiftKey ? 1000 : 100)}
+            aria-label="Step playhead forward"
+            title="Step playhead forward 0.1s (Shift: 1s)"
+          >
+            Step forward {"\u23ED"}
+          </button>
+          <label className="timeline-playhead-field">
+            Playhead (s)
+            <input
+              type="number"
+              min={0}
+              max={sceneDuration / 1000}
+              step={0.1}
+              value={Number((local / 1000).toFixed(2))}
+              onChange={(event) => seekToSeconds(event.target.value)}
+              aria-label="Playhead time in seconds"
+            />
+          </label>
         </div>
         <div className="timeline-tools">
           <button type="button" className={snapEnabled ? "active" : ""} onClick={toggleSnap}>
@@ -264,6 +374,38 @@ export function Timeline({
           <button type="button" onClick={() => rippleDeleteGap(local)}>Ripple delete gap</button>
           {selectedClip && (
             <>
+              <label className="clip-boundary-field">
+                Clip start (s)
+                <input
+                  type="number"
+                  min={0}
+                  max={sceneDuration / 1000}
+                  step={0.1}
+                  value={Number(
+                    (timelineClipRange(selectedClip, sceneDuration).startMs / 1000).toFixed(2),
+                  )}
+                  onChange={(event) =>
+                    setClipBoundarySeconds(selectedClip.id, "start", event.target.value)
+                  }
+                  aria-label="Selected clip start in seconds"
+                />
+              </label>
+              <label className="clip-boundary-field">
+                Clip duration (s)
+                <input
+                  type="number"
+                  min={0.1}
+                  max={sceneDuration / 1000}
+                  step={0.1}
+                  value={Number(
+                    (timelineClipRange(selectedClip, sceneDuration).durationMs / 1000).toFixed(2),
+                  )}
+                  onChange={(event) =>
+                    setClipBoundarySeconds(selectedClip.id, "duration", event.target.value)
+                  }
+                  aria-label="Selected clip duration in seconds"
+                />
+              </label>
               <label className="timeline-lane-select">
                 Track
                 <select
@@ -334,6 +476,17 @@ export function Timeline({
                           event.stopPropagation();
                           selectClip(clip.id);
                         }}
+                        role="button"
+                        tabIndex={0}
+                        aria-pressed={clip.id === selectedClipId}
+                        aria-label={`Clip ${clip.name ?? clip.type}${clip.id === selectedClipId ? ", selected" : ""}`}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            selectClip(clip.id);
+                          }
+                        }}
                         title={clip.name ?? clip.type}
                       >
                         <button
@@ -341,13 +494,15 @@ export function Timeline({
                           className="timeline-trim-handle start"
                           aria-label={`Trim start of ${clip.name ?? clip.type}`}
                           onMouseDown={(event) => beginTrim(event, clip.id, "start")}
+                          onKeyDown={(event) => trimWithKeys(event, clip.id, "start")}
                         />
-                        <span className="timeline-clip-label">{clip.name ?? clip.type}</span>
+                        <span className="timeline-clip-label">{clip.id === selectedClipId ? `\u2713 ${clip.name ?? clip.type}` : (clip.name ?? clip.type)}</span>
                         <button
                           type="button"
                           className="timeline-trim-handle end"
                           aria-label={`Trim end of ${clip.name ?? clip.type}`}
                           onMouseDown={(event) => beginTrim(event, clip.id, "end")}
+                          onKeyDown={(event) => trimWithKeys(event, clip.id, "end")}
                         />
                       </div>
                     );
