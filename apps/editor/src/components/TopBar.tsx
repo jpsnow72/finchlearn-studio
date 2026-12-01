@@ -49,6 +49,7 @@ export function TopBar() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [presetId, setPresetId] = useState<ExportPresetId>("lms");
   const [captionOutput, setCaptionOutput] = useState<CaptionOutput>("burn-in");
   const [progress, setProgress] = useState(0);
@@ -347,6 +348,14 @@ export function TopBar() {
       />
       {embedObjectId && <span className="embed-badge">Embedded in course</span>}
       <div className="topbar-actions">
+        <button
+          type="button"
+          onClick={() => setShortcutsOpen((open) => !open)}
+          aria-expanded={shortcutsOpen}
+          aria-controls="shortcuts-help"
+        >
+          Shortcuts
+        </button>
         <button type="button" onClick={undo} disabled={!canUndo} aria-label="Undo">
           Undo
         </button>
@@ -388,6 +397,19 @@ export function TopBar() {
           </button>
         )}
       </div>
+      {shortcutsOpen && (
+        <div className="shortcuts-help" id="shortcuts-help" role="region" aria-label="Keyboard shortcuts">
+          <strong>Keyboard shortcuts</strong>
+          <ul>
+            <li>J and L: shuttle playback backward and forward. K: pause.</li>
+            <li>Ctrl or Cmd+B: split the selected clip at the playhead.</li>
+            <li>S: toggle timeline snapping.</li>
+            <li>Shift+Backspace: ripple delete the gap at the playhead.</li>
+            <li>Timeline: use the Step back and Step forward buttons or the Playhead (s) field to move without dragging; clip start and duration fields and the trim handle arrow keys set clip boundaries.</li>
+            <li>Ctrl or Cmd+Z: undo. Ctrl or Cmd+Shift+Z: redo.</li>
+          </ul>
+        </div>
+      )}
       {status && <div className="topbar-status">{status}</div>}
       {dialogOpen && (
         <div className="export-overlay">

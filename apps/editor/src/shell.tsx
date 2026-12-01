@@ -463,7 +463,8 @@ export function FrontPage({
           <div className="shell-cards" data-strip-label="Continue editing projects">
             {projects.map((p) => (
               <div className="shell-card" key={p.id}>
-                <strong>{p.name}</strong>
+                <div className="shell-card-thumb" aria-hidden="true">{p.name.trim().charAt(0).toUpperCase() || "\u{1F3AC}"}</div>
+                <h3 className="shell-card-title">{p.name} <span className="sr-only">(edited {new Date(p.updatedAt).toLocaleDateString()})</span></h3>
                 <div className="shell-empty">Edited {new Date(p.updatedAt).toLocaleDateString()}</div>
                 <button
                   type="button"
@@ -476,7 +477,8 @@ export function FrontPage({
             ))}
             {cloudOnlyProjects.map((p) => (
               <div className="shell-card" key={p.id}>
-                <strong>{p.name}</strong>
+                <div className="shell-card-thumb" aria-hidden="true">{p.name.trim().charAt(0).toUpperCase() || "\u{1F3AC}"}</div>
+                <h3 className="shell-card-title">{p.name} <span className="sr-only">(cloud project, saved {new Date(p.updatedAt).toLocaleDateString()})</span></h3>
                 <div className="shell-empty">
                   ☁ Cloud · Saved {new Date(p.updatedAt).toLocaleDateString()}
                 </div>
@@ -521,7 +523,8 @@ export function FrontPage({
           <div className="shell-cards" data-strip-label="Recent exports">
             {exportsList.map((e) => (
               <div className="shell-card" key={e.id}>
-                <strong>{e.name}</strong>
+                <div className="shell-card-thumb" aria-hidden="true">{e.name.trim().charAt(0).toUpperCase() || "\u{1F3AC}"}</div>
+                <h3 className="shell-card-title">{e.name} <span className="sr-only">(export, saved {new Date(e.savedAt).toLocaleDateString()})</span></h3>
                 <div className="shell-empty">Saved {new Date(e.savedAt).toLocaleDateString()}</div>
                 {e.downloadUrl && (
                   <a

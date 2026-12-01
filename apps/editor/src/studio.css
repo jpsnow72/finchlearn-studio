@@ -61,7 +61,7 @@ input[type="range"] { accent-color: var(--accent); }
 
 /* Top bar */
 .topbar {
-  display: flex; align-items: center; gap: 12px;
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
   padding: 10px 16px;
   background: var(--bg2);
   border-bottom: 1px solid var(--line);
@@ -80,6 +80,8 @@ input[type="range"] { accent-color: var(--accent); }
 }
 .topbar-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 .topbar-status { font-size: 12px; color: var(--muted); }
+.shortcuts-help { flex: 1 1 100%; padding: 10px 16px; background: var(--bg2); border-bottom: 1px solid var(--line); font-size: 13px; }
+.shortcuts-help ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .export-overlay {
   position: fixed; inset: 0; z-index: 20;
   display: flex; align-items: center; justify-content: center;
@@ -426,14 +428,30 @@ input[type="range"] { accent-color: var(--accent); }
 .shell-cta.secondary { background: #fff; color: #111; }
 .shell-lane { margin-top: 36px; }
 .shell-lane h2 { font-size: 20px; margin: 0 0 12px; }
-.shell-cards { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px; }
+.shell-cards { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x proximity; }
 /* The card surface is white, so its text cannot inherit the dark theme's
    --text (#e8eaf0 on #fff was 1.2:1, issues #159/#170/#177): bind it to the
    theme's near-black token --bg (#14161c on #fff is 18.08:1). */
-.shell-card { min-width: 200px; max-width: 200px; border: 1px solid #e4e4e7; border-radius: 10px; padding: 16px; background: #fff; color: var(--bg); }
+/* Workspace cards (#521, #522): soft elevation instead of the harsh
+   dated border-only treatment, snap alignment in the strip, a
+   thumbnail block per card, and a real heading per card. */
+.shell-card { min-width: 200px; max-width: 200px; border: 1px solid #e4e4e7; border-radius: 10px; padding: 16px; background: #fff; color: var(--bg); box-shadow: 0 1px 3px rgba(16, 24, 40, 0.08); scroll-snap-align: start; }
+.shell-card-thumb { height: 72px; border-radius: 8px; background: linear-gradient(135deg, #dbeafe, #e0e7ff); color: #1e3a5f; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 700; margin-bottom: 10px; }
+.shell-card-title { font-size: 15px; margin: 0 0 4px; overflow-wrap: break-word; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+/* Workspace card strips (#515, #522): at and below 1024px the strip
+   becomes a responsive multi-row grid, so no card is ever clipped
+   offscreen without an affordance and older projects stay
+   discoverable in the page flow. */
+@media (max-width: 1024px) {
+  .shell-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); overflow-x: visible; scroll-snap-type: none; }
+  .shell-card { min-width: 0; max-width: none; }
+}
 .shell-card button { margin-top: 10px; padding: 6px 12px; border-radius: 6px; border: 1px solid #111; background: #111; color: #fff; cursor: pointer; }
 .shell-empty { color: var(--muted); font-size: 14px; }
-.shell-card .shell-empty { color: #71717a; }
+/* Card metadata (#522): #52525b on the white card is about 7.9:1,
+   comfortably past AA, where #71717a sat near the floor. */
+.shell-card .shell-empty { color: #52525b; }
 
 /* Wiring batch panels (media, audio, library) */
 .media-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
@@ -496,7 +514,11 @@ input[type="range"] { accent-color: var(--accent); }
 
 /* Left icon rail + flyout (Figma direction: matches the FinchLearn editor rail) */
 .studio-rail { display: flex; flex-direction: column; gap: 6px; width: 52px; flex: none; align-items: stretch; }
-.studio-rail button { height: 44px; font-size: 19px; border-radius: 10px; border: 1px solid var(--line, #333); background: transparent; cursor: pointer; }
+/* Rail buttons (#518, #519): every category button carries a visible
+   text label under its glyph, so the category navigation never relies
+   on emoji alone. */
+.studio-rail button { min-height: 44px; font-size: 19px; border-radius: 10px; border: 1px solid var(--line, #333); background: transparent; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 6px 2px; }
+.rail-label { font-size: 10px; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .studio-rail button.active { outline: 2px solid var(--accent, #6c4ab0); }
 .studio-flyout { width: 264px; flex: none; }
 .captions-panel { overflow-y: auto; }
@@ -599,7 +621,7 @@ input[type="range"] { accent-color: var(--accent); }
   .studio-rail { flex-direction: row; width: auto; overflow-x: auto; }
   .studio-panels-toggle { display: block; margin: 10px 12px 0; min-height: 44px; }
   .studio-main:not(.panels-open) .studio-rail, .studio-main:not(.panels-open) .studio-flyout { display: none; }
-  .studio-rail button { flex: none; width: 44px; }
+  .studio-rail button { flex: none; width: 58px; }
   .studio-left, .studio-right, .studio-flyout {
     width: auto; flex: none; overflow-y: visible;
   }

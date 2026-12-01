@@ -47,6 +47,14 @@ export function CaptionsPanel() {
           <option value="bottom">Bottom</option>
         </select>
       </label>
+      <div className="sub-title">Caption files (SRT and VTT)</div>
+      <p className="muted small">
+        Captions are edited here from your narration lines. To download an
+        SRT or VTT caption file, open Export in the top bar and choose the
+        SRT or VTT sidecar under Captions. Caption file import is not
+        built yet; pasted transcript text goes in through Dialogue and
+        Script import.
+      </p>
       <div className="sub-title">Caption list</div>
       {cues.length === 0 ? (
         <p className="muted small">Add narration in Dialogue to create captions.</p>
