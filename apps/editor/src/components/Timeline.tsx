@@ -340,7 +340,7 @@ export function Timeline({
           <button
             type="button"
             onClick={(event) => seekBy(event.shiftKey ? -1000 : -100)}
-            aria-label="Step playhead back"
+            aria-label="Step back playhead"
             title="Step playhead back 0.1s (Shift: 1s)"
           >
             {"\u23EE"} Step back
@@ -348,7 +348,7 @@ export function Timeline({
           <button
             type="button"
             onClick={(event) => seekBy(event.shiftKey ? 1000 : 100)}
-            aria-label="Step playhead forward"
+            aria-label="Step forward playhead"
             title="Step playhead forward 0.1s (Shift: 1s)"
           >
             Step forward {"\u23ED"}

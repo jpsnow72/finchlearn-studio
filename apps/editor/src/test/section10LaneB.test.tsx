@@ -43,7 +43,7 @@ describe("section 10 lane B: playhead and clip keyboard controls (#519)", () => 
       );
     });
     const forward = [...container.querySelectorAll("button")].find(
-      (b) => b.getAttribute("aria-label") === "Step playhead forward",
+      (b) => b.getAttribute("aria-label") === "Step forward playhead",
     );
     act(() => forward?.click());
     expect(seeks.at(-1)).toBe(1100);
