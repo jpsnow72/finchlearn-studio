@@ -300,6 +300,14 @@ input[type="range"] { accent-color: var(--accent); }
 .timeline-trim-handle.end { right: 0; }
 .timeline-playhead { position: absolute; inset: 0 auto 0 0; z-index: 3; width: 2px; background: var(--danger); pointer-events: none; }
 .tl-time { font-size: 12px; color: var(--muted); white-space: nowrap; }
+/* Cue hint text (#514): the type hint is prose, not a time readout, so
+   inside the wrapping cue points head it wraps onto multiple lines
+   instead of overflowing its container and clipping at 375px. */
+.cue-points-head .tl-time { white-space: normal; overflow-wrap: break-word; flex: 1 1 220px; min-width: 0; }
+/* Editor panels toggle (#512): desktop keeps the rail and flyout in
+   layout at all times, so the toggle only exists on narrow viewports
+   (see the <=820px block at the end of this file). */
+.studio-panels-toggle { display: none; }
 .timeline-marker-chip { position: absolute; top: 6px; z-index: 1; transform: translateX(-50%); max-width: 110px; overflow: hidden; padding: 2px 7px; border-color: var(--accent2); border-radius: 20px; background: var(--bg3); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .cue-points { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
 .cue-points-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -523,6 +531,24 @@ input[type="range"] { accent-color: var(--accent); }
 .landing-footer { margin-top: 48px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
 .shell-signin { display: flex; gap: 8px; }
 
+/* Tablet widths (#513, #520, and the #448 defect family): at 1024px
+   the 290px inspector column sat beside a centre column squeezed by
+   the rail and flyout, and the geometry audit measured timeline scene
+   buttons painted over inspector effect cards by 51 to 82 percent.
+   Between 821px and 1180px the inspector reflows in layout as a
+   full-width row under the stage and timeline instead: every panel
+   stays in normal flow, nothing is layered over the timeline, and
+   z-index over interactive timeline controls is never used. */
+@media (max-width: 1180px) and (min-width: 821px) {
+  .studio-main { flex-wrap: wrap; overflow-y: auto; }
+  .studio-center { flex: 1 1 520px; min-width: 0; }
+  .studio-right {
+    order: 3; flex: 1 1 100%; width: auto;
+    max-height: none; overflow-y: visible; overflow-x: clip;
+  }
+  .effect-cards { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+}
+
 /* Narrow viewports (issues #132, #138, #162): the desktop editor row is
    rail 52px + flyout 264px + properties 290px of fixed columns before the
    centre column gets any room, which at 375px pushed the document to
@@ -542,16 +568,17 @@ input[type="range"] { accent-color: var(--accent); }
   .topbar-status { flex-basis: 100%; }
   .scene-strip-header { flex-wrap: wrap; }
   .scene-strip-header .add-scene { margin-left: 0; }
-  /* Scene strip (issues #162, #132, #173): a horizontal scroller always
-     leaves one card straddling the strip's right edge, which at 375px
-     painted that card 126px past the viewport edge, clipped mid-item.
-     On narrow viewports the strip wraps instead: every card and seam
-     sits fully inside the container and the strip grows downward. */
-  .scene-list { flex-wrap: wrap; overflow-x: visible; max-height: 38vh; overflow-y: auto; }
-  .scene-item { flex: 1 1 140px; }
-  .scene-seam { flex: 1 1 100px; }
+  /* Scene strip (#512, superseding the #162 wrap): at 375px the strip
+     is a horizontal scroller in normal flow above the canvas, with
+     snap points so a card never rests clipped mid-item, and the strip
+     scrolls inside itself so the document never scrolls sideways. */
+  .scene-list { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; max-height: none; scroll-snap-type: x proximity; }
+  .scene-item { flex: 0 0 190px; scroll-snap-align: start; }
+  .scene-seam { flex: 0 0 112px; }
   .studio-main { flex-direction: column; overflow-y: auto; overflow-x: clip; }
   .studio-rail { flex-direction: row; width: auto; overflow-x: auto; }
+  .studio-panels-toggle { display: block; margin: 10px 12px 0; min-height: 44px; }
+  .studio-main:not(.panels-open) .studio-rail, .studio-main:not(.panels-open) .studio-flyout { display: none; }
   .studio-rail button { flex: none; width: 44px; }
   .studio-left, .studio-right, .studio-flyout {
     width: auto; flex: none; overflow-y: visible;

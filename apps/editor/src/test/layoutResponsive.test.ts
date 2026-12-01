@@ -78,11 +78,12 @@ describe("studio editor scene strip overflow (issues #162, #132, #171, #173, #17
     expect(desktop).toContain(".scene-item { flex: 0 0 190px;");
   });
 
-  it("wraps scene cards on narrow viewports instead of clipping one mid-item", () => {
+  it("scrolls scene cards horizontally on narrow viewports with snap points (#512)", () => {
     const block = narrowBlock();
-    expect(block).toContain(".scene-list { flex-wrap: wrap; overflow-x: visible;");
-    expect(block).toContain(".scene-item { flex: 1 1 140px; }");
-    expect(block).toContain(".scene-seam { flex: 1 1 100px; }");
+    expect(block).toContain(".scene-list { flex-wrap: nowrap; overflow-x: auto;");
+    expect(block).toContain("scroll-snap-type: x proximity;");
+    expect(block).toContain(".scene-item { flex: 0 0 190px; scroll-snap-align: start; }");
+    expect(block).toContain(".scene-seam { flex: 0 0 112px; }");
   });
 });
 
@@ -101,7 +102,9 @@ describe("studio editor round 7 fixes (issues #218, #221, #143)", () => {
 
   it("bounds the narrow scene strip and properties column so the stage is not pushed down (#221)", () => {
     const block = narrowBlock();
-    expect(block).toContain("max-height: 38vh; overflow-y: auto;");
+    // #512 supersedes the 38vh wrap bound: the strip is now a one-row
+    // horizontal scroller, so its height is bounded by the row itself.
+    expect(block).toContain("overflow-x: auto; overflow-y: hidden; max-height: none;");
     expect(block).toContain(".studio-right { max-height: 60vh; overflow-y: auto; }");
   });
 

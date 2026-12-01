@@ -48,6 +48,7 @@ export function App() {
   const redo = useStudioStore((s) => s.redo);
 
   const [pathEdit, setPathEdit] = useState(false);
+  const [panelsOpen, setPanelsOpen] = useState(false);
   const [flyout, setFlyout] = useState<"characters" | "media" | "templates" | "script" | "captions" | "rigging" | null>("characters");
   const clock = useSceneClock(scene?.durationMs ?? 5000, { loop: true });
   const dialogueRef = useRef(new DialoguePlayer({ provider: narrationTts }));
@@ -189,7 +190,16 @@ export function App() {
         </div>
       )}
       <SceneManager />
-      <div className="studio-main">
+      <button
+        type="button"
+        className="studio-panels-toggle"
+        aria-expanded={panelsOpen}
+        aria-controls="studio-main-region"
+        onClick={() => setPanelsOpen((open) => !open)}
+      >
+        Editor panels
+      </button>
+      <div className={`studio-main${panelsOpen ? " panels-open" : ""}`} id="studio-main-region">
         <nav className="studio-rail" aria-label="Editor panels">
           <button type="button" className={flyout === "characters" ? "active" : ""} onClick={() => setFlyout(flyout === "characters" ? null : "characters")} title="Characters and objects" aria-label="Characters and objects">🧑</button>
           <button type="button" className={flyout === "media" ? "active" : ""} onClick={() => setFlyout(flyout === "media" ? null : "media")} title="Media library" aria-label="Media library">🖼️</button>
