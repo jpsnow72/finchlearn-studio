@@ -1,19 +1,14 @@
 /**
- * FilmCraftStudioFrame (issue #526): the FilmCraft studio-next
- * workspace as a parallel surface. Screen 3 of the approved Stage 1
+ * FilmCraftStudioFrame (issues #526 and #527): the FilmCraft studio-next
+ * workspace as a parallel surface. Screen 3 + Screen 3 copy (node 20-2)
+ * and Screen 6 FilmCraft Advanced Editor (node 19-2) of the approved
  * Figma (FinchLearn-Studio file, page "Studio-Next (FilmCraft NLE)").
  *
- * Layout: FinchMediaSourceRail on the left, the CraftHostIframe
- * Viewport hosting the FilmCraft WASM build in the center top with
- * PreviewStage as the program monitor beside it, InspectorPanel on
- * the right, and the 4-track TimelineArea along the bottom.
- *
- * This surface is parallel: it mounts only from the studio-next
- * route in shell.tsx, and the existing Studio editor (App.tsx) is
- * untouched. Save and export go through the bridge save messages and
- * the Export button, both writing the dual-artifact layout to the
- * shared library through the injected writer port; with no writer
- * configured the surface says so instead of faking a save.
+ * Simple and Advanced views share ONE live NleState, ONE unlimited undo
+ * history, and ONE shared media library with no export, download, or
+ * conversion step between them. Save and export write the dual-artifact
+ * layout (delivery.*, source.*, captions.vtt, metadata.json) to the
+ * shared library through the injected writer port.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MediaAsset } from "@finch-studio/media";
@@ -23,6 +18,9 @@ import {
   insertForAsset,
 } from "./CraftHostIframeViewport";
 import { InspectorPanel, PreviewStage, TimelineArea } from "./NlePanels";
+import { SimpleAdvancedModeSwitch } from "./SimpleAdvancedModeSwitch";
+import { FilmCraftAdvancedEditor } from "./FilmCraftAdvancedEditor";
+import type { DemoManipulationOverlay } from "./FilmCraftAdvancedTimeline";
 import {
   DEFAULT_FILMCRAFT_FRAME_BASE,
   type FilmCraftBridge,
@@ -39,11 +37,23 @@ import {
   emptyNleState,
   setClipVolume,
   splitClipAt,
-  timelineDurationMs,
   trackEndMs,
   trimClip,
   type NleState,
 } from "../studio-next/nleState";
+import {
+  DEMO_ADVANCED_ASSETS,
+  commitNleHistory,
+  createDemoAdvancedState,
+  createNleHistory,
+  hasAdvancedEdits,
+  historyStepCount,
+  redoNleHistory,
+  replaceNlePresent,
+  serializeNleProject,
+  undoNleHistory,
+  type NleHistoryState,
+} from "../studio-next/nleAdvanced";
 import {
   buildProducedAssetMetadata,
   classifySavedFile,
@@ -61,12 +71,39 @@ export interface FilmCraftStudioFrameProps {
   ownerId?: string;
   frameBase?: string;
   hostOrigin?: string;
+  /** Optional starting editor mode (defaults to Simple; reads ?mode=advanced). */
+  initialMode?: "simple" | "advanced";
+  /** Optional pre-seeded shared NLE state. */
+  initialState?: NleState;
+  /** Explicit theme override (defaults to dark, or ?theme=light). */
+  theme?: "dark" | "light";
+  /** Optional timeline manipulation showcase overlay for visual verification. */
+  demoOverlay?: DemoManipulationOverlay | null;
   /** Fired when an export lands in the shared library, so the host
    * can refresh its library views without a reload. */
   onExported?: ((assetId: string) => void) | undefined;
 }
 
 let exportSeq = 0;
+
+function readSearchParams(): URLSearchParams | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return new URLSearchParams(window.location.search);
+  } catch {
+    return null;
+  }
+}
+
+const DEMO_TIMELINE_OVERLAY: DemoManipulationOverlay = {
+  midDragClipId: "demo-v2-overlay",
+  midDragDeltaMs: 7400,
+  midDragSnapLabel: "M2",
+  rippleTrimDeltaMs: 800,
+  showRazorCallout: true,
+  snapGuideMs: 22000,
+  snapGuideMarkerLabel: "M2",
+};
 
 export function FilmCraftStudioFrame({
   libraryClient = null,
@@ -75,17 +112,79 @@ export function FilmCraftStudioFrame({
   ownerId = "local-user",
   frameBase = DEFAULT_FILMCRAFT_FRAME_BASE,
   hostOrigin,
+  initialMode,
+  initialState,
+  theme,
+  demoOverlay,
   onExported,
 }: FilmCraftStudioFrameProps) {
-  const [libraryItems, setLibraryItems] = useState<MediaAsset[]>(localLibraryItems);
+  const params = readSearchParams();
+  const demoParam = params?.get("demo");
+  const isDemoAdvanced = demoParam === "advanced" || demoParam === "advanced-states";
+  const isDemoResting = demoParam === "advanced-resting";
+  const isDemoSimpleEntry = demoParam === "simple-entry";
+
+  const resolvedInitialMode: "simple" | "advanced" =
+    initialMode ??
+    (params?.get("mode") === "advanced" || isDemoAdvanced || isDemoResting
+      ? "advanced"
+      : "simple");
+
+  const resolvedTheme: "dark" | "light" =
+    theme ??
+    (params?.get("theme") === "light"
+      ? "light"
+      : params?.get("theme") === "dark"
+        ? "dark"
+        : typeof window !== "undefined" &&
+            typeof window.matchMedia === "function" &&
+            window.matchMedia("(prefers-color-scheme: light)").matches
+          ? "light"
+          : "dark");
+
+  const resolvedDemoOverlay: DemoManipulationOverlay | null =
+    demoOverlay !== undefined
+      ? demoOverlay
+      : isDemoAdvanced
+        ? DEMO_TIMELINE_OVERLAY
+        : null;
+
+  const seededLocalItems =
+    localLibraryItems.length > 0
+      ? localLibraryItems
+      : isDemoAdvanced || isDemoResting || isDemoSimpleEntry
+        ? DEMO_ADVANCED_ASSETS
+        : localLibraryItems;
+
+  const [mode, setMode] = useState<"simple" | "advanced">(resolvedInitialMode);
+  const [libraryItems, setLibraryItems] = useState<MediaAsset[]>(seededLocalItems);
   const [listingSource, setListingSource] = useState<"server" | "local">("local");
   const [source, setSource] = useState<SharedLibrarySource>("user");
-  const [nle, setNle] = useState<NleState>(() => ({
-    ...emptyNleState(),
-    captions: [
-      { id: "cue-1", startMs: 0, endMs: 2500, text: "Welcome to the lesson." },
-    ],
-  }));
+
+  const [history, setHistory] = useState<NleHistoryState>(() => {
+    if (initialState) return createNleHistory(initialState);
+    if (isDemoAdvanced || isDemoResting || isDemoSimpleEntry) {
+      return createNleHistory(createDemoAdvancedState());
+    }
+    return createNleHistory({
+      ...emptyNleState(),
+      captions: [
+        { id: "cue-1", startMs: 0, endMs: 2500, text: "Welcome to the lesson." },
+      ],
+    });
+  });
+
+  const nle = history.present;
+
+  const commitNle = useCallback((updater: (current: NleState) => NleState) => {
+    setHistory((prev) => commitNleHistory(prev, updater(prev.present)));
+    setDirty(true);
+  }, []);
+
+  const updateEphemeralNle = useCallback((updater: (current: NleState) => NleState) => {
+    setHistory((prev) => replaceNlePresent(prev, updater(prev.present)));
+  }, []);
+
   const [playing, setPlaying] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [note, setNote] = useState("");
@@ -95,7 +194,7 @@ export function FilmCraftStudioFrame({
 
   useEffect(() => {
     let live = true;
-    void listSharedLibrary(libraryClient, localLibraryItems).then((listing) => {
+    void listSharedLibrary(libraryClient, seededLocalItems).then((listing) => {
       if (!live) return;
       setLibraryItems(listing.items);
       setListingSource(listing.source);
@@ -109,25 +208,34 @@ export function FilmCraftStudioFrame({
 
   const insertAsset = useCallback(
     (asset: MediaAsset) => {
-      setNle((current) => {
-        const clip = clipFromAsset(asset, trackEndMs(current, asset.kind === "audio" ? "a1" : "v1"));
+      commitNle((current) => {
+        const clip = clipFromAsset(
+          asset,
+          trackEndMs(current, asset.kind === "audio" ? "a1" : "v1"),
+        );
         return addClip(current, clip);
       });
       bridgeRef.current?.insertAsset(insertForAsset(asset));
-      setDirty(true);
     },
-    [],
+    [commitNle],
   );
 
   const uploadFiles = useCallback(
-    async (files: File[]) => {
+    async (files: File[]): Promise<MediaAsset[]> => {
       if (!libraryClient) {
+        setNote("Sign in to upload to the shared library.");
         throw new Error("sign in to upload to the shared library.");
       }
+      const added: MediaAsset[] = [];
       for (const file of files) {
         const asset = await libraryClient.upload(file);
-        setLibraryItems((current) => [asset, ...current.filter((item) => item.id !== asset.id)]);
+        added.push(asset);
+        setLibraryItems((current) => [
+          asset,
+          ...current.filter((item) => item.id !== asset.id),
+        ]);
       }
+      return added;
     },
     [libraryClient],
   );
@@ -152,12 +260,13 @@ export function FilmCraftStudioFrame({
     }
     exportSeq += 1;
     const assetId = `filmcraft-export-${exportSeq}`;
-    const durationMs = timelineDurationMs(nle);
+    const serialized = serializeNleProject(nle);
+    const durationMs = serialized.durationMs;
     const hasCaptions = nle.captions.length > 0;
     const metadata = buildProducedAssetMetadata({
       ownerId,
       assetId,
-      name: "FilmCraft export",
+      name: serialized.projectName || "FilmCraft export",
       deliveryExt: "mp4",
       sourceExt: "fcproj",
       hasCaptions,
@@ -168,7 +277,7 @@ export function FilmCraftStudioFrame({
         metadata,
         delivery: new Blob([`filmcraft delivery ${assetId}`], { type: "video/mp4" }),
         deliveryContentType: "video/mp4",
-        source: new Blob([JSON.stringify({ clips: nle.clips })], {
+        source: new Blob([JSON.stringify(serialized)], {
           type: "application/octet-stream",
         }),
         captionsVtt: hasCaptions ? captionsToVtt(nle.captions) : undefined,
@@ -181,19 +290,81 @@ export function FilmCraftStudioFrame({
     }
   }, [artifactWriter, nle, onExported, ownerId]);
 
+  const handleModeChange = useCallback((nextMode: "simple" | "advanced") => {
+    setMode(nextMode);
+    bridgeRef.current?.setMode(nextMode);
+  }, []);
+
+  if (mode === "advanced") {
+    return (
+      <FilmCraftAdvancedEditor
+        state={nle}
+        historySteps={
+          isDemoAdvanced && historyStepCount(history) === 0
+            ? 42
+            : historyStepCount(history)
+        }
+        canUndo={history.past.length > 0}
+        canRedo={history.future.length > 0}
+        onCommitState={commitNle}
+        onEphemeralState={updateEphemeralNle}
+        onUndo={() => setHistory((prev) => undoNleHistory(prev))}
+        onRedo={() => setHistory((prev) => redoNleHistory(prev))}
+        libraryItems={libraryItems}
+        listingSource={listingSource}
+        activeSource={source}
+        onSourceChange={setSource}
+        onUploadFiles={uploadFiles}
+        frameBase={frameBase}
+        hostOrigin={resolvedHostOrigin}
+        dirty={dirty}
+        note={note}
+        onBridgeSave={handleBridgeSave}
+        onDirtyChange={setDirty}
+        onBridgeReady={(bridge) => {
+          bridgeRef.current = bridge;
+        }}
+        onBackToSimple={() => handleModeChange("simple")}
+        onExport={() => void exportToLibrary()}
+        theme={resolvedTheme}
+        demoOverlay={resolvedDemoOverlay}
+      />
+    );
+  }
+
+  const advancedPreserved = hasAdvancedEdits(nle);
+
   return (
     <main
       className="filmcraft-studio-frame"
+      data-theme={resolvedTheme}
       data-testid="filmcraft-studio-frame"
       aria-label="FilmCraft studio-next workspace"
     >
       <header className="filmcraft-frame-head">
-        <h1>FilmCraft</h1>
-        <span className="muted">studio-next</span>
-        {dirty && <span className="filmcraft-dirty">Unsaved changes</span>}
-        <button type="button" onClick={() => void exportToLibrary()}>
-          Export to library
-        </button>
+        <div className="filmcraft-frame-head-left">
+          <h1>FilmCraft</h1>
+          <span className="muted">studio-next</span>
+          {dirty && <span className="filmcraft-dirty">Unsaved changes</span>}
+          {advancedPreserved && (
+            <span
+              className="filmcraft-advanced-preserved"
+              data-testid="advanced-edits-preserved-badge"
+            >
+              Advanced edits preserved
+            </span>
+          )}
+        </div>
+        <SimpleAdvancedModeSwitch
+          mode="simple"
+          onModeChange={handleModeChange}
+          forceTooltip={isDemoSimpleEntry}
+        />
+        <div className="filmcraft-frame-head-right">
+          <button type="button" onClick={() => void exportToLibrary()}>
+            Export to library
+          </button>
+        </div>
       </header>
       <div className="filmcraft-frame-main">
         <FinchMediaSourceRail
@@ -201,7 +372,9 @@ export function FilmCraftStudioFrame({
           activeSource={source}
           onSourceChange={setSource}
           onInsertAsset={insertAsset}
-          onUploadFiles={uploadFiles}
+          onUploadFiles={async (files) => {
+            await uploadFiles(files);
+          }}
           listingSource={listingSource}
         />
         <div className="filmcraft-frame-center">
@@ -219,19 +392,19 @@ export function FilmCraftStudioFrame({
             state={nle}
             playing={playing}
             onTogglePlay={() => setPlaying((value) => !value)}
-            onSeek={(ms) => setNle((current) => ({ ...current, playheadMs: ms }))}
+            onSeek={(ms) => updateEphemeralNle((current) => ({ ...current, playheadMs: ms }))}
           />
         </div>
         <InspectorPanel
           state={nle}
           onTrim={(clipId, edge, toMs) =>
-            setNle((current) => trimClip(current, clipId, edge, toMs))
+            commitNle((current) => trimClip(current, clipId, edge, toMs))
           }
           onVolume={(clipId, volume) =>
-            setNle((current) => setClipVolume(current, clipId, volume))
+            commitNle((current) => setClipVolume(current, clipId, volume))
           }
           onCaptionText={(cueId, text) =>
-            setNle((current) => ({
+            commitNle((current) => ({
               ...current,
               captions: current.captions.map((cue) =>
                 cue.id === cueId ? { ...cue, text } : cue,
@@ -244,20 +417,19 @@ export function FilmCraftStudioFrame({
         state={nle}
         libraryItems={libraryItems}
         onSelectClip={(clipId) =>
-          setNle((current) => ({ ...current, selectedClipId: clipId }))
+          updateEphemeralNle((current) => ({ ...current, selectedClipId: clipId }))
         }
         onDropAsset={(asset, atMs) => {
-          setNle((current) => addClip(current, clipFromAsset(asset, atMs)));
-          setDirty(true);
+          commitNle((current) => addClip(current, clipFromAsset(asset, atMs)));
         }}
         onSplitAtPlayhead={() =>
-          setNle((current) =>
+          commitNle((current) =>
             current.selectedClipId
               ? splitClipAt(current, current.selectedClipId, current.playheadMs)
               : current,
           )
         }
-        onSeek={(ms) => setNle((current) => ({ ...current, playheadMs: ms }))}
+        onSeek={(ms) => updateEphemeralNle((current) => ({ ...current, playheadMs: ms }))}
       />
       <div aria-live="polite">{note && <p className="muted">{note}</p>}</div>
     </main>

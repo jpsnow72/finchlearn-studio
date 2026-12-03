@@ -1,0 +1,913 @@
+/**
+ * FilmCraftAdvancedTimeline (issue #527): the full NLE Multi-Track Timeline
+ * matching Figma node 19:335 (TimelineToolbar, TimelineRulerAndMarkers,
+ * TimelineManipulationStates, and ManipulationStatesLegend).
+ *
+ * Interactive timeline manipulation states:
+ * - Multi-track clip drag with Ghost Origin dashed placeholder, drag delta
+ *   arrow, elevated mid-drag clip (2px #2563EB), and Magnetic Snap Guide
+ * - Active Ripple / Roll / Slip / Slide / Rate Stretch trim handles (amber
+ *   #FBBF24 grip bars + live delta callout pill)
+ * - Razor / Add Edit cut line (coral #F87171 across V1+A1 + scissors callout)
+ * - Magnetic Snap Guide line (cyan #38BDF8 + ruler SNAP pill + guide callout)
+ * - Linked Selection (V1+A1 badges on track headers and linked clips)
+ * - Per-track Sync Locks and visibility toggles across 3 Video + 2 Audio tracks
+ * - Nested sequence compound clips (double-click or click Open to step inside)
+ * - Direct drag-drop from SharedMediaBrowser or OS files onto any track lane
+ */
+import { useMemo, useRef, useState } from "react";
+import type { MediaAsset } from "@finch-studio/media";
+import {
+  LIBRARY_ASSET_DRAG_TYPE,
+  parseLibraryAssetDragData,
+} from "../studio-next/sharedLibrary";
+import {
+  formatTimecodeCs,
+  formatTimecodeTenths,
+  getActiveClips,
+  getActiveNestedSequence,
+  getEffectiveSelectedIds,
+  isLinkedSelectionOn,
+  isSnappingOn,
+  isTrackHidden,
+  isTrackSyncLocked,
+  snapTimeMs,
+  type NleToolMode,
+  type NleTrimMode,
+  type SnapTarget,
+} from "../studio-next/nleAdvanced";
+import {
+  ADVANCED_NLE_TRACKS,
+  timelineDurationMs,
+  type NleClip,
+  type NleState,
+  type NleTrackId,
+} from "../studio-next/nleState";
+
+export interface DemoManipulationOverlay {
+  /** Show the Figma 19-2 mid-drag ghost + delta arrow on V2. */
+  midDragClipId?: string;
+  midDragDeltaMs?: number;
+  midDragSnapLabel?: string;
+  /** Show active ripple trim callout on V1. */
+  rippleTrimDeltaMs?: number;
+  /** Show active razor split callout across V1+A1. */
+  showRazorCallout?: boolean;
+  /** Show active cyan magnetic snap guide at this timecode. */
+  snapGuideMs?: number;
+  snapGuideMarkerLabel?: string;
+}
+
+export interface FilmCraftAdvancedTimelineProps {
+  state: NleState;
+  libraryItems: MediaAsset[];
+  toolMode: NleToolMode;
+  trimMode: NleTrimMode;
+  onToolModeChange: (tool: NleToolMode) => void;
+  onSelectClip: (clipId: string) => void;
+  onSeek: (ms: number) => void;
+  onMoveClip: (clipId: string, toStartMs: number, toTrackId?: NleTrackId) => void;
+  onTrimClip: (clipId: string, edge: "start" | "end", toMs: number) => void;
+  onSplitAt: (clipId: string, atMs: number) => void;
+  onAddMarker: () => void;
+  onToggleSnapping: () => void;
+  onToggleLinkedSelection: () => void;
+  onToggleSyncLock: (trackId: NleTrackId) => void;
+  onToggleTrackHidden: (trackId: NleTrackId) => void;
+  onDropLibraryAsset: (asset: MediaAsset, trackId: NleTrackId, atMs: number) => void;
+  onDropFilesOnTrack: (files: File[], trackId: NleTrackId, atMs: number) => void;
+  onOpenNestedSequence: (sequenceId: string) => void;
+  onExitNestedSequence: () => void;
+  onFitZoom: () => void;
+  demoOverlay?: DemoManipulationOverlay | null;
+}
+
+interface ActiveDragState {
+  clipId: string;
+  originStartMs: number;
+  originTrackId: NleTrackId;
+  currentStartMs: number;
+  currentTrackId: NleTrackId;
+  startClientX: number;
+  snapTarget: SnapTarget | null;
+}
+
+interface ActiveTrimState {
+  clipId: string;
+  edge: "start" | "end";
+  originEdgeMs: number;
+  currentEdgeMs: number;
+  startClientX: number;
+  snapTarget: SnapTarget | null;
+}
+
+function deterministicWaveform(seed: string, barCount: number): number[] {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const bars: number[] = [];
+  for (let i = 0; i < barCount; i += 1) {
+    const wave = Math.sin(i * 0.55 + (hash % 17)) * 0.5 + 0.5;
+    const detail = Math.cos(i * 1.15 + (hash % 7)) * 0.35 + 0.5;
+    bars.push(Math.round(4 + wave * detail * 11));
+  }
+  return bars;
+}
+
+const TRACK_HEADER_WIDTH = 228;
+
+export function FilmCraftAdvancedTimeline({
+  state,
+  libraryItems,
+  toolMode,
+  trimMode,
+  onToolModeChange,
+  onSelectClip,
+  onSeek,
+  onMoveClip,
+  onTrimClip,
+  onSplitAt,
+  onAddMarker,
+  onToggleSnapping,
+  onToggleLinkedSelection,
+  onToggleSyncLock,
+  onToggleTrackHidden,
+  onDropLibraryAsset,
+  onDropFilesOnTrack,
+  onOpenNestedSequence,
+  onExitNestedSequence,
+  onFitZoom,
+  demoOverlay = null,
+}: FilmCraftAdvancedTimelineProps) {
+  const [drag, setDrag] = useState<ActiveDragState | null>(null);
+  const [trimDrag, setTrimDrag] = useState<ActiveTrimState | null>(null);
+  const laneScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const activeNested = getActiveNestedSequence(state);
+  const activeClips = getActiveClips(state);
+  const totalDurationMs = activeNested
+    ? Math.max(15000, activeNested.durationMs + 5000)
+    : Math.max(45000, timelineDurationMs(state));
+  const pxPerSec = Math.max(10, state.pxPerSecond);
+  const msToPx = (ms: number) => (ms / 1000) * pxPerSec;
+  const pxToMs = (px: number) => Math.max(0, Math.round((px / pxPerSec) * 1000));
+
+  const timelineTrackWidth = Math.max(960, Math.ceil(msToPx(totalDurationMs)) + 60);
+  const selectedIds = useMemo(() => new Set(getEffectiveSelectedIds(state)), [state]);
+  const snappingOn = isSnappingOn(state);
+  const linkedOn = isLinkedSelectionOn(state);
+  const syncLocksActive = ADVANCED_NLE_TRACKS.some((t) => isTrackSyncLocked(state, t.id));
+
+  const tickMarks = useMemo(() => {
+    const totalSecs = Math.ceil(totalDurationMs / 1000);
+    const step = totalSecs > 90 ? 10 : 5;
+    const ticks: number[] = [];
+    for (let s = 0; s <= totalSecs; s += step) {
+      ticks.push(s * 1000);
+    }
+    return ticks;
+  }, [totalDurationMs]);
+
+  const activeSnapGuideMs =
+    drag?.snapTarget?.timeMs ?? trimDrag?.snapTarget?.timeMs ?? demoOverlay?.snapGuideMs ?? null;
+  const activeSnapLabel =
+    drag?.snapTarget?.label ??
+    trimDrag?.snapTarget?.label ??
+    demoOverlay?.snapGuideMarkerLabel ??
+    null;
+
+  const showRazorLine = toolMode === "razor" || demoOverlay?.showRazorCallout === true;
+  const playheadPx = msToPx(state.playheadMs);
+
+  const beginClipDrag = (event: React.PointerEvent, clip: NleClip) => {
+    if (toolMode === "razor") {
+      event.stopPropagation();
+      const lane = event.currentTarget.parentElement;
+      if (lane) {
+        const rect = lane.getBoundingClientRect();
+        const atMs = pxToMs(event.clientX - rect.left);
+        onSplitAt(clip.id, atMs);
+      } else {
+        onSplitAt(clip.id, state.playheadMs);
+      }
+      return;
+    }
+    event.stopPropagation();
+    onSelectClip(clip.id);
+    const startX = event.clientX;
+    const originStart = clip.startMs;
+    const originTrack = clip.trackId;
+    let latestStart = originStart;
+    let latestTrack = originTrack;
+    let moved = false;
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      const dx = moveEvent.clientX - startX;
+      if (!moved && Math.abs(dx) < 4) return;
+      moved = true;
+      const rawMs = Math.max(0, originStart + pxToMs(dx));
+      const { snappedMs, snapTarget } = snapTimeMs(state, rawMs, {
+        excludeClipIds: [clip.id],
+      });
+      latestStart = snappedMs;
+      setDrag({
+        clipId: clip.id,
+        originStartMs: originStart,
+        originTrackId: originTrack,
+        currentStartMs: snappedMs,
+        currentTrackId: latestTrack,
+        startClientX: startX,
+        snapTarget,
+      });
+    };
+
+    const handleUp = () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      if (moved && latestStart !== originStart) {
+        onMoveClip(clip.id, latestStart, latestTrack);
+      }
+      setDrag(null);
+    };
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+  };
+
+  const beginTrimDrag = (
+    event: React.PointerEvent,
+    clip: NleClip,
+    edge: "start" | "end",
+  ) => {
+    event.stopPropagation();
+    onSelectClip(clip.id);
+    const startX = event.clientX;
+    const originEdgeMs = edge === "start" ? clip.startMs : clip.startMs + clip.durationMs;
+    let latestEdgeMs = originEdgeMs;
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      const dx = moveEvent.clientX - startX;
+      const rawMs = Math.max(0, originEdgeMs + pxToMs(dx));
+      const { snappedMs, snapTarget } = snapTimeMs(state, rawMs, {
+        excludeClipIds: [clip.id],
+      });
+      latestEdgeMs = snappedMs;
+      setTrimDrag({
+        clipId: clip.id,
+        edge,
+        originEdgeMs,
+        currentEdgeMs: snappedMs,
+        startClientX: startX,
+        snapTarget,
+      });
+    };
+
+    const handleUp = () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      if (latestEdgeMs !== originEdgeMs) {
+        onTrimClip(clip.id, edge, latestEdgeMs);
+      }
+      setTrimDrag(null);
+    };
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+  };
+
+  const activeRippleClip = activeClips.find((c) => c.id === state.selectedClipId) ?? null;
+  const showRippleCallout =
+    trimDrag !== null ||
+    (toolMode === "ripple" && demoOverlay?.rippleTrimDeltaMs !== undefined && activeRippleClip !== null);
+
+  const rippleCalloutDeltaMs =
+    trimDrag !== null
+      ? trimDrag.currentEdgeMs - trimDrag.originEdgeMs
+      : demoOverlay?.rippleTrimDeltaMs ?? 0;
+
+  return (
+    <section
+      className="fc-adv-timeline"
+      data-testid="timeline-area"
+      aria-label="NLE multi-track timeline"
+    >
+      <div className="fc-timeline-toolbar">
+        <div className="fc-timeline-toolbar-left">
+          <span className="fc-timeline-heading">
+            {activeNested ? `Nested: ${activeNested.name}` : "NLE Multi-Track Timeline"}
+          </span>
+          <span className="fc-mono-meta">{formatTimecodeCs(totalDurationMs)}</span>
+
+          {activeNested && (
+            <button
+              type="button"
+              className="fc-tool-pill is-linked"
+              onClick={onExitNestedSequence}
+            >
+              ← Main Sequence
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`fc-tool-pill${toolMode === "select" ? " is-selected" : ""}`}
+            aria-pressed={toolMode === "select"}
+            data-testid="tool-select-btn"
+            onClick={() => onToolModeChange("select")}
+          >
+            Select (V)
+          </button>
+
+          <button
+            type="button"
+            className={`fc-tool-pill fc-tool-ripple${toolMode === "ripple" || demoOverlay?.rippleTrimDeltaMs !== undefined ? " is-active" : ""}`}
+            aria-pressed={toolMode === "ripple"}
+            data-testid="tool-ripple-btn"
+            onClick={() => onToolModeChange("ripple")}
+          >
+            Ripple Trim (B)
+          </button>
+
+          <button
+            type="button"
+            className={`fc-tool-pill fc-tool-razor${toolMode === "razor" || demoOverlay?.showRazorCallout ? " is-active" : ""}`}
+            aria-pressed={toolMode === "razor"}
+            data-testid="tool-razor-btn"
+            onClick={() => {
+              if (toolMode === "razor" && state.selectedClipId) {
+                onSplitAt(state.selectedClipId, state.playheadMs);
+              } else {
+                onToolModeChange("razor");
+              }
+            }}
+          >
+            Razor / Split (C)
+          </button>
+
+          <button
+            type="button"
+            className="fc-tool-pill"
+            data-testid="tool-marker-btn"
+            onClick={onAddMarker}
+          >
+            Marker (M)
+          </button>
+
+          <button
+            type="button"
+            className={`fc-tool-pill fc-tool-snap${snappingOn ? " is-active" : ""}`}
+            aria-pressed={snappingOn}
+            data-testid="tool-snap-btn"
+            onClick={onToggleSnapping}
+          >
+            {snappingOn ? "Snap ON (S)" : "Snap OFF (S)"}
+          </button>
+
+          <button
+            type="button"
+            className={`fc-tool-pill fc-tool-linked${linkedOn ? " is-active" : ""}`}
+            aria-pressed={linkedOn}
+            data-testid="tool-linked-btn"
+            onClick={onToggleLinkedSelection}
+          >
+            {linkedOn ? "Linked V1+A1" : "Unlinked"}
+          </button>
+        </div>
+
+        <div className="fc-timeline-toolbar-right">
+          <span className="fc-mono-meta">
+            3 Video + 2 Audio Tracks · {syncLocksActive ? "Sync Locks Active" : "Sync Locks Off"}
+          </span>
+          <button
+            type="button"
+            className="fc-fit-btn"
+            onClick={onFitZoom}
+            aria-label="Fit timeline to viewport"
+          >
+            Fit
+          </button>
+        </div>
+      </div>
+
+      <div className="fc-timeline-scroll" ref={laneScrollRef}>
+        <div
+          className="fc-timeline-grid"
+          style={{ width: TRACK_HEADER_WIDTH + timelineTrackWidth }}
+        >
+          {/* Ruler row */}
+          <div className="fc-timeline-ruler-row">
+            <div className="fc-tracks-locks-head">TRACKS &amp; LOCKS</div>
+            <div className="fc-ruler-track">
+              <div
+                className="fc-ruler-scrub-hit"
+                role="slider"
+                tabIndex={0}
+                aria-label="Timeline playhead ruler"
+                aria-valuemin={0}
+                aria-valuemax={totalDurationMs}
+                aria-valuenow={state.playheadMs}
+                onClick={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  const raw = pxToMs(event.clientX - rect.left);
+                  const { snappedMs } = snapTimeMs(state, raw);
+                  onSeek(snappedMs);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowRight") {
+                    event.preventDefault();
+                    onSeek(Math.min(totalDurationMs, state.playheadMs + 500));
+                  } else if (event.key === "ArrowLeft") {
+                    event.preventDefault();
+                    onSeek(Math.max(0, state.playheadMs - 500));
+                  }
+                }}
+              />
+              {tickMarks.map((ms) => (
+                <div
+                  key={ms}
+                  className="fc-ruler-tick"
+                  style={{ left: msToPx(ms) }}
+                >
+                  <span>
+                    {String(Math.floor(ms / 60000)).padStart(2, "0")}:
+                    {String(Math.floor((ms % 60000) / 1000)).padStart(2, "0")}
+                  </span>
+                </div>
+              ))}
+
+              {(state.markers ?? []).map((marker) => {
+                const isSnappedMarker =
+                  activeSnapGuideMs !== null && Math.abs(marker.timeMs - activeSnapGuideMs) < 50;
+                return (
+                  <button
+                    key={marker.id}
+                    type="button"
+                    className={`fc-marker-pill${isSnappedMarker ? " is-snap" : ""}`}
+                    style={{ left: msToPx(marker.timeMs) }}
+                    data-testid={`marker-${marker.id}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSeek(marker.timeMs);
+                    }}
+                  >
+                    {isSnappedMarker
+                      ? `SNAP ${formatTimecodeCs(marker.timeMs)} · ${marker.label}`
+                      : marker.label}
+                  </button>
+                );
+              })}
+
+              <div
+                className={`fc-playhead-badge${showRazorLine ? " is-razor" : ""}`}
+                style={{ left: playheadPx }}
+                data-testid="timeline-playhead-badge"
+              >
+                {formatTimecodeCs(state.playheadMs)}
+              </div>
+            </div>
+          </div>
+
+          {/* Track lanes container */}
+          <div className="fc-tracks-canvas">
+            {/* Vertical grid lines */}
+            <div className="fc-tracks-gridlines" aria-hidden="true">
+              {tickMarks.map((ms) => (
+                <span key={ms} style={{ left: TRACK_HEADER_WIDTH + msToPx(ms) }} />
+              ))}
+            </div>
+
+            {ADVANCED_NLE_TRACKS.map((track) => {
+              const locked = isTrackSyncLocked(state, track.id);
+              const hidden = isTrackHidden(state, track.id);
+              const showLinkPill = track.id === "v1" || track.id === "a1";
+              const trackClips =
+                track.id === "v3"
+                  ? []
+                  : activeClips.filter((clip) => clip.trackId === track.id);
+
+              return (
+                <div
+                  key={track.id}
+                  className={`fc-track-row${hidden ? " is-muted-track" : ""}`}
+                  data-testid={`track-${track.id}`}
+                >
+                  <div className={`fc-track-header fc-accent-${track.accent ?? "indigo"}`}>
+                    <div className="fc-track-name">{track.label}</div>
+                    <div className="fc-track-controls">
+                      <button
+                        type="button"
+                        className={`fc-track-vis-btn${hidden ? " is-hidden" : ""}`}
+                        aria-label={`${hidden ? "Show" : "Hide"} ${track.label}`}
+                        aria-pressed={!hidden}
+                        onClick={() => onToggleTrackHidden(track.id)}
+                      >
+                        <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
+                          <path
+                            d="M1.2 6.5C2.3 4.3 4.2 3.2 6.5 3.2C8.8 3.2 10.7 4.3 11.8 6.5C10.7 8.7 8.8 9.8 6.5 9.8C4.2 9.8 2.3 8.7 1.2 6.5Z"
+                            stroke="currentColor"
+                            strokeWidth="1.2"
+                          />
+                          <circle cx="6.5" cy="6.5" r="1.5" stroke="currentColor" strokeWidth="1.2" />
+                        </svg>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`fc-sync-lock-btn${locked ? " is-locked" : ""}`}
+                        aria-pressed={locked}
+                        data-testid={`sync-lock-${track.id}`}
+                        onClick={() => onToggleSyncLock(track.id)}
+                      >
+                        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                          <rect x="2" y="4.5" width="6" height="4.2" rx="1" stroke="currentColor" strokeWidth="1.1" />
+                          <path d="M3.3 4.5V3.2C3.3 2.2 4.1 1.5 5 1.5C5.9 1.5 6.7 2.2 6.7 3.2V4.5" stroke="currentColor" strokeWidth="1.1" />
+                        </svg>
+                        <span>Sync Lock</span>
+                      </button>
+
+                      {showLinkPill && (
+                        <button
+                          type="button"
+                          className={`fc-linked-pill-btn${linkedOn ? " is-linked" : ""}`}
+                          aria-pressed={linkedOn}
+                          onClick={onToggleLinkedSelection}
+                        >
+                          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                            <path
+                              d="M4.2 6.2L5.8 4.6M3.5 4.8L2.5 5.8C1.9 6.4 1.9 7.3 2.5 7.9C3.1 8.5 4 8.5 4.6 7.9L5.6 6.9M6.5 5.2L7.5 4.2C8.1 3.6 8.1 2.7 7.5 2.1C6.9 1.5 6 1.5 5.4 2.1L4.4 3.1"
+                              stroke="currentColor"
+                              strokeWidth="1.1"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                          <span>Linked</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    className="fc-track-lane"
+                    onClick={(event) => {
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      const raw = pxToMs(event.clientX - rect.left);
+                      const { snappedMs } = snapTimeMs(state, raw);
+                      onSeek(snappedMs);
+                    }}
+                    onDragOver={(event) => {
+                      if (
+                        event.dataTransfer.types.includes(LIBRARY_ASSET_DRAG_TYPE) ||
+                        event.dataTransfer.types.includes("Files")
+                      ) {
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = "copy";
+                      }
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      const rawMs = pxToMs(event.clientX - rect.left);
+                      const { snappedMs } = snapTimeMs(state, rawMs);
+                      const asset = parseLibraryAssetDragData(
+                        event.dataTransfer.getData(LIBRARY_ASSET_DRAG_TYPE),
+                        libraryItems,
+                      );
+                      if (asset) {
+                        onDropLibraryAsset(asset, track.id, snappedMs);
+                        return;
+                      }
+                      const files = Array.from(event.dataTransfer.files ?? []);
+                      if (files.length > 0) {
+                        onDropFilesOnTrack(files, track.id, snappedMs);
+                      }
+                    }}
+                  >
+                    {/* V3 Captions / Text lane renders caption cues */}
+                    {track.id === "v3" &&
+                      !activeNested &&
+                      state.captions.map((cue) => {
+                        const left = msToPx(cue.startMs);
+                        const width = Math.max(40, msToPx(cue.endMs - cue.startMs));
+                        const snappedTag =
+                          activeSnapGuideMs !== null && Math.abs(cue.endMs - activeSnapGuideMs) < 50
+                            ? " (Snapped)"
+                            : "";
+                        return (
+                          <div
+                            key={cue.id}
+                            className="fc-clip fc-clip-v3"
+                            style={{ left, width }}
+                            data-testid={`caption-clip-${cue.id}`}
+                          >
+                            <div className="fc-clip-title">VTT: {cue.text}</div>
+                            <div className="fc-clip-sub">
+                              {formatTimecodeTenths(cue.startMs)} - {formatTimecodeTenths(cue.endMs)}
+                              {snappedTag}
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                    {/* Video / Audio / Nested clips */}
+                    {trackClips.map((clip) => {
+                      const isLiveDragging = drag?.clipId === clip.id;
+                      const isDemoDragging =
+                        !drag && demoOverlay?.midDragClipId === clip.id;
+                      const isDragging = isLiveDragging || isDemoDragging;
+
+                      const dragOriginMs = isLiveDragging
+                        ? drag.originStartMs
+                        : clip.startMs;
+                      const renderStartMs = isLiveDragging
+                        ? drag.currentStartMs
+                        : isDemoDragging
+                          ? clip.startMs + (demoOverlay?.midDragDeltaMs ?? 2400)
+                          : trimDrag?.clipId === clip.id && trimDrag.edge === "start"
+                            ? trimDrag.currentEdgeMs
+                            : clip.startMs;
+
+                      const renderDurationMs =
+                        trimDrag?.clipId === clip.id && trimDrag.edge === "end"
+                          ? Math.max(100, trimDrag.currentEdgeMs - clip.startMs)
+                          : trimDrag?.clipId === clip.id && trimDrag.edge === "start"
+                            ? Math.max(100, clip.startMs + clip.durationMs - trimDrag.currentEdgeMs)
+                            : clip.durationMs;
+
+                      const left = msToPx(renderStartMs);
+                      const width = Math.max(36, msToPx(renderDurationMs));
+                      const selected = selectedIds.has(clip.id);
+                      const isPrimarySelected = state.selectedClipId === clip.id;
+                      const isRippleActive =
+                        isPrimarySelected &&
+                        (toolMode === "ripple" ||
+                          trimDrag?.clipId === clip.id ||
+                          demoOverlay?.rippleTrimDeltaMs !== undefined);
+                      const showLinkedTag = linkedOn && Boolean(clip.linkGroupId) && selected;
+                      const isAudio = track.kind === "audio";
+                      const waveBars = isAudio
+                        ? deterministicWaveform(clip.id, Math.max(10, Math.floor((width - 16) / 6)))
+                        : [];
+                      const dragDeltaMs = renderStartMs - dragOriginMs;
+
+                      return (
+                        <div key={clip.id} className="fc-clip-fragment">
+                          {isDragging && (
+                            <>
+                              <div
+                                className="fc-clip-ghost-origin"
+                                data-testid={`clip-ghost-${clip.id}`}
+                                style={{ left: msToPx(dragOriginMs), width }}
+                              >
+                                <div className="fc-clip-title">
+                                  Ghost Origin ({formatTimecodeTenths(dragOriginMs)})
+                                </div>
+                                <div className="fc-clip-sub">Original slot before drag</div>
+                              </div>
+                              <div
+                                className="fc-drag-delta-arrow"
+                                aria-hidden="true"
+                                style={{
+                                  left: msToPx(dragOriginMs) + width - 4,
+                                  width: Math.max(22, left - (msToPx(dragOriginMs) + width - 4)),
+                                }}
+                              >
+                                <span className="fc-drag-delta-line" />
+                                <span className="fc-drag-delta-head">→</span>
+                              </div>
+                            </>
+                          )}
+
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            data-testid={`timeline-clip-${clip.id}`}
+                            aria-label={`${clip.name}, track ${track.id.toUpperCase()}, starts ${formatTimecodeTenths(renderStartMs)}, duration ${(renderDurationMs / 1000).toFixed(1)}s`}
+                            aria-pressed={selected}
+                            className={`fc-clip fc-clip-${track.id}${clip.kind === "nested" ? " is-nested" : ""}${selected ? " is-selected" : ""}${isRippleActive ? " is-ripple-active" : ""}${isDragging ? " is-mid-drag" : ""}`}
+                            style={{ left, width }}
+                            onPointerDown={(event) => beginClipDrag(event, clip)}
+                            onDoubleClick={(event) => {
+                              event.stopPropagation();
+                              if (clip.nestedSequenceId) {
+                                onOpenNestedSequence(clip.nestedSequenceId);
+                              }
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter") {
+                                event.preventDefault();
+                                if (clip.nestedSequenceId) {
+                                  onOpenNestedSequence(clip.nestedSequenceId);
+                                } else {
+                                  onSelectClip(clip.id);
+                                }
+                              } else if (event.key === "ArrowRight") {
+                                event.preventDefault();
+                                onMoveClip(clip.id, clip.startMs + 500);
+                              } else if (event.key === "ArrowLeft") {
+                                event.preventDefault();
+                                onMoveClip(clip.id, Math.max(0, clip.startMs - 500));
+                              }
+                            }}
+                          >
+                            <div className="fc-clip-top-row">
+                              <span className="fc-clip-title">
+                                {isDragging ? `${clip.name} (Mid-Drag)` : clip.name}
+                              </span>
+                              {clip.kind === "nested" && (
+                                <span className="fc-clip-nested-badge">NESTED</span>
+                              )}
+                              {showLinkedTag && (
+                                <span
+                                  className="fc-clip-linked-badge"
+                                  data-testid={`linked-badge-${clip.id}`}
+                                >
+                                  LINKED V1+A1
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="fc-clip-sub">
+                              {isDragging
+                                ? `Dragging ${dragDeltaMs >= 0 ? "+" : ""}${formatTimecodeTenths(Math.abs(dragDeltaMs))}${
+                                    (drag?.snapTarget?.label ?? demoOverlay?.midDragSnapLabel)
+                                      ? ` · Snapped ${drag?.snapTarget?.label ?? demoOverlay?.midDragSnapLabel}`
+                                      : ""
+                                  }`
+                                : isRippleActive
+                                  ? `${trimMode === "ripple" ? "Ripple" : trimMode} Trim Active`
+                                  : clip.audioNote
+                                    ? clip.audioNote
+                                    : `${formatTimecodeTenths(clip.startMs)} - ${formatTimecodeTenths(clip.startMs + clip.durationMs)}`}
+                            </div>
+
+                            {isAudio && (
+                              <div className="fc-waveform-bars" aria-hidden="true">
+                                {waveBars.map((h, i) => (
+                                  <span key={i} style={{ height: `${h}px` }} />
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Interactive Start & End Trim Handles (siblings, not nested inside role="button") */}
+                          <div
+                            role="slider"
+                            tabIndex={0}
+                            aria-label={`Trim ${clip.name} start edge (${trimMode})`}
+                            aria-valuemin={0}
+                            aria-valuemax={clip.startMs + clip.durationMs - 100}
+                            aria-valuenow={clip.startMs}
+                            className={`fc-trim-handle fc-trim-handle-start${isDragging ? " is-mid-drag-handle" : ""}`}
+                            style={{ left }}
+                            onPointerDown={(event) => beginTrimDrag(event, clip, "start")}
+                            onKeyDown={(event) => {
+                              if (event.key === "ArrowRight") {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                onTrimClip(clip.id, "start", clip.startMs + 500);
+                              } else if (event.key === "ArrowLeft") {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                onTrimClip(clip.id, "start", Math.max(0, clip.startMs - 500));
+                              }
+                            }}
+                          />
+
+                          <div
+                            role="slider"
+                            tabIndex={0}
+                            data-testid={`trim-handle-end-${clip.id}`}
+                            aria-label={`Trim ${clip.name} end edge (${trimMode})`}
+                            aria-valuemin={clip.startMs + 100}
+                            aria-valuemax={totalDurationMs}
+                            aria-valuenow={clip.startMs + clip.durationMs}
+                            className={`fc-trim-handle fc-trim-handle-end${isRippleActive ? " is-active-ripple" : ""}${isDragging ? " is-mid-drag-handle" : ""}`}
+                            style={{ left: left + width - (isRippleActive ? 14 : 10) }}
+                            onPointerDown={(event) => beginTrimDrag(event, clip, "end")}
+                            onKeyDown={(event) => {
+                              if (event.key === "ArrowRight") {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                onTrimClip(clip.id, "end", clip.startMs + clip.durationMs + 500);
+                              } else if (event.key === "ArrowLeft") {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                onTrimClip(clip.id, "end", clip.startMs + clip.durationMs - 500);
+                              }
+                            }}
+                          >
+                            {isRippleActive && (
+                              <span className="fc-trim-grip" aria-hidden="true">
+                                <i />
+                                <i />
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Playhead / Razor Split vertical line */}
+            <div
+              className={`fc-timeline-playhead-line${showRazorLine ? " is-razor" : ""}`}
+              style={{ left: TRACK_HEADER_WIDTH + playheadPx }}
+              data-testid="razor-split-line"
+              aria-hidden="true"
+            />
+
+            {showRazorLine && (
+              <div
+                className="fc-callout fc-callout-razor"
+                style={{ left: TRACK_HEADER_WIDTH + playheadPx }}
+                data-testid="razor-split-callout"
+              >
+                <svg width="11" height="11" viewBox="0 0 11 11" fill="none" aria-hidden="true">
+                  <circle cx="3" cy="3" r="1.4" stroke="currentColor" strokeWidth="1.1" />
+                  <circle cx="3" cy="8" r="1.4" stroke="currentColor" strokeWidth="1.1" />
+                  <path d="M4.2 3.8L9.2 8.2M4.2 7.2L9.2 2.8" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+                </svg>
+                <span>Split / Add Edit (C) · {linkedOn ? "V1+A1" : "Single Track"}</span>
+              </div>
+            )}
+
+            {/* Magnetic Snap Guide vertical line + callout */}
+            {activeSnapGuideMs !== null && (
+              <>
+                <div
+                  className="fc-snap-guide-line"
+                  style={{ left: TRACK_HEADER_WIDTH + msToPx(activeSnapGuideMs) }}
+                  data-testid="magnetic-snap-guide"
+                  aria-hidden="true"
+                />
+                <div
+                  className="fc-callout fc-callout-snap"
+                  style={{ left: TRACK_HEADER_WIDTH + msToPx(activeSnapGuideMs) + 10 }}
+                  data-testid="magnetic-snap-callout"
+                >
+                  <span>
+                    Magnetic Snap Guide: {formatTimecodeCs(activeSnapGuideMs)}
+                    {activeSnapLabel ? ` (${activeSnapLabel})` : ""}
+                  </span>
+                </div>
+              </>
+            )}
+
+            {/* Active Ripple Trim Callout */}
+            {showRippleCallout && activeRippleClip && (
+              <div
+                className="fc-callout fc-callout-ripple"
+                style={{
+                  left:
+                    TRACK_HEADER_WIDTH +
+                    msToPx(activeRippleClip.startMs + activeRippleClip.durationMs) +
+                    10,
+                }}
+                data-testid="ripple-trim-callout"
+              >
+                <span>
+                  Ripple Trim {rippleCalloutDeltaMs >= 0 ? "+" : ""}
+                  {(rippleCalloutDeltaMs / 1000).toFixed(1)}s (B)
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Manipulation States Legend matching Figma 19:838 */}
+      <div className="fc-manipulation-legend" data-testid="manipulation-states-legend">
+        <div className="fc-legend-items">
+          <span className="fc-legend-item">
+            <i className="fc-dot fc-dot-drag" aria-hidden="true" />
+            Mid-Drag Clip + Ghost Origin (V2)
+          </span>
+          <span className="fc-legend-item">
+            <i className="fc-dot fc-dot-ripple" aria-hidden="true" />
+            Active Ripple Trim Handles (V1)
+          </span>
+          <span className="fc-legend-item">
+            <i className="fc-dot fc-dot-razor" aria-hidden="true" />
+            Razor Split / Add Edit (V1+A1)
+          </span>
+          <span className="fc-legend-item">
+            <i className="fc-dot fc-dot-snap" aria-hidden="true" />
+            Magnetic Snap Guide ({formatTimecodeCs(activeSnapGuideMs ?? 22000)})
+          </span>
+          <span className="fc-legend-item">
+            <i className="fc-dot fc-dot-linked" aria-hidden="true" />
+            Linked Selection &amp; Sync Locks {linkedOn && syncLocksActive ? "ON" : "Custom"}
+          </span>
+        </div>
+        <span className="fc-mono-meta">
+          Unlimited Undo · {(state.nestedSequences?.length ?? 0) > 0 ? `${state.nestedSequences?.length} Nested` : "Nesting Ready"}
+        </span>
+      </div>
+    </section>
+  );
+}

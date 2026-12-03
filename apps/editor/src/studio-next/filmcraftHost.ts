@@ -201,6 +201,12 @@ export interface FilmCraftBridge {
   requestLibraryPick(requestId: string): void;
   /** Insert a shared library asset into the hosted timeline. */
   insertAsset(asset: SharedLibraryInsert): void;
+  /** Notify the hosted runtime of Simple vs Advanced presentation mode
+   * (core fork handling tracked on open-course-format #2107). */
+  setMode(mode: "simple" | "advanced"): void;
+  /** Forward an Advanced NLE command to the hosted runtime (tracked on
+   * open-course-format #2107; unknown messages are safe no-ops in #2066). */
+  sendCommand(command: string, payload?: Record<string, unknown>): void;
   disconnect(): void;
 }
 
@@ -253,6 +259,12 @@ export function connectFilmCraftBridge(
     },
     insertAsset(asset) {
       post({ type: "filmcraft:insert", asset });
+    },
+    setMode(mode) {
+      post({ type: "filmcraft:mode", mode });
+    },
+    sendCommand(command, payload = {}) {
+      post({ type: "filmcraft:command", command, payload });
     },
     disconnect() {
       target.removeEventListener("message", onEvent);

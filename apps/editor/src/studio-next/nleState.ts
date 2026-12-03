@@ -14,12 +14,18 @@
  */
 import type { MediaAsset } from "@finch-studio/media";
 
-export type NleTrackId = "v2" | "v1" | "a1" | "cc1";
+export type NleTrackId = "v3" | "v2" | "v1" | "a1" | "a2" | "cc1";
 
 export interface NleTrack {
   id: NleTrackId;
   label: string;
   kind: "video" | "audio" | "captions";
+  /** Optional subtitle used in the Advanced multi-track header. */
+  subtitle?: string;
+  /** Semantic track accent bar color key. */
+  accent?: "amber" | "violet" | "indigo" | "teal" | "blue";
+  /** Tracks that participate in linked V1+A1 selection. */
+  linkPair?: NleTrackId;
 }
 
 export const NLE_TRACKS: NleTrack[] = [
@@ -29,12 +35,22 @@ export const NLE_TRACKS: NleTrack[] = [
   { id: "cc1", label: "CC1", kind: "captions" },
 ];
 
+export const ADVANCED_NLE_TRACKS: NleTrack[] = [
+  { id: "v3", label: "V3 · Captions / Text", kind: "captions", accent: "amber" },
+  { id: "v2", label: "V2 · B-Roll Overlay", kind: "video", accent: "violet" },
+  { id: "v1", label: "V1 · Main Video", kind: "video", accent: "indigo", linkPair: "a1" },
+  { id: "a1", label: "A1 · Host Voiceover", kind: "audio", accent: "teal", linkPair: "v1" },
+  { id: "a2", label: "A2 · Music Bed", kind: "audio", accent: "blue" },
+];
+
+export type NleColorGrade = "neutral" | "crisp" | "warm" | "teal";
+
 export interface NleClip {
   id: string;
   assetId: string;
   name: string;
   trackId: NleTrackId;
-  kind: "video" | "audio" | "image";
+  kind: "video" | "audio" | "image" | "nested";
   /** Timeline placement. */
   startMs: number;
   durationMs: number;
@@ -42,6 +58,22 @@ export interface NleClip {
   sourceInMs: number;
   sourceOutMs: number;
   volume: number;
+  /** Playback rate multiplier (Rate Stretch tool, defaults to 1). */
+  speed?: number;
+  /** Transform scale percentage (defaults to 100). */
+  scale?: number;
+  /** Opacity percentage (defaults to 100). */
+  opacity?: number;
+  /** Color look preset. */
+  colorGrade?: NleColorGrade;
+  /** Total available media length in ms for slip/trim bounds. */
+  sourceTotalMs?: number;
+  /** Shared id linking paired video and audio clips (V1+A1). */
+  linkGroupId?: string;
+  /** Reference to a NestedSequence when kind === "nested". */
+  nestedSequenceId?: string;
+  /** Optional audio metadata subtitle (e.g. loudness readout). */
+  audioNote?: string;
 }
 
 export interface CaptionCue {
@@ -51,12 +83,40 @@ export interface CaptionCue {
   text: string;
 }
 
+export interface NleMarker {
+  id: string;
+  timeMs: number;
+  label: string;
+  color?: "cyan" | "amber" | "lavender";
+}
+
+export interface NestedSequence {
+  id: string;
+  name: string;
+  clips: NleClip[];
+  durationMs: number;
+}
+
+export type NleAspect = "16:9" | "9:16" | "1:1";
+
 export interface NleState {
   clips: NleClip[];
   captions: CaptionCue[];
   playheadMs: number;
   selectedClipId: string | null;
   pxPerSecond: number;
+  /** Shared project metadata used across Simple and Advanced surfaces. */
+  projectName?: string;
+  aspect?: NleAspect;
+  markers?: NleMarker[];
+  syncLocks?: Partial<Record<NleTrackId, boolean>>;
+  trackHidden?: Partial<Record<NleTrackId, boolean>>;
+  linkedSelection?: boolean;
+  snapping?: boolean;
+  autoDuckMusic?: boolean;
+  nestedSequences?: NestedSequence[];
+  /** Null when editing Main Sequence; set to a NestedSequence id when stepped inside. */
+  activeSequenceId?: string | null;
 }
 
 export const DEFAULT_PX_PER_SECOND = 12;
