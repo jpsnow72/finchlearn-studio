@@ -480,7 +480,7 @@ export function FrontPage({
                 <div className="shell-card-thumb" aria-hidden="true">{p.name.trim().charAt(0).toUpperCase() || "\u{1F3AC}"}</div>
                 <h3 className="shell-card-title">{p.name} <span className="sr-only">(cloud project, saved {new Date(p.updatedAt).toLocaleDateString()})</span></h3>
                 <div className="shell-empty">
-                  ☁ Cloud · Saved {new Date(p.updatedAt).toLocaleDateString()}
+                  <span className="shell-badge">Cloud</span> Saved {new Date(p.updatedAt).toLocaleDateString()}
                 </div>
                 <button
                   type="button"

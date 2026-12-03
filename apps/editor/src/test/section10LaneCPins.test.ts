@@ -31,12 +31,12 @@ describe("section 10 lane C: workspace strips (#515, #522)", () => {
     expect(block).toContain(".shell-card { min-width: 0; max-width: none; }");
   });
 
-  it("keeps card metadata text at AA on the white card", () => {
-    expect(CSS).toContain(".shell-card .shell-empty { color: #52525b; }");
+  it("keeps card metadata text at AA on the glass card", () => {
+    expect(CSS).toContain(".shell-card .shell-empty { color: #9aa0b4; }");
   });
 
   it("softens card elevation and adds snap alignment (#521)", () => {
-    expect(CSS).toContain("box-shadow: 0 1px 3px rgba(16, 24, 40, 0.08); scroll-snap-align: start;");
+    expect(CSS).toContain("box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); scroll-snap-align: start;");
     expect(CSS).toContain(".shell-card-thumb {");
   });
 });
