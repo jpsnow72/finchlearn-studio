@@ -28,6 +28,41 @@
 }
 
 * { box-sizing: border-box; }
+/* FilmCraft studio-next workspace (issue #526). Theme tokens only. */
+.filmcraft-studio-frame { display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--bg); color: var(--text); min-height: 100vh; box-sizing: border-box; }
+.filmcraft-frame-head { display: flex; align-items: center; gap: 10px; }
+.filmcraft-frame-head h1 { font-size: 18px; margin: 0; }
+.filmcraft-dirty { font-size: 12px; color: var(--accent); border: 1px solid var(--accent2); border-radius: 20px; padding: 2px 8px; }
+.filmcraft-frame-main { display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap; }
+.finch-media-rail { display: flex; gap: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg2); position: relative; }
+.finch-media-rail.is-dragging { outline: 2px solid var(--accent); }
+.finch-media-rail-icons { width: 72px; flex: 0 0 72px; display: flex; flex-direction: column; gap: 6px; padding: 8px; border-right: 1px solid var(--line); box-sizing: border-box; }
+.finch-media-rail-icon { font-size: 18px; padding: 10px 0; }
+.finch-media-rail-icon.active { background: var(--accent2); border-color: var(--accent2); color: #fff; }
+.finch-media-browser { width: 230px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.finch-media-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.finch-media-card { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg3); padding: 8px; cursor: grab; }
+.finch-media-card-name { font-size: 13px; }
+.finch-media-card-kind { font-size: 11px; }
+.finch-media-drop-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--overlay); border-radius: var(--radius); padding: 12px; text-align: center; }
+.filmcraft-frame-center { flex: 1 1 420px; display: flex; flex-direction: column; gap: 10px; min-width: 320px; }
+.craft-host-viewport { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg2); padding: 8px; min-height: 220px; }
+.craft-host-frame { width: 100%; height: 300px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.nle-preview { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg2); padding: 10px; }
+.nle-preview-screen { position: relative; aspect-ratio: 16 / 9; background: var(--bg); border-radius: 8px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.nle-caption-overlay { position: absolute; left: 8%; right: 8%; bottom: 8px; text-align: center; background: var(--overlay); color: #fff; border-radius: 6px; padding: 4px 8px; margin: 0; }
+.nle-transport { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+.nle-inspector { width: 250px; flex: 0 0 250px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg2); padding: 10px; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; }
+.nle-inspector label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.nle-timeline { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg2); padding: 10px; }
+.nle-timeline-tools { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.nle-timeline-scroll { position: relative; }
+.nle-caption-clip { justify-content: center; font-size: 10px; }
+@media (max-width: 900px) {
+  .finch-media-browser { width: 180px; }
+  .nle-inspector { flex: 1 1 100%; width: auto; }
+}
+
 html, body, #root { height: 100%; }
 body {
   margin: 0;

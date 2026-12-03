@@ -16,6 +16,7 @@
  */
 import { useEffect, useState } from "react";
 import { App } from "./App";
+import { FilmCraftStudioFrame } from "./components/FilmCraftStudioFrame";
 import { currentSession, signIn, signInWithGoogle, signOut, supabaseEnabled } from "./supabase";
 import { useStudioStore, makeStarterProject, readProjectLibrary, libraryProject } from "./store";
 import {
@@ -653,6 +654,14 @@ export function Root() {
       </main>
     );
   }
+  // Studio-next (issue #526): the parallel FilmCraft workspace on
+  // its own route. The existing surfaces below are untouched; this
+  // branch only adds a route that did not exist before.
+  const studioNext =
+    typeof window !== "undefined" &&
+    (window.location.pathname === "/studio-next" ||
+      new URLSearchParams(window.location.search).has("studio-next"));
+  if (studioNext) return <FilmCraftStudioFrame />;
   if (embedded || inEditor) return <App />;
   if (!session) {
     return (
