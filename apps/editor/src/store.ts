@@ -264,6 +264,47 @@ export function makeStarterProject(name = "Untitled video"): VideoProject {
   return project;
 }
 
+/**
+ * Stage placement for a newly added text object (issue #559): every
+ * added text used the shared default position, so it landed exactly on
+ * top of the title already on the stage and the two collided. Step the
+ * new text down in 110px increments (wrapping to a fresh column near
+ * the top when it would leave the 720px stage) until its box no longer
+ * overlaps an object already in the scene. Non-text objects and texts
+ * that already sit clear are returned unchanged.
+ */
+export function staggerAddedText(
+  obj: CourseObject,
+  existing: CourseObject[],
+): CourseObject {
+  if (obj.type !== "text" || !obj.position) return obj;
+  const rectOf = (o: CourseObject) => ({
+    x: o.position?.x ?? 0,
+    y: o.position?.y ?? 0,
+    w: o.position?.w ?? 0,
+    h: o.position?.h ?? 0,
+  });
+  const rects = existing.filter((o) => o.position).map(rectOf);
+  const overlaps = (pos: { x: number; y: number; w: number; h: number }) =>
+    rects.some(
+      (r) =>
+        pos.x < r.x + r.w &&
+        pos.x + pos.w > r.x &&
+        pos.y < r.y + r.h &&
+        pos.y + pos.h > r.y,
+    );
+  let position = rectOf(obj);
+  let guard = 0;
+  while (overlaps(position) && guard < 12) {
+    guard += 1;
+    position = { ...position, y: position.y + 110 };
+    if (position.y + position.h > 720) {
+      position = { ...position, y: 60, x: position.x + 24 };
+    }
+  }
+  return guard === 0 ? obj : { ...obj, position: { ...obj.position, ...position } };
+}
+
 export function makeStudioText(): CourseObject {
   return {
     id: newObjId("tx"),
@@ -1000,7 +1041,7 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
       commit(
         patchScene(project, currentSceneId, (s) => ({
           ...s,
-          objects: [...s.objects, obj],
+          objects: [...s.objects, staggerAddedText(obj, s.objects)],
         })),
       );
       set({ selectedObjectId: obj.id, selectedObjectIds: [obj.id] });

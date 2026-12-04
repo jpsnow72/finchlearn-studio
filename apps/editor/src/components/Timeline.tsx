@@ -6,8 +6,8 @@ import {
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { projectTimeline } from "@finch-studio/animation";
 import type { AudioObject } from "@finch-studio/core";
@@ -29,6 +29,39 @@ const LANE_LABELS: Record<TimelineLane, string> = {
   voice: "Voice",
   music: "Music",
 };
+
+/**
+ * Rendering-only sub-rows (issue #553): clips in one lane whose time
+ * ranges overlap used to paint at identical coordinates (100% overlap,
+ * e.g. a character clip and a text clip both spanning the whole scene
+ * on the overlay lane). Each lane now packs its clips into sub-rows by
+ * interval partitioning, so time-overlapping clips stack vertically
+ * inside the lane instead of covering each other. This changes only
+ * how clips paint; clip timing, lane assignment, and the
+ * project/export model are untouched.
+ */
+export const CLIP_ROW_HEIGHT_PX = 30;
+export const CLIP_ROW_GAP_PX = 4;
+
+export function clipSubRows(
+  ranges: { id: string; startMs: number; durationMs: number }[],
+): { rowById: Map<string, number>; rowCount: number } {
+  const sorted = [...ranges].sort((a, b) => a.startMs - b.startMs);
+  const rowEnds: number[] = [];
+  const rowById = new Map<string, number>();
+  for (const entry of sorted) {
+    const endMs = entry.startMs + entry.durationMs;
+    let row = rowEnds.findIndex((rowEnd) => entry.startMs >= rowEnd);
+    if (row === -1) {
+      row = rowEnds.length;
+      rowEnds.push(endMs);
+    } else {
+      rowEnds[row] = endMs;
+    }
+    rowById.set(entry.id, row);
+  }
+  return { rowById, rowCount: Math.max(1, rowEnds.length) };
+}
 
 interface ClipDrag {
   id: string;
@@ -457,51 +490,64 @@ export function Timeline({
               </span>
             ))}
           </div>
-          {TIMELINE_LANES.map((lane) => (
-            <div className="timeline-lane" key={lane} aria-label={`${LANE_LABELS[lane]} lane`}>
+          {TIMELINE_LANES.map((lane) => {
+            const laneClips = clips.filter(
+              (clip) => timelineLaneForObject(clip) === lane,
+            );
+            const { rowById, rowCount } = clipSubRows(
+              laneClips.map((clip) => {
+                const range = timelineClipRange(clip, sceneDuration);
+                return { id: clip.id, startMs: range.startMs, durationMs: range.durationMs };
+              }),
+            );
+            const laneHeight = Math.max(
+              38,
+              rowCount * (CLIP_ROW_HEIGHT_PX + CLIP_ROW_GAP_PX) + CLIP_ROW_GAP_PX,
+            );
+            return (
+            <div className="timeline-lane" key={lane} style={{ height: `${laneHeight}px` }} aria-label={`${LANE_LABELS[lane]} lane`}>
               <div className="timeline-lane-name">{LANE_LABELS[lane]}</div>
               <div className="timeline-lane-track">
-                {clips
-                  .filter((clip) => timelineLaneForObject(clip) === lane)
-                  .map((clip) => {
+                {laneClips.map((clip) => {
                     const range = timelineClipRange(clip, sceneDuration);
                     const left = (range.startMs / sceneDuration) * 100;
                     const width = (Math.min(range.durationMs, sceneDuration - range.startMs) / sceneDuration) * 100;
+                    const row = rowById.get(clip.id) ?? 0;
                     return (
                       <div
                         key={clip.id}
                         className={`timeline-clip${clip.id === selectedClipId ? " selected" : ""}`}
-                        style={{ left: `${left}%`, width: `${width}%` }}
+                        style={{ left: `${left}%`, width: `${width}%`, top: `${CLIP_ROW_GAP_PX + row * (CLIP_ROW_HEIGHT_PX + CLIP_ROW_GAP_PX)}px`, height: `${CLIP_ROW_HEIGHT_PX}px` }}
                         onClick={(event) => {
                           event.stopPropagation();
                           selectClip(clip.id);
                         }}
-                        role="button"
-                        tabIndex={0}
-                        aria-pressed={clip.id === selectedClipId}
-                        aria-label={`Clip ${clip.name ?? clip.type}${clip.id === selectedClipId ? ", selected" : ""}`}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter" || event.key === " ") {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            selectClip(clip.id);
-                          }
-                        }}
                         title={clip.name ?? clip.type}
                       >
+                        {/* The clip surface itself is not interactive
+                            (issue #551): a focusable clip containing
+                            focusable trim buttons was an axe
+                            nested-interactive violation on every
+                            viewport. The trim handles are the clip
+                            controls: real buttons inside a plain
+                            container. Focusing a handle selects its
+                            clip, and the #519 keyboard trim and the
+                            toolbar boundary fields apply to it. */}
                         <button
                           type="button"
                           className="timeline-trim-handle start"
                           aria-label={`Trim start of ${clip.name ?? clip.type}`}
                           onMouseDown={(event) => beginTrim(event, clip.id, "start")}
+                          onFocus={() => selectClip(clip.id)}
                           onKeyDown={(event) => trimWithKeys(event, clip.id, "start")}
                         />
-                        <span className="timeline-clip-label">{clip.id === selectedClipId ? `\u2713 ${clip.name ?? clip.type}` : (clip.name ?? clip.type)}</span>
+                        <span className="timeline-clip-label">{clip.id === selectedClipId ? `✓ ${clip.name ?? clip.type}` : (clip.name ?? clip.type)}</span>
                         <button
                           type="button"
                           className="timeline-trim-handle end"
                           aria-label={`Trim end of ${clip.name ?? clip.type}`}
                           onMouseDown={(event) => beginTrim(event, clip.id, "end")}
+                          onFocus={() => selectClip(clip.id)}
                           onKeyDown={(event) => trimWithKeys(event, clip.id, "end")}
                         />
                       </div>
@@ -514,7 +560,8 @@ export function Timeline({
                 />
               </div>
             </div>
-          ))}
+            );
+          })}
           <div className="timeline-lane timeline-marker-lane" aria-label="Cue points lane">
             <div className="timeline-lane-name">Cues</div>
             <div className="timeline-lane-track">

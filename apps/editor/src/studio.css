@@ -361,7 +361,7 @@ input[type="range"] { accent-color: var(--accent); }
 .timeline-lane { position: relative; height: 38px; border-bottom: 1px solid var(--line); }
 .timeline-lane-name { position: absolute; inset: 0 auto 0 0; width: 70px; display: flex; align-items: center; padding-left: 4px; color: var(--muted); font-size: 11px; }
 .timeline-lane-track { position: absolute; inset: 0 0 0 70px; background: var(--bg); }
-.timeline-clip { position: absolute; top: 4px; bottom: 4px; z-index: 1; display: flex; align-items: center; min-width: 10px; overflow: hidden; border: 1px solid var(--accent2); border-radius: 5px; background: var(--bg3); cursor: pointer; }
+.timeline-clip { position: absolute; top: 4px; height: 30px; z-index: 1; display: flex; align-items: center; min-width: 10px; overflow: hidden; border: 1px solid var(--accent2); border-radius: 5px; background: var(--bg3); cursor: pointer; }
 /* Selected clip state (#519): selection is never carried by color
    alone; the selected clip also gains an outline and a bold label
    with a check marker in the label text itself. */
@@ -369,8 +369,11 @@ input[type="range"] { accent-color: var(--accent); }
 .timeline-clip.selected .timeline-clip-label { font-weight: 700; }
 .timeline-clip-label { overflow: hidden; padding: 0 8px; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 /* Trim handle hit bounds (#516, SC 2.5.8): the visible bar stays 8px,
-   but the button hit area is 16px wide so the boundary target is not
-   a sub-minimum sliver; the bar is painted by the ::after strip. */
+   but the drag target is 16px wide so the boundary target is not
+   a sub-minimum sliver; the bar is painted by the ::after strip.
+   Since #551 the handles are buttons inside a non-interactive clip
+   surface (a focusable clip around them failed axe
+   nested-interactive); the clip itself carries no role or tabindex. */
 .timeline-trim-handle { position: absolute; top: 0; bottom: 0; z-index: 2; width: 16px; min-height: 24px; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: ew-resize; }
 .timeline-trim-handle::after { content: ""; position: absolute; top: 0; bottom: 0; width: 8px; background: var(--accent); }
 .timeline-trim-handle.start::after { left: 0; }
@@ -2806,18 +2809,18 @@ body:has(.shell) { background: var(--studio-stage); }
   .topbar-status { flex-basis: 100%; }
   .scene-strip-header { flex-wrap: wrap; }
   .scene-strip-header .add-scene { margin-left: 0; }
-  /* Scene strip (#512, superseding the #162 wrap): at 375px the strip
-     is a horizontal scroller in normal flow above the canvas, with
-     snap points so a card never rests clipped mid-item, and the strip
-     scrolls inside itself so the document never scrolls sideways. */
-  .scene-list { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; max-height: none; scroll-snap-type: x proximity; }
-  .scene-item { flex: 0 0 190px; scroll-snap-align: start; }
-  .scene-seam { flex: 0 0 112px; }
+  /* Scene strip (#552, superseding the #512 scroller): cards wrap
+     onto their own rows at narrow widths so no card ever paints past
+     the viewport edge; the #512 horizontal scroller left the second
+     card 158px past the 375px edge in the cycle-1 geometry audit. */
+  .scene-list { flex-wrap: wrap; overflow-x: clip; overflow-y: visible; max-height: none; }
+  .scene-item { flex: 1 1 150px; max-width: 100%; }
+  .scene-seam { flex: 1 1 96px; max-width: 100%; }
   .studio-main { flex-direction: column; overflow-y: auto; overflow-x: clip; }
   .studio-rail { flex-direction: row; width: auto; overflow-x: auto; }
   .studio-panels-toggle { display: block; margin: 10px 12px 0; min-height: 44px; }
   .studio-main:not(.panels-open) .studio-rail, .studio-main:not(.panels-open) .studio-flyout { display: none; }
-  .studio-rail button { flex: none; width: 64px; }
+  .studio-rail button { flex: none; width: 64px; min-height: 44px; }
   .studio-left, .studio-right, .studio-flyout {
     width: auto; flex: none; overflow-y: visible;
   }

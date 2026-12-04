@@ -40,11 +40,10 @@ describe("section 10 lane A: mobile editor stacking (#512, #517)", () => {
     expect(CSS).toContain(".studio-panels-toggle { display: none; }");
   });
 
-  it("keeps the scene strip a horizontal scroller in flow at 375px", () => {
+  it("wraps the scene strip in flow at 375px so no card paints past the edge (#552, superseding the #512 scroller)", () => {
     const block = narrowBlock();
-    expect(block).toContain(".scene-list { flex-wrap: nowrap; overflow-x: auto;");
-    expect(block).toContain("scroll-snap-type: x proximity;");
-    expect(block).toContain(".scene-item { flex: 0 0 190px; scroll-snap-align: start; }");
+    expect(block).toContain(".scene-list { flex-wrap: wrap; overflow-x: clip;");
+    expect(block).toContain(".scene-item { flex: 1 1 150px; max-width: 100%; }");
   });
 
   it("keeps the flyout a displacing in-flow sheet, not an overlay, at 375px", () => {
