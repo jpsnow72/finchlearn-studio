@@ -42,7 +42,7 @@ export interface CraftHostIframeViewportProps {
 export function CraftHostIframeViewport({
   frameBase,
   hostOrigin,
-  title = "FilmCraft editor",
+  title = "FinchVideo editor",
   onSave,
   onDirtyChange,
   onFailed,
@@ -64,7 +64,7 @@ export function CraftHostIframeViewport({
     if (!frameUrl || !frameOrigin) {
       setStatus("blocked");
       setError(
-        "FilmCraft cannot be hosted from this origin. The host origin is not on the FilmCraft allowlist.",
+        "FinchVideo cannot be hosted from this origin. The host origin is not on the FinchVideo allowlist.",
       );
       return;
     }
@@ -122,9 +122,9 @@ export function CraftHostIframeViewport({
         (after[0] ?? focusables.find((el) => !root.contains(el)))?.focus();
       }}
     >
-      {status === "loading" && <p className="muted">Loading FilmCraft...</p>}
+      {status === "loading" && <p className="muted">Loading FinchVideo...</p>}
       {status === "failed" && (
-        <p role="alert">FilmCraft failed to start: {error}</p>
+        <p role="alert">FinchVideo failed to start: {error}</p>
       )}
       <iframe
         ref={iframeRef}

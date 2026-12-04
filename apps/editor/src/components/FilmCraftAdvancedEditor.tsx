@@ -165,7 +165,7 @@ export function FilmCraftAdvancedEditor({
     if (!frameUrl || !frameOrigin) {
       setBridgeStatus("blocked");
       setBridgeError(
-        "FilmCraft cannot be hosted from this origin. The host origin is not on the FilmCraft allowlist.",
+        "FinchVideo cannot be hosted from this origin. The host origin is not on the FinchVideo allowlist.",
       );
       return;
     }
@@ -525,7 +525,7 @@ export function FilmCraftAdvancedEditor({
       className="fc-adv-root"
       data-theme={theme}
       data-testid="filmcraft-advanced-editor"
-      aria-label="FilmCraft Advanced NLE workspace"
+      aria-label="FinchVideo Advanced NLE workspace"
       onKeyDown={handleWorkspaceKeyDown}
     >
       {/* Top StudioHeader matching Figma 19:4 */}
@@ -544,7 +544,7 @@ export function FilmCraftAdvancedEditor({
               <rect x="1.5" y="2.5" width="10" height="8" rx="1.4" stroke="currentColor" strokeWidth="1.2" />
               <path d="M4 2.5V10.5M9 2.5V10.5" stroke="currentColor" strokeWidth="1.1" />
             </svg>
-            <span>FilmCraft Advanced NLE</span>
+            <span>FinchVideo Advanced NLE</span>
           </span>
 
           <div className="fc-aspect-seg" role="group" aria-label="Stage aspect ratio">
@@ -690,7 +690,7 @@ export function FilmCraftAdvancedEditor({
                 aria-hidden="true"
               />
               <span className="fc-bridge-title">
-                CraftHostIframeViewport · FilmCraft WASM NLE Runtime
+                CraftHostIframeViewport · FinchVideo WASM NLE Runtime
               </span>
               <span
                 className={`fc-bridge-pill${bridgeStatus === "blocked" || bridgeStatus === "failed" ? " is-error" : ""}`}
@@ -719,7 +719,7 @@ export function FilmCraftAdvancedEditor({
           {bridgeStatus !== "blocked" && frameUrl && (
             <iframe
               ref={iframeRef}
-              title="FilmCraft WASM NLE Runtime"
+              title="FinchVideo WASM NLE Runtime"
               src={frameUrl}
               className="fc-wasm-bridge-frame"
               data-testid="craft-host-frame"
