@@ -111,10 +111,10 @@ export function SimpleAdvancedModeSwitch({
                 strokeLinejoin="round"
               />
             </svg>
-            <span>Open in Advanced (FilmCraft NLE)</span>
+            <span>Open in Advanced (FinchVideo NLE)</span>
           </div>
           <p>
-            Opens this Studio timeline, R2 media, and captions in FilmCraft Advanced NLE
+            Opens this Studio timeline, R2 media, and captions in FinchVideo Advanced NLE
             (dual monitors, trim/split/snap) with no export step.
           </p>
         </div>

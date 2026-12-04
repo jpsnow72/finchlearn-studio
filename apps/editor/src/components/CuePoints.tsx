@@ -91,22 +91,29 @@ export function CuePoints({
         </p>
       ) : (
         <ul className="cue-marker-list">
-          {markers.map((marker) => (
+          {markers.map((marker) => {
+            // Issue #557: the visible label is the start of the
+            // accessible name. The old aria-label ("Edit Knowledge
+            // check marker at 0.0 seconds") omitted the visible text
+            // ("0.0s · Knowledge check"), an axe
+            // label-content-name-mismatch failure.
+            const visibleLabel = `${(marker.atMs / 1000).toFixed(1)}s · ${CUE_MARKER_LABELS[marker.type]}${marker.label ? ` · ${marker.label}` : ""}`;
+            return (
             <li key={marker.id ?? `${marker.atMs}-${marker.type}`}>
               <button
                 type="button"
                 className={selected?.id === marker.id ? "active" : ""}
-                aria-label={`Edit ${CUE_MARKER_LABELS[marker.type]} marker at ${(marker.atMs / 1000).toFixed(1)} seconds`}
+                aria-label={`${visibleLabel}: edit cue marker`}
                 onClick={() => {
                   setSelectedId(marker.id ?? null);
                   setTMs(marker.atMs);
                 }}
               >
-                {(marker.atMs / 1000).toFixed(1)}s · {CUE_MARKER_LABELS[marker.type]}
-                {marker.label ? ` · ${marker.label}` : ""}
+                {visibleLabel}
               </button>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
       {selected && (

@@ -48,7 +48,7 @@ describe("rail Add Text button (#561)", () => {
     expect(APP).toContain(
       'onClick={() => addObject(makeStudioText())} title="Add text to scene"',
     );
-    expect(APP).toContain('<span className="rail-label">Text</span>');
+    expect(APP).toContain('<span className="rail-label">Add Text</span>');
   });
 });
 
