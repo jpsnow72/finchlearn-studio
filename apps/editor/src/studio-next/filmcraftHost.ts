@@ -173,7 +173,7 @@ export function parseFilmCraftMessage(
     case "failed":
       return {
         kind: "failed",
-        error: typeof data.error === "string" ? data.error : "FilmCraft failed to start.",
+        error: typeof data.error === "string" ? data.error : "FinchVideo failed to start.",
       };
     case "library-pick":
       return {

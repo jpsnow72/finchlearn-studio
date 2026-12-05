@@ -246,8 +246,8 @@ export function FilmCraftStudioFrame({
       const slot = classifySavedFile(message.name);
       setNote(
         slot === "other"
-          ? `FilmCraft saved ${message.name}.`
-          : `FilmCraft saved ${message.name} as the ${slot} artifact. Export to publish it to the shared library.`,
+          ? `FinchVideo saved ${message.name}.`
+          : `FinchVideo saved ${message.name} as the ${slot} artifact. Export to publish it to the shared library.`,
       );
     },
     [],
@@ -266,7 +266,7 @@ export function FilmCraftStudioFrame({
     const metadata = buildProducedAssetMetadata({
       ownerId,
       assetId,
-      name: serialized.projectName || "FilmCraft export",
+      name: serialized.projectName || "FinchVideo export",
       deliveryExt: "mp4",
       sourceExt: "fcproj",
       hasCaptions,
@@ -339,11 +339,11 @@ export function FilmCraftStudioFrame({
       className="filmcraft-studio-frame"
       data-theme={resolvedTheme}
       data-testid="filmcraft-studio-frame"
-      aria-label="FilmCraft studio-next workspace"
+      aria-label="FinchVideo studio-next workspace"
     >
       <header className="filmcraft-frame-head">
         <div className="filmcraft-frame-head-left">
-          <h1>FilmCraft</h1>
+          <h1>FinchVideo</h1>
           <span className="muted">studio-next</span>
           {dirty && <span className="filmcraft-dirty">Unsaved changes</span>}
           {advancedPreserved && (

@@ -132,7 +132,7 @@ function assetKindLabel(asset: MediaAsset): string {
 
 function assetMetaLine(asset: MediaAsset): string {
   if (asset.credit) return asset.credit;
-  if (asset.tags.includes("PhotoCraft")) return "PhotoCraft · R2";
+  if (asset.tags.includes("PhotoCraft")) return "FinchPhoto · R2";
   if (asset.tags.includes("Alpha")) return "1080p · Alpha";
   if (asset.tags.includes("Source")) return `4K · ${formatDurationBadge(asset.durationMs)} · Source`;
   if (asset.kind === "audio" && asset.tags.some((t) => t.includes("LUFS"))) {
