@@ -36,6 +36,30 @@ import { useStudioStore, useCurrentScene, makeStudioShape, makeStudioText, makeS
 import { narrationTts } from "./narrationProvider";
 import { syncProjectToCloud } from "./cloud";
 
+/**
+ * Narrow viewport (<=820px, matching the studio.css breakpoint): below
+ * it the rail and flyout hide behind the Editor panels toggle. While
+ * collapsed they are not rendered at all (issue #554): CSS display:none
+ * left every rail button and flyout field in the DOM at 0x0, which the
+ * geometry audit flags as zero-size targets.
+ */
+function useNarrowViewport(): boolean {
+  const [narrow, setNarrow] = useState<boolean>(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 820px)").matches
+      : false,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia("(max-width: 820px)");
+    const onChange = (event: MediaQueryListEvent) => setNarrow(event.matches);
+    setNarrow(query.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  return narrow;
+}
+
 export function App() {
   const scene = useCurrentScene();
   const project = useStudioStore((s) => s.project);
@@ -44,12 +68,15 @@ export function App() {
   const splitTimelineAt = useStudioStore((s) => s.splitTimelineAt);
   const toggleTimelineSnap = useStudioStore((s) => s.toggleTimelineSnap);
   const rippleDeleteGapAt = useStudioStore((s) => s.rippleDeleteGapAt);
+  const addObject = useStudioStore((s) => s.addObject);
   const undo = useStudioStore((s) => s.undo);
   const redo = useStudioStore((s) => s.redo);
 
   const [pathEdit, setPathEdit] = useState(false);
   const [panelsOpen, setPanelsOpen] = useState(false);
   const [flyout, setFlyout] = useState<"characters" | "media" | "templates" | "script" | "captions" | "rigging" | null>("characters");
+  const narrowViewport = useNarrowViewport();
+  const showPanels = !narrowViewport || panelsOpen;
   const clock = useSceneClock(scene?.durationMs ?? 5000, { loop: true });
   const dialogueRef = useRef(new DialoguePlayer({ provider: narrationTts }));
 
@@ -200,15 +227,21 @@ export function App() {
         Editor panels
       </button>
       <div className={`studio-main${panelsOpen ? " panels-open" : ""}`} id="studio-main-region">
+        {showPanels && (
         <nav className="studio-rail" aria-label="Editor panels">
           <button type="button" className={flyout === "characters" ? "active" : ""} onClick={() => setFlyout(flyout === "characters" ? null : "characters")} title="Characters and objects" aria-label="Characters and objects">🧑<span className="rail-label">Characters</span></button>
           <button type="button" className={flyout === "media" ? "active" : ""} onClick={() => setFlyout(flyout === "media" ? null : "media")} title="Media library" aria-label="Media library">🖼️<span className="rail-label">Media</span></button>
           <button type="button" className={flyout === "templates" ? "active" : ""} onClick={() => setFlyout(flyout === "templates" ? null : "templates")} title="Templates" aria-label="Templates">📐<span className="rail-label">Templates</span></button>
           <button type="button" className={flyout === "script" ? "active" : ""} onClick={() => setFlyout(flyout === "script" ? null : "script")} title="Script import" aria-label="Script import">📜<span className="rail-label">Script</span></button>
           <button type="button" className={flyout === "captions" ? "active" : ""} onClick={() => setFlyout(flyout === "captions" ? null : "captions")} title="Captions">CC<span className="rail-label">Captions</span></button>
+          {/* Add Text (issue #561): one click in the rail adds a text
+              object to the scene; it used to hide inside the
+              Characters flyout adder row. */}
+          <button type="button" onClick={() => addObject(makeStudioText())} title="Add text to scene">T<span className="rail-label">Text</span></button>
           <button type="button" className={flyout === "rigging" ? "active" : ""} onClick={() => setFlyout(flyout === "rigging" ? null : "rigging")} title="Custom character rigging" aria-label="Custom character rigging">🧍<span className="rail-label">Rigging</span></button>
         </nav>
-        {flyout && (
+        )}
+        {showPanels && flyout && (
           <aside className="studio-left studio-flyout">
             {flyout === "characters" && (
               <>

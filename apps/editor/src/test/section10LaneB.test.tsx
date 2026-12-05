@@ -116,7 +116,11 @@ describe("section 10 lane B: playhead and clip keyboard controls (#519)", () => 
       );
     });
     const clipEl = container.querySelector(".timeline-clip.selected");
-    expect(clipEl?.getAttribute("aria-pressed")).toBe("true");
+    // #551: the clip surface is no longer a toggle button (it held
+    // focusable trim buttons, an axe nested-interactive violation), so
+    // selection is carried by the selected class plus the check marker
+    // in the label text itself, not by aria-pressed.
+    expect(clipEl?.getAttribute("role")).toBeNull();
     expect(clipEl?.textContent).toContain("✓");
     act(() => root.unmount());
     container.remove();

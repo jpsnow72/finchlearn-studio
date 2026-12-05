@@ -48,12 +48,14 @@ export function CaptionsPanel() {
         </select>
       </label>
       <div className="sub-title">Caption files (SRT and VTT)</div>
+      {/* Complete short guidance (issue #560): the previous copy ended
+          mid-thought and read as truncated in the narrow flyout. */}
       <p className="muted small">
-        Captions are edited here from your narration lines. To download an
-        SRT or VTT caption file, open Export in the top bar and choose the
-        SRT or VTT sidecar under Captions. Caption file import is not
-        built yet; pasted transcript text goes in through Dialogue and
-        Script import.
+        Captions are edited here from your narration lines. To download
+        an SRT or VTT caption file, open Export in the top bar and
+        choose the SRT or VTT sidecar under Captions. Caption file
+        import is not built yet. To bring in a transcript, paste it
+        through Dialogue or Script import.
       </p>
       <div className="sub-title">Caption list</div>
       {cues.length === 0 ? (
