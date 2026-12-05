@@ -390,6 +390,7 @@ input[type="range"] { accent-color: var(--accent); }
    layout at all times, so the toggle only exists on narrow viewports
    (see the <=820px block at the end of this file). */
 .studio-panels-toggle { display: none; }
+.studio-advanced-link { margin: 10px 12px 0; font-size: 13px; font-weight: 600; }
 /* Playhead and clip boundary fields (#519, SC 2.5.7): numeric time
    fields and step controls sit beside the scrub slider and the clip
    lanes, so no timeline value is reachable only by dragging. */
@@ -2821,6 +2822,13 @@ body:has(.shell) { background: var(--studio-stage); }
   .studio-panels-toggle { display: block; margin: 10px 12px 0; min-height: 44px; }
   .studio-main:not(.panels-open) .studio-rail, .studio-main:not(.panels-open) .studio-flyout { display: none; }
   .studio-rail button { flex: none; width: 64px; min-height: 44px; }
+  /* Issues #558/#563: while the panels are open at narrow widths the
+     drawer contents are real targets, never 0x0: character cards and
+     flyout buttons keep a minimum height, and the FinchVideo Advanced
+     entry link keeps a tappable height in the editor flow. */
+  .char-card { min-height: 48px; }
+  .studio-flyout button { min-height: 44px; }
+  .studio-advanced-link { display: inline-flex; align-items: center; min-height: 44px; }
   .studio-left, .studio-right, .studio-flyout {
     width: auto; flex: none; overflow-y: visible;
   }

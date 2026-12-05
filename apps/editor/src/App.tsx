@@ -217,6 +217,14 @@ export function App() {
         </div>
       )}
       <SceneManager />
+      {/* FinchVideo Advanced entry (issue #563): the studio-next
+          workspace used to be reachable only by typing /studio-next
+          or ?studio-next, so the journey could not find it. This
+          visible link names the destination with the FinchVideo name;
+          whether the frame itself loads is issue #550, not this one. */}
+      <a className="studio-advanced-link" href="/studio-next">
+        FinchVideo Advanced
+      </a>
       <button
         type="button"
         className="studio-panels-toggle"
@@ -237,7 +245,7 @@ export function App() {
           {/* Add Text (issue #561): one click in the rail adds a text
               object to the scene; it used to hide inside the
               Characters flyout adder row. */}
-          <button type="button" onClick={() => addObject(makeStudioText())} title="Add text to scene">T<span className="rail-label">Text</span></button>
+          <button type="button" onClick={() => addObject(makeStudioText())} title="Add text to scene" aria-label="Add text to scene">T<span className="rail-label">Add Text</span></button>
           <button type="button" className={flyout === "rigging" ? "active" : ""} onClick={() => setFlyout(flyout === "rigging" ? null : "rigging")} title="Custom character rigging" aria-label="Custom character rigging">🧍<span className="rail-label">Rigging</span></button>
         </nav>
         )}

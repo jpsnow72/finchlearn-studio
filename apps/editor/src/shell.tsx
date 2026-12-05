@@ -496,6 +496,12 @@ export function FrontPage({
         )}
         {restoreNote && <p className="shell-empty">{restoreNote}</p>}
         <div className="shell-ctas">
+          {/* FinchVideo Advanced entry (issue #563): visible hub link
+              to the studio-next workspace, named with the FinchVideo
+              name so it can be found without knowing the URL. */}
+          <a className="shell-cta secondary" href="/studio-next">
+            FinchVideo Advanced
+          </a>
           <button
             type="button"
             className="shell-cta"

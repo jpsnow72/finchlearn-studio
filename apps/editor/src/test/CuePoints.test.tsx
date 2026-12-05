@@ -78,7 +78,7 @@ describe("CuePoints panel", () => {
     useStudioStore.getState().addCueMarker("chapter", 1000);
     const { container, unmount } = renderPanel(0);
     const chip = container.querySelector<HTMLButtonElement>(
-      'button[aria-label^="Edit Chapter marker"]',
+      'button[aria-label^="1.0s · Chapter"]',
     );
     act(() => chip?.click());
     const del = [...container.querySelectorAll("button")].find(
