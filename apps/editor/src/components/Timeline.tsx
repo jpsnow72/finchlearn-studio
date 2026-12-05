@@ -65,12 +65,13 @@ export function clipSubRows(
 
 interface ClipDrag {
   id: string;
-  edge: "start" | "end";
-  startMs: number;
-  durationMs: number;
-  pointerX: number;
+  mode: "move" | "start" | "end";
+  originStartMs: number;
+  originDurationMs: number;
+  originPointerX: number;
   sceneDurationMs: number;
   msPerPixel: number;
+  moved: boolean;
 }
 
 interface Region {
@@ -107,6 +108,11 @@ export function Timeline({
   const [region, setRegion] = useState<Region | null>(null);
   const regionStart = useRef<number | null>(null);
   const drag = useRef<ClipDrag | null>(null);
+  // Set when a clip drag (move or trim) ends: the click the browser
+  // fires right after mouseup lands on the grid and must not be read
+  // as a playhead seek (issue #2247: dragging a clip scrubbed the
+  // playhead instead of moving the clip).
+  const suppressSeek = useRef(false);
   const gridRef = useRef<HTMLDivElement>(null);
 
   const idx = project.scenes.findIndex((s) => s.id === currentSceneId);
@@ -122,15 +128,13 @@ export function Timeline({
   useEffect(() => () => endTimelineEdit(), [endTimelineEdit]);
 
   useEffect(() => {
-    const move = (event: MouseEvent) => {
+    const applyDrag = (clientX: number) => {
       const active = drag.current;
       if (!active) return;
-      const deltaMs = (event.clientX - active.pointerX) * active.msPerPixel;
-      const edgeMs = active.edge === "start"
-        ? active.startMs + deltaMs
-        : active.startMs + active.durationMs + deltaMs;
-      let snappedEdge = edgeMs;
-      if (snapEnabled) {
+      if (Math.abs(clientX - active.originPointerX) > 3) active.moved = true;
+      const deltaMs = (clientX - active.originPointerX) * active.msPerPixel;
+      const snapEdge = (edgeMs: number) => {
+        if (!snapEnabled) return edgeMs;
         const toleranceMs = 8 * active.msPerPixel;
         const otherEdges = clips
           .filter((clip) => clip.id !== active.id)
@@ -139,47 +143,64 @@ export function Timeline({
             return [range.startMs, range.startMs + range.durationMs];
           });
         const candidates = [0, active.sceneDurationMs, local, ...otherEdges];
-        snappedEdge = snapTimelineTime(edgeMs, candidates, toleranceMs);
-      }
-      if (active.edge === "start") {
-        const startMs = Math.max(0, Math.min(snappedEdge, active.startMs + active.durationMs - 100));
-        const durationMs = active.startMs + active.durationMs - startMs;
+        return snapTimelineTime(edgeMs, candidates, toleranceMs);
+      };
+      const originEndMs = active.originStartMs + active.originDurationMs;
+      if (active.mode === "move") {
+        const snapped = snapEdge(active.originStartMs + deltaMs);
+        const startMs = Math.max(
+          0,
+          Math.min(snapped, active.sceneDurationMs - active.originDurationMs),
+        );
+        if (startMs !== active.originStartMs) {
+          updateClip(active.id, { startMs }, false);
+        }
+      } else if (active.mode === "start") {
+        const snapped = snapEdge(active.originStartMs + deltaMs);
+        const startMs = Math.max(0, Math.min(snapped, originEndMs - 100));
         updateClip(active.id, {
           startMs,
-          durationMs,
+          durationMs: originEndMs - startMs,
           trimEdge: "start",
         }, false);
-        active.startMs = startMs;
-        active.durationMs = durationMs;
       } else {
+        const snapped = snapEdge(originEndMs + deltaMs);
         const durationMs = Math.max(
           100,
-          Math.min(active.sceneDurationMs, snappedEdge) - active.startMs,
+          Math.min(active.sceneDurationMs, snapped) - active.originStartMs,
         );
         updateClip(active.id, {
           durationMs,
           trimEdge: "end",
         }, false);
-        active.durationMs = durationMs;
       }
-      active.pointerX = event.clientX;
     };
+    const moveMouse = (event: MouseEvent) => applyDrag(event.clientX);
+    const movePointer = (event: PointerEvent) => applyDrag(event.clientX);
     const end = () => {
-      endTimelineEdit();
+      if (!drag.current) return;
+      if (drag.current.moved) suppressSeek.current = true;
       drag.current = null;
+      endTimelineEdit();
     };
-    window.addEventListener("mousemove", move);
+    window.addEventListener("mousemove", moveMouse);
     window.addEventListener("mouseup", end);
+    window.addEventListener("pointermove", movePointer);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
     return () => {
-      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mousemove", moveMouse);
       window.removeEventListener("mouseup", end);
+      window.removeEventListener("pointermove", movePointer);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
     };
   }, [clips, endTimelineEdit, local, snapEnabled, updateClip]);
 
-  const beginTrim = (
-    event: ReactMouseEvent<HTMLButtonElement>,
+  const beginClipDrag = (
+    event: { preventDefault: () => void; stopPropagation: () => void; clientX: number },
     clipId: string,
-    edge: "start" | "end",
+    mode: ClipDrag["mode"],
   ) => {
     event.preventDefault();
     event.stopPropagation();
@@ -190,12 +211,13 @@ export function Timeline({
     if (trackWidth <= 0) return;
     drag.current = {
       id: clip.id,
-      edge,
-      startMs: range.startMs,
-      durationMs: range.durationMs,
-      pointerX: event.clientX,
+      mode,
+      originStartMs: range.startMs,
+      originDurationMs: range.durationMs,
+      originPointerX: event.clientX,
       sceneDurationMs: sceneDuration,
       msPerPixel: sceneDuration / trackWidth,
+      moved: false,
     };
     beginTimelineEdit();
     selectClip(clipId);
@@ -283,6 +305,10 @@ export function Timeline({
   };
 
   const changePlayhead = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (suppressSeek.current) {
+      suppressSeek.current = false;
+      return;
+    }
     if (!gridRef.current) return;
     const bounds = gridRef.current.getBoundingClientRect();
     const trackWidth = bounds.width - 70;
@@ -518,6 +544,7 @@ export function Timeline({
                         key={clip.id}
                         className={`timeline-clip${clip.id === selectedClipId ? " selected" : ""}`}
                         style={{ left: `${left}%`, width: `${width}%`, top: `${CLIP_ROW_GAP_PX + row * (CLIP_ROW_HEIGHT_PX + CLIP_ROW_GAP_PX)}px`, height: `${CLIP_ROW_HEIGHT_PX}px` }}
+                        onPointerDown={(event) => beginClipDrag(event, clip.id, "move")}
                         onClick={(event) => {
                           event.stopPropagation();
                           selectClip(clip.id);
@@ -537,7 +564,7 @@ export function Timeline({
                           type="button"
                           className="timeline-trim-handle start"
                           aria-label={`Trim start of ${clip.name ?? clip.type}`}
-                          onMouseDown={(event) => beginTrim(event, clip.id, "start")}
+                          onPointerDown={(event) => beginClipDrag(event, clip.id, "start")}
                           onFocus={() => selectClip(clip.id)}
                           onKeyDown={(event) => trimWithKeys(event, clip.id, "start")}
                         />
@@ -546,7 +573,7 @@ export function Timeline({
                           type="button"
                           className="timeline-trim-handle end"
                           aria-label={`Trim end of ${clip.name ?? clip.type}`}
-                          onMouseDown={(event) => beginTrim(event, clip.id, "end")}
+                          onPointerDown={(event) => beginClipDrag(event, clip.id, "end")}
                           onFocus={() => selectClip(clip.id)}
                           onKeyDown={(event) => trimWithKeys(event, clip.id, "end")}
                         />

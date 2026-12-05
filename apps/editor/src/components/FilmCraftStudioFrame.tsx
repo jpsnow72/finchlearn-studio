@@ -35,6 +35,7 @@ import {
   captionsToVtt,
   clipFromAsset,
   emptyNleState,
+  moveClip,
   setClipVolume,
   splitClipAt,
   trackEndMs,
@@ -428,6 +429,12 @@ export function FilmCraftStudioFrame({
               ? splitClipAt(current, current.selectedClipId, current.playheadMs)
               : current,
           )
+        }
+        onMoveClip={(clipId, toStartMs) =>
+          commitNle((current) => moveClip(current, clipId, toStartMs))
+        }
+        onTrimClip={(clipId, edge, toMs) =>
+          commitNle((current) => trimClip(current, clipId, edge, toMs))
         }
         onSeek={(ms) => updateEphemeralNle((current) => ({ ...current, playheadMs: ms }))}
       />
