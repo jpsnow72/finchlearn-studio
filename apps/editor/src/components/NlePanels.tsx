@@ -13,7 +13,7 @@
  * the inspector numeric fields and split at the playhead. All state
  * changes go through the pure operations in nleState.
  */
-import { useState } from "react";
+import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { MediaAsset } from "@finch-studio/media";
 import {
   LIBRARY_ASSET_DRAG_TYPE,
@@ -204,6 +204,22 @@ export interface TimelineAreaProps {
   onDropAsset: (asset: MediaAsset, atMs: number) => void;
   onSplitAtPlayhead: () => void;
   onSeek: (ms: number) => void;
+  /** Pointer drag on a clip body moves it (issue #2247). */
+  onMoveClip?: ((clipId: string, toStartMs: number) => void) | undefined;
+  /** Pointer drag on a clip edge (outer 10px) trims it (issue #2247). */
+  onTrimClip?:
+    | ((clipId: string, edge: "start" | "end", toMs: number) => void)
+    | undefined;
+}
+
+interface TimelineClipDrag {
+  clipId: string;
+  mode: "move" | "start" | "end";
+  originStartMs: number;
+  originDurationMs: number;
+  originClientX: number;
+  latestMs: number;
+  moved: boolean;
 }
 
 export function TimelineArea({
@@ -213,7 +229,66 @@ export function TimelineArea({
   onDropAsset,
   onSplitAtPlayhead,
   onSeek,
+  onMoveClip,
+  onTrimClip,
 }: TimelineAreaProps) {
+  const clipDrag = useRef<TimelineClipDrag | null>(null);
+  // The click a browser fires after a clip drag lands on the lane and
+  // must not be read as a playhead seek (issue #2247).
+  const suppressSeek = useRef(false);
+
+  const beginClipDrag = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    clip: NleClip,
+  ) => {
+    if (!onMoveClip && !onTrimClip) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const offsetPx = event.clientX - rect.left;
+    const edgePx = 10;
+    let mode: TimelineClipDrag["mode"] = "move";
+    if (onTrimClip && offsetPx <= edgePx) mode = "start";
+    else if (onTrimClip && offsetPx >= rect.width - edgePx) mode = "end";
+    if (mode === "move" && !onMoveClip) return;
+    event.stopPropagation();
+    onSelectClip(clip.id);
+    const originEndMs = clip.startMs + clip.durationMs;
+    const dragState: TimelineClipDrag = {
+      clipId: clip.id,
+      mode,
+      originStartMs: clip.startMs,
+      originDurationMs: clip.durationMs,
+      originClientX: event.clientX,
+      latestMs: mode === "end" ? originEndMs : clip.startMs,
+      moved: false,
+    };
+    clipDrag.current = dragState;
+    const handleMove = (moveEvent: PointerEvent) => {
+      const dxPx = moveEvent.clientX - dragState.originClientX;
+      if (Math.abs(dxPx) > 3) dragState.moved = true;
+      const deltaMs = (dxPx / state.pxPerSecond) * 1000;
+      dragState.latestMs =
+        dragState.mode === "end"
+          ? originEndMs + deltaMs
+          : dragState.originStartMs + deltaMs;
+    };
+    const handleUp = () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
+      if (clipDrag.current === dragState) clipDrag.current = null;
+      if (!dragState.moved) return;
+      suppressSeek.current = true;
+      if (dragState.mode === "move") {
+        onMoveClip?.(dragState.clipId, Math.max(0, Math.round(dragState.latestMs)));
+      } else {
+        onTrimClip?.(dragState.clipId, dragState.mode, Math.round(dragState.latestMs));
+      }
+    };
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
+  };
+
   const duration = timelineDurationMs(state);
   const widthPx = Math.max(600, (duration / 1000) * state.pxPerSecond + 120);
   return (
@@ -257,6 +332,10 @@ export function TimelineArea({
               className="timeline-lane nle-lane"
               data-testid={`track-${track.id}`}
               onClick={(event) => {
+                if (suppressSeek.current) {
+                  suppressSeek.current = false;
+                  return;
+                }
                 const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
                 const xPx = Math.max(0, event.clientX - rect.left - 70);
                 onSeek((xPx / state.pxPerSecond) * 1000);
@@ -292,6 +371,7 @@ export function TimelineArea({
                             style={{ left: geometry.leftPx, width: geometry.widthPx }}
                             aria-label={`Clip ${clip.name}, starts ${formatTime(clip.startMs)}, duration ${formatTime(clip.durationMs)}`}
                             aria-pressed={clip.id === state.selectedClipId}
+                            onPointerDown={(event) => beginClipDrag(event, clip)}
                             onClick={(event) => {
                               event.stopPropagation();
                               onSelectClip(clip.id);
