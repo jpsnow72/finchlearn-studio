@@ -457,10 +457,10 @@ export function RiggingWizard() {
     <div className="panel rigging-wizard">
       <div className="panel-title">Custom character rigging</div>
       <div className="seg" role="tablist" aria-label="Character source">
-        <button type="button" className={tab === "single" ? "active" : ""} onClick={() => setTab("single")}>One PNG</button>
-        <button type="button" className={tab === "parts" ? "active" : ""} onClick={() => setTab("parts")}>Part PNGs</button>
-        <button type="button" className={tab === "svg" ? "active" : ""} onClick={() => setTab("svg")}>SVG template</button>
-        <button type="button" className={tab === "generated" ? "active" : ""} onClick={() => setTab("generated")}>AI generate</button>
+        <button type="button" role="tab" aria-selected={tab === "single"} className={tab === "single" ? "active" : ""} onClick={() => setTab("single")}>One PNG</button>
+        <button type="button" role="tab" aria-selected={tab === "parts"} className={tab === "parts" ? "active" : ""} onClick={() => setTab("parts")}>Part PNGs</button>
+        <button type="button" role="tab" aria-selected={tab === "svg"} className={tab === "svg" ? "active" : ""} onClick={() => setTab("svg")}>SVG template</button>
+        <button type="button" role="tab" aria-selected={tab === "generated"} className={tab === "generated" ? "active" : ""} onClick={() => setTab("generated")}>AI generate</button>
       </div>
 
       {tab === "single" && (

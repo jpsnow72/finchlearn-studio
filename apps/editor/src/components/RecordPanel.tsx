@@ -132,6 +132,8 @@ export function RecordPanel({
           <button
             key={m}
             type="button"
+            role="tab"
+            aria-selected={mode === m}
             className={mode === m ? "active" : ""}
             onClick={() => setMode(m)}
             disabled={busy}
