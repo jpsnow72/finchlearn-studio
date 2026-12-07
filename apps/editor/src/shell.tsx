@@ -18,8 +18,9 @@ import { useEffect, useState } from "react";
 import { App } from "./App";
 import { FilmCraftStudioFrame } from "./components/FilmCraftStudioFrame";
 import { currentSession, signIn, signInWithGoogle, signOut, supabaseEnabled } from "./supabase";
-import { useStudioStore, makeStarterProject, readProjectLibrary, libraryProject } from "./store";
+import { useStudioStore, makeStarterProject, readProjectLibrary, libraryProject, removeProjectFromLibrary } from "./store";
 import {
+  deleteCloudProject,
   fetchCloudProject,
   listCloudExports,
   listCloudProjects,
@@ -374,6 +375,10 @@ export function FrontPage({
   const [cloudProjects, setCloudProjects] = useState<CloudProjectSummary[]>([]);
   const [cloudExports, setCloudExports] = useState<CloudExport[]>([]);
   const [restoreNote, setRestoreNote] = useState("");
+  // Project deletion (issue #574): a two-step confirm on the card,
+  // then the id is hidden from every list in this hub view.
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     let live = true;
     void listCloudProjects().then((rows) => {
@@ -386,6 +391,40 @@ export function FrontPage({
       live = false;
     };
   }, []);
+  const deleteProject = (p: { id: string; name: string }) => {
+    removeProjectFromLibrary(p.id);
+    try {
+      const kept = readList<SavedProject>(PROJECTS_KEY).filter((x) => x.id !== p.id);
+      localStorage.setItem(PROJECTS_KEY, JSON.stringify(kept));
+    } catch {
+      // storage unavailable: the in-memory hide below still applies
+    }
+    setDeletedIds((prev) => new Set(prev).add(p.id));
+    setConfirmDeleteId(null);
+    if (p.id === current.id) newProject();
+    setRestoreNote(`Deleted "${p.name}".`);
+    void deleteCloudProject(p.id);
+  };
+  const deleteControls = (p: { id: string; name: string }) =>
+    confirmDeleteId === p.id ? (
+      <span>
+        <span>Delete this project? This cannot be undone.</span>{" "}
+        <button type="button" onClick={() => deleteProject(p)}>
+          Delete project
+        </button>{" "}
+        <button type="button" onClick={() => setConfirmDeleteId(null)}>
+          Cancel
+        </button>
+      </span>
+    ) : (
+      <button
+        type="button"
+        aria-label={`Delete ${p.name}`}
+        onClick={() => setConfirmDeleteId(p.id)}
+      >
+        Delete
+      </button>
+    );
   const library = readProjectLibrary();
   const projects: SavedProject[] = [
     { id: current.id, name: current.name, updatedAt: new Date().toISOString() },
@@ -409,8 +448,9 @@ export function FrontPage({
       setRestoreNote("That project is not stored on this device. Check the cloud list below.");
     }
   };
+  const visibleProjects = projects.filter((p) => !deletedIds.has(p.id));
   const cloudOnlyProjects = cloudProjects.filter(
-    (cp) => !projects.some((p) => p.id === cp.id),
+    (cp) => !projects.some((p) => p.id === cp.id) && !deletedIds.has(cp.id),
   );
   const exportsList: SavedExport[] = [
     ...localExports,
@@ -458,11 +498,11 @@ export function FrontPage({
       </p>
       <section className="shell-lane">
         <h2>Continue Editing</h2>
-        {projects.length === 0 ? (
+        {visibleProjects.length === 0 ? (
           <p className="shell-empty">No projects yet. Start your first video.</p>
         ) : (
           <div className="shell-cards" data-strip-label="Continue editing projects">
-            {projects.map((p) => (
+            {visibleProjects.map((p) => (
               <div className="shell-card" key={p.id}>
                 <div className="shell-card-thumb" aria-hidden="true">{p.name.trim().charAt(0).toUpperCase() || "\u{1F3AC}"}</div>
                 <h3 className="shell-card-title">{p.name} <span className="sr-only">(edited {new Date(p.updatedAt).toLocaleDateString()})</span></h3>
@@ -473,7 +513,8 @@ export function FrontPage({
                   onClick={() => openLocalProject(p.id)}
                 >
                   Open
-                </button>
+                </button>{" "}
+                {deleteControls(p)}
               </div>
             ))}
             {cloudOnlyProjects.map((p) => (
@@ -489,7 +530,8 @@ export function FrontPage({
                   onClick={() => void openCloudProject(p.id)}
                 >
                   Open
-                </button>
+                </button>{" "}
+                {deleteControls(p)}
               </div>
             ))}
           </div>
