@@ -41,6 +41,10 @@ const MAX_TOTAL_MS = 600_000;
 const RENDER_TIMEOUT_MS = 12 * 60_000;
 const ALLOWED_ORIGINS = new Set([
   "https://studio.finchlearn.com",
+  // The Studio dev build (issue #573): without this origin the
+  // browser blocks the job POST from devstudio and the client only
+  // sees a failed fetch, while production renders fine.
+  "https://devstudio.finchlearn.com",
   "https://finchlearn-studio.pages.dev",
   "http://localhost:5173",
 ]);
