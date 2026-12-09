@@ -8,7 +8,7 @@
   --muted: #9aa0b4;
   --accent: #6ea8fe;
   --accent2: #3f6cc4;
-  --danger: #e0685c;
+  --danger: #ef7d72;
   --radius: 10px;
   --overlay: rgba(0, 0, 0, 0.64);
   /* Studio design language tokens (issue #530, interim polish):
@@ -84,6 +84,7 @@ body {
   color: var(--text);
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
+a { color: var(--accent); }
 button {
   font: inherit;
   color: var(--text);
@@ -204,7 +205,7 @@ input[type="range"] { accent-color: var(--accent); }
   box-shadow: 0 8px 30px rgba(0,0,0,0.35);
 }
 .studio-stage.path-edit { cursor: crosshair; }
-.studio-obj { position: absolute; min-width: 0; }
+.studio-obj { position: absolute; min-width: 0; cursor: grab; touch-action: none; }
 /* Stage text container (issue #285): text wraps or clips inside its own
    object box and can never push past the stage bounds. One shared rule
    for every text object, matching the truncation rule set below. */

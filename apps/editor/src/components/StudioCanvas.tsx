@@ -5,7 +5,7 @@
  * Click selects; in path-edit mode, clicks drop waypoints for the selected
  * character (coordinates in scene pixels).
  */
-import { useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import type { CharacterObject } from "@finch-studio/core";
 import {
   timelineClipRange,
@@ -53,12 +53,51 @@ export function StudioCanvas({
   const setProjectAspect = useStudioStore((s) => s.setProjectAspect);
   const duplicateAtAspect = useStudioStore((s) => s.duplicateAtAspect);
   const selectObject = useStudioStore((s) => s.selectObject);
+  const updateObject = useStudioStore((s) => s.updateObject);
+  const beginTimelineEdit = useStudioStore((s) => s.beginTimelineEdit);
+  const endTimelineEdit = useStudioStore((s) => s.endTimelineEdit);
   const selectedObjectIds = useStudioStore((s) => s.selectedObjectIds);
   const addWaypoint = useStudioStore((s) => s.addWaypoint);
   const wrapRef = useRef<HTMLDivElement>(null);
+  // Canvas object drag (issue #569): the stage objects had a click
+  // handler only, so the pointer drag path was dead while the
+  // Properties X/Y inputs worked. A drag selects the object, then
+  // moves it through the same store update the Properties inputs
+  // use, bracketed by the shared edit-origin pair the timeline drag
+  // uses, so a whole drag lands as one undo step on release.
+  const dragRef = useRef<{
+    id: string;
+    startX: number;
+    startY: number;
+    orig: { x: number; y: number; w: number; h: number };
+  } | null>(null);
   const [scale, setScale] = useState(0.5);
   // Safe zone overlays and alignment guides (issue #13 ergonomics).
   const [showGuides, setShowGuides] = useState(false);
+  useEffect(() => {
+    const move = (e: { clientX: number; clientY: number }) => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      const x = Math.round(drag.orig.x + (e.clientX - drag.startX) / scale);
+      const y = Math.round(drag.orig.y + (e.clientY - drag.startY) / scale);
+      updateObject(drag.id, {
+        position: { ...drag.orig, x, y },
+      } as never);
+    };
+    const up = () => {
+      if (!dragRef.current) return;
+      dragRef.current = null;
+      endTimelineEdit();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+  }, [scale, updateObject, endTimelineEdit]);
 
   // The stage frame follows the project aspect (issue #13): the canvas,
   // the safe-area preview, and exports all use this one frame.
@@ -180,6 +219,29 @@ export function StudioCanvas({
                     onClick={(e) => {
                       e.stopPropagation();
                       if (!pathEdit) selectObject(o.id, e.shiftKey);
+                    }}
+                    onPointerDown={(e) => {
+                      if (pathEdit || e.button !== 0 || e.shiftKey) return;
+                      if (
+                        (e.target as HTMLElement).closest(
+                          "button, a, input, select, textarea",
+                        )
+                      )
+                        return;
+                      if (!selectedObjectIds.includes(o.id)) selectObject(o.id);
+                      const pos = o.position ?? {};
+                      dragRef.current = {
+                        id: o.id,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        orig: {
+                          x: pos.x ?? 0,
+                          y: pos.y ?? 0,
+                          w: pos.w ?? 200,
+                          h: pos.h ?? 100,
+                        },
+                      };
+                      beginTimelineEdit();
                     }}
                   >
                     <StudioObjectRenderer

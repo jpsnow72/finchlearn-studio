@@ -415,6 +415,23 @@ export function libraryProject(id: string): VideoProject | null {
   return readProjectLibrary().find((e) => e.project.id === id)?.project ?? null;
 }
 
+/** Remove a project from this device (issue #574): its library entry
+ * goes, and the autosave slot is cleared when it holds that project,
+ * so a deleted project does not reappear on the next load. */
+export function removeProjectFromLibrary(id: string): void {
+  try {
+    const entries = readProjectLibrary().filter((e) => e.project.id !== id);
+    localStorage.setItem(LIBRARY_KEY, JSON.stringify(entries));
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { id?: string } | null;
+      if (parsed?.id === id) localStorage.removeItem(STORAGE_KEY);
+    }
+  } catch {
+    // storage unavailable: non-fatal, the cloud row delete still runs
+  }
+}
+
 function saveToLibrary(project: VideoProject): void {
   try {
     const json = JSON.stringify(project);

@@ -24,7 +24,16 @@ export async function requestServerRender(
   if (!serverRenderConfigured) {
     throw new Error("Server rendering is not configured in this build.");
   }
-  const begin = await fetch(`${RENDER_URL}/jobs`, {
+  const fetchRender = async (input: string, init?: RequestInit): Promise<Response> => {
+    try {
+      return await fetch(input, init);
+    } catch {
+      throw new Error(
+        "the render service could not be reached. It may be offline, or this site is not on its allowed list.",
+      );
+    }
+  };
+  const begin = await fetchRender(`${RENDER_URL}/jobs`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-render-key": RENDER_KEY },
     body: JSON.stringify({
@@ -50,7 +59,7 @@ export async function requestServerRender(
   for (;;) {
     if (Date.now() > deadline) throw new Error("the server render timed out (15 minutes)");
     await new Promise((r) => setTimeout(r, 3000));
-    const poll = await fetch(`${RENDER_URL}/jobs/${jobId}`, {
+    const poll = await fetchRender(`${RENDER_URL}/jobs/${jobId}`, {
       headers: { "x-render-token": token },
     });
     if (!poll.ok) continue;
@@ -66,7 +75,7 @@ export async function requestServerRender(
     );
   }
 
-  const file = await fetch(`${RENDER_URL}/jobs/${jobId}/file?token=${token}`);
+  const file = await fetchRender(`${RENDER_URL}/jobs/${jobId}/file?token=${token}`);
   if (!file.ok) throw new Error(`the finished video could not be downloaded (${file.status})`);
   return await file.blob();
 }

@@ -259,16 +259,16 @@ export function MediaPanel() {
     <div className="panel">
       <div className="panel-title">Media</div>
       <div className="media-tabs" role="tablist">
-        <button type="button" className={tab === "stock" ? "active" : ""} onClick={() => setTab("stock")}>Finch Stock</button>
-        <button type="button" className={tab === "unsplash" ? "active" : ""} onClick={() => setTab("unsplash")}>Unsplash</button>
-        <button type="button" className={tab === "mine" ? "active" : ""} onClick={() => setTab("mine")}>My media</button>
-        <button type="button" className={tab === "record" ? "active" : ""} onClick={() => setTab("record")}>Record</button>
-        <button type="button" className={tab === "groups" ? "active" : ""} onClick={() => setTab("groups")}>Groups</button>
-        <button type="button" className={tab === "props" ? "active" : ""} onClick={() => setTab("props")}>Props</button>
-        <button type="button" className={tab === "backgrounds" ? "active" : ""} onClick={() => setTab("backgrounds")}>Backgrounds</button>
-        <button type="button" className={tab === "generate" ? "active" : ""} onClick={() => setTab("generate")}>Generate</button>
-        <button type="button" className={tab === "builtin" ? "active" : ""} onClick={() => setTab("builtin")}>Built-in</button>
-        <button type="button" className={tab === "browse" ? "active" : ""} onClick={() => setTab("browse")}>Browse</button>
+        <button type="button" role="tab" aria-selected={tab === "stock"} className={tab === "stock" ? "active" : ""} onClick={() => setTab("stock")}>Finch Stock</button>
+        <button type="button" role="tab" aria-selected={tab === "unsplash"} className={tab === "unsplash" ? "active" : ""} onClick={() => setTab("unsplash")}>Unsplash</button>
+        <button type="button" role="tab" aria-selected={tab === "mine"} className={tab === "mine" ? "active" : ""} onClick={() => setTab("mine")}>My media</button>
+        <button type="button" role="tab" aria-selected={tab === "record"} className={tab === "record" ? "active" : ""} onClick={() => setTab("record")}>Record</button>
+        <button type="button" role="tab" aria-selected={tab === "groups"} className={tab === "groups" ? "active" : ""} onClick={() => setTab("groups")}>Groups</button>
+        <button type="button" role="tab" aria-selected={tab === "props"} className={tab === "props" ? "active" : ""} onClick={() => setTab("props")}>Props</button>
+        <button type="button" role="tab" aria-selected={tab === "backgrounds"} className={tab === "backgrounds" ? "active" : ""} onClick={() => setTab("backgrounds")}>Backgrounds</button>
+        <button type="button" role="tab" aria-selected={tab === "generate"} className={tab === "generate" ? "active" : ""} onClick={() => setTab("generate")}>Generate</button>
+        <button type="button" role="tab" aria-selected={tab === "builtin"} className={tab === "builtin" ? "active" : ""} onClick={() => setTab("builtin")}>Built-in</button>
+        <button type="button" role="tab" aria-selected={tab === "browse"} className={tab === "browse" ? "active" : ""} onClick={() => setTab("browse")}>Browse</button>
       </div>
       {tab === "props" || tab === "backgrounds" ? (
         <div>

@@ -3,6 +3,11 @@
  * small complete project the user can load and make their own; loading
  * replaces the current project (autosave keeps the previous session in
  * the snapshots panel pattern: take a snapshot first if it matters).
+ *
+ * Issue #570: Use applies the template in one click or Enter press.
+ * The earlier two-step Use then Replace flow read as a dead button in
+ * live use (nothing about the project changed on Use), which blocked
+ * the first-time template flow entirely.
  */
 import type { VideoProject, VideoScene } from "@finch-studio/core";
 import { useState } from "react";
@@ -118,10 +123,19 @@ TEMPLATES.push(...MORE_TEMPLATES);
 
 export function TemplatesPanel() {
   const loadProject = useStudioStore((s) => s.loadProject);
-  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [applied, setApplied] = useState<string | null>(null);
   return (
     <div className="panel">
       <div className="panel-title">Templates</div>
+      <p className="muted small">
+        Use replaces the current project in the editor. Your previous
+        project stays in the dashboard list and in snapshots.
+      </p>
+      {applied && (
+        <p className="muted" role="status">
+          Template applied: {applied}. It is open in the editor now.
+        </p>
+      )}
       {TEMPLATES.map((t) => (
         <div key={t.id} className="lib-snap">
           <span>
@@ -129,26 +143,16 @@ export function TemplatesPanel() {
             <br />
             <span className="muted">{t.blurb}</span>
           </span>
-          {confirmId === t.id ? (
-            <span>
-              <button
-                type="button"
-                onClick={() => {
-                  loadProject(t.build());
-                  setConfirmId(null);
-                }}
-              >
-                Replace project
-              </button>
-              <button type="button" onClick={() => setConfirmId(null)}>
-                Cancel
-              </button>
-            </span>
-          ) : (
-            <button type="button" onClick={() => setConfirmId(t.id)}>
-              Use
-            </button>
-          )}
+          <button
+            type="button"
+            aria-label={`Use the ${t.name} template`}
+            onClick={() => {
+              loadProject(t.build());
+              setApplied(t.name);
+            }}
+          >
+            Use
+          </button>
         </div>
       ))}
     </div>

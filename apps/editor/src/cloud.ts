@@ -188,6 +188,14 @@ export async function listCloudProjects(): Promise<CloudProjectSummary[]> {
   }));
 }
 
+/** Delete a cloud project row (issue #574). Returns false when
+ * signed out or unconfigured, so local-only deletion still works. */
+export async function deleteCloudProject(id: string): Promise<boolean> {
+  if (!supabaseEnabled || !supabase) return false;
+  const { error } = await supabase.from("studio_projects").delete().eq("id", id);
+  return !error;
+}
+
 export async function fetchCloudProject(id: string): Promise<VideoProject | null> {
   if (!supabaseEnabled || !supabase) return null;
   const { data, error } = await supabase
