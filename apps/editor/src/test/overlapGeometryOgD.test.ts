@@ -40,3 +40,10 @@ describe("OG-D #494: topbar padding on the 4px spacing scale", () => {
     expect(CSS).not.toMatch(/\.topbar\s*\{[^}]*padding:\s*10px\s+16px/);
   });
 });
+
+describe("OG-D #495: timeline padding on the 4px spacing scale", () => {
+  it("uses 12px padding on .timeline instead of off-scale 10px 12px", () => {
+    expect(CSS).toContain("border-radius: var(--radius); padding: 12px;");
+    expect(CSS).not.toMatch(/\.timeline\s*\{[^}]*padding:\s*10px\s+12px/);
+  });
+});
