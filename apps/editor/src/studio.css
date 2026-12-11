@@ -265,7 +265,10 @@ input[type="range"] { accent-color: var(--accent); }
 .scene-name > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scene-name-input { width: 100%; padding: 2px 4px; }
 .scene-meta { font-size: 12px; color: var(--muted); }
-.scene-actions { display: flex; gap: 4px; padding: 0 8px 8px; }
+/* Scene action target spacing (#506): 8px gap keeps adjacent 36x36
+   reorder/duplicate/delete buttons on the 4px spacing scale and clear
+   of the spacing.tight (<8px) interactive target threshold. */
+.scene-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 8px 8px; }
 /* Scene action targets (#516, SC 2.5.8): the icon-only reorder,
    duplicate, and delete actions get at least 24x24 CSS px hit bounds;
    the strip layout allows 36px, so that is the floor here, with the

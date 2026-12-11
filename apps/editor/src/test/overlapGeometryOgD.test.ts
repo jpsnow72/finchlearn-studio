@@ -55,3 +55,11 @@ describe("OG-D #496: cue-points padding on the 4px spacing scale", () => {
     );
   });
 });
+
+describe("OG-D #506: scene-actions interactive target spacing", () => {
+  it("separates .scene-actions buttons by 8px instead of 4px", () => {
+    expect(CSS).toContain(
+      ".scene-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 8px 8px; }",
+    );
+  });
+});
