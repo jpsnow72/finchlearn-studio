@@ -47,3 +47,11 @@ describe("OG-D #495: timeline padding on the 4px spacing scale", () => {
     expect(CSS).not.toMatch(/\.timeline\s*\{[^}]*padding:\s*10px\s+12px/);
   });
 });
+
+describe("OG-D #496: cue-points padding on the 4px spacing scale", () => {
+  it("uses 12px top padding on .cue-points instead of off-scale 10px", () => {
+    expect(CSS).toContain(
+      ".cue-points { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }",
+    );
+  });
+});
