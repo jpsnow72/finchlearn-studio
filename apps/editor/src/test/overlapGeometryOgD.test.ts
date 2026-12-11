@@ -33,3 +33,10 @@ describe("OG-D #120: right panel pos-grid and desktop timeline-controls containm
     );
   });
 });
+
+describe("OG-D #494: topbar padding on the 4px spacing scale", () => {
+  it("uses 12px 16px padding on .topbar instead of off-scale 10px", () => {
+    expect(CSS).toContain("padding: 12px 16px;");
+    expect(CSS).not.toMatch(/\.topbar\s*\{[^}]*padding:\s*10px\s+16px/);
+  });
+});
