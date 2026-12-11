@@ -1,0 +1,35 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+/**
+ * OG-D Studio scene editor CSS regression pins (lane agy-overlap-studio).
+ *
+ * jsdom has no layout engine, so these pins lock the stylesheet rules
+ * that resolve the surviving OG-D geometry and spacing defects.
+ */
+const CSS = readFileSync(
+  fileURLToPath(new URL("../studio.css", import.meta.url)),
+  "utf8",
+);
+
+describe("OG-D #120: right panel pos-grid and desktop timeline-controls containment", () => {
+  const desktop = CSS.slice(0, CSS.lastIndexOf("@media (max-width: 820px)"));
+
+  it("constrains .pos-grid tracks and inputs inside .studio-right so Y/W/H cannot clip", () => {
+    expect(desktop).toContain(
+      ".pos-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }",
+    );
+    expect(desktop).toContain(".pos-grid .field { min-width: 0; }");
+    expect(desktop).toContain(".pos-grid input { width: 100%; min-width: 0; }");
+  });
+
+  it("wraps .timeline-controls at desktop widths so playhead controls cannot spill into .studio-right", () => {
+    expect(desktop).toContain(
+      ".timeline-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }",
+    );
+    expect(desktop).toContain(
+      '.timeline-controls input[type="range"] { flex: 1 1 120px; min-width: 0; }',
+    );
+  });
+});

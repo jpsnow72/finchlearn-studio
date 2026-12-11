@@ -278,7 +278,13 @@ input[type="range"] { accent-color: var(--accent); }
 /* Props */
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; font-size: 13px; }
 .field-row { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
-.pos-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 8px; }
+/* Position/size grid (#120): minmax(0, 1fr) and min-width: 0 keep the
+   four X/Y/W/H number fields inside the 290px .studio-right column
+   instead of expanding to intrinsic input widths (~783px) and clipping
+   Y, W, and H past the right panel edge. */
+.pos-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+.pos-grid .field { min-width: 0; }
+.pos-grid input { width: 100%; min-width: 0; }
 .seg { display: flex; gap: 4px; }
 .seg button.active { background: var(--accent2); border-color: var(--accent2); color: #fff; }
 .color-field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
@@ -347,8 +353,11 @@ input[type="range"] { accent-color: var(--accent); }
 }
 .tl-scene.active { background: var(--accent2); border-color: var(--accent2); color: #fff; }
 .timeline-toolbar { display: flex; flex-direction: column; gap: 8px; }
-.timeline-controls { display: flex; align-items: center; gap: 10px; }
-.timeline-controls input[type="range"] { flex: 1; }
+/* Wrap timeline transport controls (#120): just above the 1180px tablet
+   breakpoint the centre column narrows enough that the playhead field
+   overflowed into .studio-right and overlapped inspector effect cards. */
+.timeline-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.timeline-controls input[type="range"] { flex: 1 1 120px; min-width: 0; }
 .timeline-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .timeline-tools button, .timeline-lane-select, .timeline-zoom { font-size: 12px; }
 .timeline-lane-select, .timeline-zoom { display: flex; align-items: center; gap: 6px; }
