@@ -220,6 +220,10 @@ export function CustomCharacterFigure({
       rest.get("legUpperR")?.y ?? 244,
     );
     const neck = rest.get("neck") ?? { x: 100, y: 128 };
+    const shoulderL = rest.get("armUpperL") ?? { x: 74, y: 146 };
+    const shoulderR = rest.get("armUpperR") ?? { x: 126, y: 146 };
+    const leftBound = Math.min(shoulderL.x, shoulderR.x);
+    const rightBound = Math.max(shoulderL.x, shoulderR.x);
     const rootDy = pose.root.dy;
     const band = (clipId: string, transform: string) => (
       <g key={clipId} clipPath={`url(#${clipId}-${def.id})`} transform={transform}>
@@ -237,7 +241,13 @@ export function CustomCharacterFigure({
       <>
         <defs>
           <clipPath id={`upper-${def.id}`}>
-            <rect x={0} y={0} width={200} height={hipY} />
+            <rect x={leftBound} y={0} width={Math.max(1, rightBound - leftBound)} height={hipY} />
+          </clipPath>
+          <clipPath id={`armL-${def.id}`}>
+            <rect x={0} y={0} width={Math.max(1, leftBound)} height={hipY} />
+          </clipPath>
+          <clipPath id={`armR-${def.id}`}>
+            <rect x={rightBound} y={0} width={Math.max(1, 200 - rightBound)} height={hipY} />
           </clipPath>
           <clipPath id={`legL-${def.id}`}>
             <rect x={0} y={hipY} width={100} height={400 - hipY} />
@@ -258,6 +268,14 @@ export function CustomCharacterFigure({
           {band(
             "upper",
             `rotate(${world.torso.angle * 0.6} ${neck.x} ${neck.y})`,
+          )}
+          {band(
+            "armL",
+            `rotate(${world.armUpperL.angle} ${shoulderL.x} ${shoulderL.y})`,
+          )}
+          {band(
+            "armR",
+            `rotate(${world.armUpperR.angle} ${shoulderR.x} ${shoulderR.y})`,
           )}
         </g>
       </>
