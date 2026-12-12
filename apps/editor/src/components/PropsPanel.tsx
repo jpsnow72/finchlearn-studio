@@ -17,7 +17,7 @@ import type {
   KenBurnsFrame,
   LottieObject,
 } from "@finch-studio/core";
-import { ANIMATION_PRESETS, CHARACTER_ANIMATIONS, CHARACTER_ANIMATION_GROUPS, DEFAULT_KEN_BURNS, presetDefaults } from "@finch-studio/core";
+import { ANIMATION_PRESETS, DEFAULT_KEN_BURNS, presetDefaults } from "@finch-studio/core";
 import {
   applyKenBurns,
   applyKineticText,
@@ -36,6 +36,7 @@ import {
 import { useStudioStore, useCurrentScene, useSelectedObject } from "../store";
 import {
   ACTION_CATALOGUE,
+  groupedActionCatalogue,
   INTERACTIONS,
   INTERACTION_NAMES,
   isInteractionRoleAction,
@@ -276,16 +277,18 @@ export function PropsPanel({
                   (two characters)
                 </option>
               )}
-              {CHARACTER_ANIMATION_GROUPS.map((g) => (
-                <optgroup key={g.id} label={g.label}>
-                  {CHARACTER_ANIMATIONS.filter((a) => a.group === g.id).map((a) => (
-                    <option key={a.name} value={a.name} title={a.hint}>
-                      {a.label}
-                      {a.loops ? " (loops)" : ""}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
+              {groupedActionCatalogue()
+                .filter((g) => g.group !== "two-characters")
+                .map((g) => (
+                  <optgroup key={g.group} label={g.label}>
+                    {g.entries.map((a) => (
+                      <option key={a.name} value={a.name} title={a.hint}>
+                        {a.label}
+                        {a.loops ? " (loops)" : ""}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
             </select>
           </label>
           <div className="field">

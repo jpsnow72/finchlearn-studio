@@ -575,6 +575,9 @@ export type CharacterAnimationName =
   | "laugh"
   | "bow"
   | "look-around"
+  | "jump"
+  | "explain"
+  | "think"
   // Two character interaction roles (issues #94 and #96): pair-applied
   // through planInteraction in @finch-studio/characters, never offered in
   // the single character picker; the names resolve to the rigged role
