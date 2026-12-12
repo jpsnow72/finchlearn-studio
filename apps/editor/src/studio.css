@@ -153,8 +153,16 @@ input[type="range"] { accent-color: var(--accent); }
 }
 .export-dialog {
   width: min(440px, 100%);
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  display: flex; flex-direction: column;
   background: var(--bg2); border: 1px solid var(--line);
   border-radius: var(--radius); padding: 16px;
+}
+.export-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 .export-dialog select { width: 100%; }
 .export-progress { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; }
@@ -164,7 +172,8 @@ input[type="range"] { accent-color: var(--accent); }
 .preflight-scene { margin-top: 8px; }
 .preflight-scene-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 13px; }
 .preflight-list { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
-.export-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.export-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.export-footer { flex-shrink: 0; border-top: 1px solid var(--line); padding-top: 12px; }
 
 /* Main layout */
 .studio-main {

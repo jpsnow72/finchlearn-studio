@@ -424,6 +424,7 @@ export function TopBar() {
             aria-labelledby="export-title"
           >
             <div className="panel-title" id="export-title">Export project</div>
+            <div className="export-dialog-body">
             <label className="field">
               Preset
               <select
@@ -561,7 +562,8 @@ export function TopBar() {
               </div>
             )}
             {status && <div className="export-status" role="status">{status}</div>}
-            <div className="export-actions">
+            </div>
+            <div className="export-actions export-footer">
               <button type="button" onClick={() => setDialogOpen(false)} disabled={busy}>
                 Close
               </button>
