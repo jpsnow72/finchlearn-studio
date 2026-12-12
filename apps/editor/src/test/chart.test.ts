@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it } from "vitest";
-import { chartProgress, chartSvg, parseChartTable } from "../chart.js";
+import { describe, expect, it, vi } from "vitest";
+import { chartProgress, chartSvg, drawChartCanvas, parseChartTable } from "../chart.js";
 import { PropsPanel } from "../components/PropsPanel.js";
 import { makeStudioChart, useStudioStore } from "../store.js";
 
@@ -137,5 +137,73 @@ describe("chart elements", () => {
       root.unmount();
     });
     container.remove();
+  });
+  it("renders visible labels, values, and legend in SVG for bar, line, and pie charts (issue #117)", () => {
+    for (const kind of ["bar", "line", "pie"] as const) {
+      const chart = makeStudioChart(kind) as Extract<
+        ReturnType<typeof makeStudioChart>,
+        { type: "chart" }
+      >;
+      const withData = {
+        ...chart,
+        chart: {
+          ...chart.chart,
+          csv: "Month,Sales\nJan,10\nFeb,25\nMar,18",
+        },
+      } as typeof chart;
+      const svg = chartSvg(withData, 1);
+      expect(svg).toContain("<text");
+      expect(svg).toContain("Jan");
+      expect(svg).toContain("Feb");
+      expect(svg).toContain("Mar");
+      expect(svg).toContain("10");
+      expect(svg).toContain("25");
+      expect(svg).toContain("18");
+      if (kind !== "pie") {
+        expect(svg).toContain("Sales");
+      }
+      expect(svg).toContain("var(--text)");
+    }
+  });
+
+  it("draws visible labels, values, and legend on canvas for bar, line, and pie charts (issue #117)", () => {
+    for (const kind of ["bar", "line", "pie"] as const) {
+      const chart = makeStudioChart(kind) as Extract<
+        ReturnType<typeof makeStudioChart>,
+        { type: "chart" }
+      >;
+      const withData = {
+        ...chart,
+        chart: {
+          ...chart.chart,
+          csv: "Month,Sales\nJan,10\nFeb,25",
+        },
+      } as typeof chart;
+      const drawnText: string[] = [];
+      const ctx = {
+        save: vi.fn(),
+        restore: vi.fn(),
+        translate: vi.fn(),
+        beginPath: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        arc: vi.fn(),
+        closePath: vi.fn(),
+        roundRect: vi.fn(),
+        fill: vi.fn(),
+        stroke: vi.fn(),
+        fillText: vi.fn((text: string) => drawnText.push(text)),
+      } as unknown as CanvasRenderingContext2D;
+
+      drawChartCanvas(ctx, withData, 1);
+      const joined = drawnText.join(" ");
+      expect(joined).toContain("Jan");
+      expect(joined).toContain("Feb");
+      expect(joined).toContain("10");
+      expect(joined).toContain("25");
+      if (kind !== "pie") {
+        expect(joined).toContain("Sales");
+      }
+    }
   });
 });

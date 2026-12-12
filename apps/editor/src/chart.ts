@@ -61,6 +61,18 @@ export function resolveChartColor(color: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || color;
 }
 
+function escapeXml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function formatChartValue(value: number): string {
+  return Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100);
+}
+
 export function chartSvg(object: ChartObject, progress: number): string {
   const data = chartDataOf(object);
   const type = object.chart?.chartType ?? "bar";
@@ -71,15 +83,14 @@ export function chartSvg(object: ChartObject, progress: number): string {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" aria-label="Chart with no data"><rect width="${w}" height="${h}" rx="12" fill="var(--bg2)" stroke="var(--line)"/><text x="${w / 2}" y="${h / 2}" text-anchor="middle" fill="var(--muted)" font-family="system-ui">Paste chart data</text></svg>`;
   }
 
-  const pad = 48;
   const values = data.datasets.flatMap((dataset) => dataset.values);
   const max = Math.max(1, ...values);
   if (type === "pie") {
     const total = Math.max(1, values.reduce((sum, value) => sum + Math.max(0, value), 0));
     let angle = -Math.PI / 2;
-    const cx = w / 2;
+    const cx = w * 0.35;
     const cy = h / 2;
-    const r = 130;
+    const r = 115;
     const sectors = data.labels.map((label, index) => {
       const value = data.datasets[0]?.values[index] ?? 0;
       const sweep = (Math.max(0, value) / total) * Math.PI * 2 * progress;
@@ -91,26 +102,58 @@ export function chartSvg(object: ChartObject, progress: number): string {
       const large = sweep > Math.PI ? 1 : 0;
       const path = `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z`;
       angle = end;
-      return `<path d="${path}" fill="${colors[index % colors.length]}"><title>${label}: ${value}</title></path>`;
+      return `<path d="${path}" fill="${colors[index % colors.length]}"><title>${escapeXml(label)}: ${value}</title></path>`;
     }).join("");
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="${type} chart">${sectors}</svg>`;
+    const legendX = w * 0.64;
+    const legendStartY = Math.max(36, cy - (data.labels.length * 26) / 2);
+    const legend = data.labels.map((label, index) => {
+      const value = data.datasets[0]?.values[index] ?? 0;
+      const ly = legendStartY + index * 26;
+      const color = colors[index % colors.length];
+      return `<rect x="${legendX}" y="${ly - 10}" width="12" height="12" rx="3" fill="${color}"/><text x="${legendX + 20}" y="${ly}" fill="var(--text)" font-family="system-ui" font-size="14" dominant-baseline="middle">${escapeXml(label)}: ${formatChartValue(value)}</text>`;
+    }).join("");
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="${type} chart">${sectors}${legend}</svg>`;
   }
 
-  const chartW = w - pad * 2;
-  const chartH = h - pad * 2;
+  const padX = 48;
+  const topPad = 48;
+  const bottomPad = 44;
+  const chartW = w - padX * 2;
+  const chartH = h - topPad - bottomPad;
+  const axisY = topPad + chartH;
+  const axisLine = `<line x1="${padX}" y1="${axisY}" x2="${padX + chartW}" y2="${axisY}" stroke="var(--line)" stroke-width="1"/>`;
+
+  const legendItems = data.datasets.filter((ds) => ds.label);
+  const legend = legendItems.map((dataset, dsIndex) => {
+    const lx = padX + dsIndex * 120;
+    const color = colors[dsIndex % colors.length];
+    return `<rect x="${lx}" y="12" width="12" height="12" rx="3" fill="${color}"/><text x="${lx + 18}" y="18" fill="var(--muted)" font-family="system-ui" font-size="13" dominant-baseline="middle">${escapeXml(dataset.label)}</text>`;
+  }).join("");
+
   if (type === "line") {
     const groupCount = data.labels.length;
     const groupW = groupCount > 1 ? chartW / (groupCount - 1) : chartW;
     const lines = data.datasets.map((dataset, dsIndex) => {
       const points = dataset.values.map((value, index) => {
-        const x = pad + index * groupW;
-        const y = pad + chartH - (value / max) * chartH;
+        const x = padX + (groupCount <= 1 ? chartW / 2 : index * groupW);
+        const y = topPad + chartH - (value / max) * chartH;
         return `${x},${y}`;
       }).join(" ");
       const revealLength = Math.max(1, dataset.values.length * 40);
       return `<polyline points="${points}" fill="none" stroke="${colors[dsIndex % colors.length]}" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="${revealLength}" stroke-dashoffset="${revealLength * (1 - progress)}"/>`;
     }).join("");
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="line chart">${lines}</svg>`;
+    const valueLabels = data.datasets.flatMap((dataset) =>
+      dataset.values.map((value, index) => {
+        const x = padX + (groupCount <= 1 ? chartW / 2 : index * groupW);
+        const y = topPad + chartH - (value / max) * chartH - 12;
+        return `<text x="${x}" y="${y}" text-anchor="middle" fill="var(--text)" font-family="system-ui" font-size="13">${formatChartValue(value)}</text>`;
+      }),
+    ).join("");
+    const categoryLabels = data.labels.map((label, index) => {
+      const x = padX + (groupCount <= 1 ? chartW / 2 : index * groupW);
+      return `<text x="${x}" y="${axisY + 22}" text-anchor="middle" fill="var(--text)" font-family="system-ui" font-size="14">${escapeXml(label)}</text>`;
+    }).join("");
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="line chart">${axisLine}${legend}${lines}${valueLabels}${categoryLabels}</svg>`;
   }
 
   const groupCount = data.labels.length;
@@ -121,12 +164,26 @@ export function chartSvg(object: ChartObject, progress: number): string {
     data.datasets.map((dataset, dsIndex) => {
       const value = dataset.values[groupIndex] ?? 0;
       const bh = (value / max) * chartH * progress;
-      const x = pad + groupIndex * groupW + (groupW - barW * datasetCount) / 2 + dsIndex * barW;
-      const y = pad + chartH - bh;
-      return `<rect x="${x}" y="${y}" width="${Math.max(2, barW - 2)}" height="${bh}" rx="4" fill="${colors[dsIndex % colors.length]}"><title>${label}: ${value}</title></rect>`;
+      const x = padX + groupIndex * groupW + (groupW - barW * datasetCount) / 2 + dsIndex * barW;
+      const y = topPad + chartH - bh;
+      const barWidth = Math.max(2, barW - 2);
+      return `<rect x="${x}" y="${y}" width="${barWidth}" height="${bh}" rx="4" fill="${colors[dsIndex % colors.length]}"><title>${escapeXml(label)}: ${value}</title></rect>`;
     }),
   ).join("");
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="bar chart">${bars}</svg>`;
+  const valueLabels = data.labels.flatMap((_label, groupIndex) =>
+    data.datasets.map((dataset, dsIndex) => {
+      const value = dataset.values[groupIndex] ?? 0;
+      const bh = (value / max) * chartH * progress;
+      const x = padX + groupIndex * groupW + (groupW - barW * datasetCount) / 2 + dsIndex * barW + Math.max(2, barW - 2) / 2;
+      const y = topPad + chartH - bh - 6;
+      return `<text x="${x}" y="${y}" text-anchor="middle" fill="var(--text)" font-family="system-ui" font-size="13">${formatChartValue(value)}</text>`;
+    }),
+  ).join("");
+  const categoryLabels = data.labels.map((label, groupIndex) => {
+    const x = padX + groupIndex * groupW + groupW / 2;
+    return `<text x="${x}" y="${axisY + 22}" text-anchor="middle" fill="var(--text)" font-family="system-ui" font-size="14">${escapeXml(label)}</text>`;
+  }).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="bar chart">${axisLine}${legend}${bars}${valueLabels}${categoryLabels}</svg>`;
 }
 
 export function drawChartCanvas(ctx: CanvasRenderingContext2D, object: ChartObject, progress: number): void {
@@ -138,20 +195,22 @@ export function drawChartCanvas(ctx: CanvasRenderingContext2D, object: ChartObje
   const y = pos.y ?? 0;
   const colors = (object.chart?.colors?.length ? object.chart.colors : [...CHART_COLORS])
     .map(resolveChartColor);
+  const textColor = resolveChartColor("var(--text)");
+  const mutedColor = resolveChartColor("var(--muted)");
+  const lineColor = resolveChartColor("var(--line)");
   if (!data.labels.length || !data.datasets.length) return;
 
   ctx.save();
   ctx.translate(x, y);
   const type = object.chart?.chartType ?? "bar";
-  const pad = Math.min(48, w * 0.12);
   const values = data.datasets.flatMap((dataset) => dataset.values);
   const max = Math.max(1, ...values);
   if (type === "pie") {
     const total = Math.max(1, data.datasets[0]?.values.reduce((sum, value) => sum + Math.max(0, value), 0) ?? 1);
     let angle = -Math.PI / 2;
-    const cx = w / 2;
+    const cx = w * 0.35;
     const cy = h / 2;
-    const r = Math.min(w, h) * 0.36;
+    const r = Math.min(w * 0.28, h * 0.34);
     data.labels.forEach((_label, index) => {
       const value = data.datasets[0]?.values[index] ?? 0;
       const sweep = (Math.max(0, value) / total) * Math.PI * 2 * progress;
@@ -163,40 +222,113 @@ export function drawChartCanvas(ctx: CanvasRenderingContext2D, object: ChartObje
       ctx.fill();
       angle += sweep;
     });
-  } else if (type === "line") {
-    const chartW = w - pad * 2;
-    const chartH = h - pad * 2;
-    data.datasets.forEach((dataset, dsIndex) => {
+    const legendX = w * 0.64;
+    const legendStartY = Math.max(36, cy - (data.labels.length * 26) / 2);
+    ctx.font = "14px system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    data.labels.forEach((label, index) => {
+      const value = data.datasets[0]?.values[index] ?? 0;
+      const ly = legendStartY + index * 26;
+      ctx.fillStyle = colors[index % colors.length];
       ctx.beginPath();
-      dataset.values.forEach((value, index) => {
-        const px = pad + (data.labels.length <= 1 ? chartW / 2 : index * chartW / (data.labels.length - 1));
-        const py = pad + chartH - (value / max) * chartH;
-        if (index === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px * progress + (pad) * (1 - progress), py);
-      });
-      ctx.strokeStyle = colors[dsIndex % colors.length];
-      ctx.lineWidth = 6;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      ctx.stroke();
+      ctx.roundRect(legendX, ly - 6, 12, 12, 3);
+      ctx.fill();
+      ctx.fillStyle = textColor;
+      ctx.fillText(`${label}: ${formatChartValue(value)}`, legendX + 20, ly);
     });
   } else {
-    const chartW = w - pad * 2;
-    const chartH = h - pad * 2;
-    const groupW = chartW / Math.max(1, data.labels.length);
-    const datasetCount = data.datasets.length;
-    const barW = Math.max(2, (groupW * 0.7) / datasetCount);
-    data.labels.forEach((_label, groupIndex) => {
-      data.datasets.forEach((dataset, dsIndex) => {
-        const value = dataset.values[groupIndex] ?? 0;
-        const bh = (value / max) * chartH * progress;
-        const bx = pad + groupIndex * groupW + (groupW - barW * datasetCount) / 2 + dsIndex * barW;
-        ctx.fillStyle = colors[dsIndex % colors.length];
-        ctx.beginPath();
-        ctx.roundRect(bx, pad + chartH - bh, Math.max(2, barW - 2), bh, 4);
-        ctx.fill();
-      });
+    const padX = Math.min(48, w * 0.12);
+    const topPad = Math.min(48, h * 0.15);
+    const bottomPad = Math.min(44, h * 0.14);
+    const chartW = w - padX * 2;
+    const chartH = h - topPad - bottomPad;
+    const axisY = topPad + chartH;
+
+    ctx.strokeStyle = lineColor;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padX, axisY);
+    ctx.lineTo(padX + chartW, axisY);
+    ctx.stroke();
+
+    const legendItems = data.datasets.filter((ds) => ds.label);
+    ctx.font = "13px system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    legendItems.forEach((dataset, dsIndex) => {
+      const lx = padX + dsIndex * 120;
+      ctx.fillStyle = colors[dsIndex % colors.length];
+      ctx.beginPath();
+      ctx.roundRect(lx, 12, 12, 12, 3);
+      ctx.fill();
+      ctx.fillStyle = mutedColor;
+      ctx.fillText(dataset.label, lx + 18, 18);
     });
+
+    if (type === "line") {
+      data.datasets.forEach((dataset, dsIndex) => {
+        ctx.beginPath();
+        dataset.values.forEach((value, index) => {
+          const px = padX + (data.labels.length <= 1 ? chartW / 2 : index * chartW / (data.labels.length - 1));
+          const py = topPad + chartH - (value / max) * chartH;
+          if (index === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px * progress + padX * (1 - progress), py);
+        });
+        ctx.strokeStyle = colors[dsIndex % colors.length];
+        ctx.lineWidth = 6;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.stroke();
+
+        ctx.font = "13px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "alphabetic";
+        ctx.fillStyle = textColor;
+        dataset.values.forEach((value, index) => {
+          const px = padX + (data.labels.length <= 1 ? chartW / 2 : index * chartW / (data.labels.length - 1));
+          const py = topPad + chartH - (value / max) * chartH - 12;
+          ctx.fillText(formatChartValue(value), px, py);
+        });
+      });
+
+      ctx.font = "14px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillStyle = textColor;
+      data.labels.forEach((label, index) => {
+        const px = padX + (data.labels.length <= 1 ? chartW / 2 : index * chartW / (data.labels.length - 1));
+        ctx.fillText(label, px, axisY + 22);
+      });
+    } else {
+      const groupW = chartW / Math.max(1, data.labels.length);
+      const datasetCount = data.datasets.length;
+      const barW = Math.max(2, (groupW * 0.7) / datasetCount);
+      data.labels.forEach((label, groupIndex) => {
+        data.datasets.forEach((dataset, dsIndex) => {
+          const value = dataset.values[groupIndex] ?? 0;
+          const bh = (value / max) * chartH * progress;
+          const bx = padX + groupIndex * groupW + (groupW - barW * datasetCount) / 2 + dsIndex * barW;
+          const barWidth = Math.max(2, barW - 2);
+          ctx.fillStyle = colors[dsIndex % colors.length];
+          ctx.beginPath();
+          ctx.roundRect(bx, topPad + chartH - bh, barWidth, bh, 4);
+          ctx.fill();
+
+          ctx.font = "13px system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "alphabetic";
+          ctx.fillStyle = textColor;
+          ctx.fillText(formatChartValue(value), bx + barWidth / 2, topPad + chartH - bh - 6);
+        });
+
+        ctx.font = "14px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "alphabetic";
+        ctx.fillStyle = textColor;
+        ctx.fillText(label, padX + groupIndex * groupW + groupW / 2, axisY + 22);
+      });
+    }
   }
   ctx.restore();
 }
