@@ -32,7 +32,7 @@ import { TemplatesPanel } from "./components/TemplatesPanel";
 import { MotionGraphicsPanel } from "./components/MotionGraphicsPanel";
 import { CaptionsPanel } from "./components/CaptionsPanel";
 import { Timeline } from "./components/Timeline";
-import { useStudioStore, useCurrentScene, makeStudioShape, makeStudioText, makeStudioChart, characterVoiceId, isVoiceoverClip } from "./store";
+import { useStudioStore, useCurrentScene, makeStudioShape, makeStudioText, makeStudioChart, characterVoiceId, isVoiceoverClip, hydrateDurableStorage } from "./store";
 import { narrationTts } from "./narrationProvider";
 import { syncProjectToCloud } from "./cloud";
 
@@ -71,6 +71,11 @@ export function App() {
   const addObject = useStudioStore((s) => s.addObject);
   const undo = useStudioStore((s) => s.undo);
   const redo = useStudioStore((s) => s.redo);
+  const storageWarning = useStudioStore((s) => s.storageWarning);
+
+  useEffect(() => {
+    void hydrateDurableStorage();
+  }, []);
 
   const [pathEdit, setPathEdit] = useState(false);
   const [panelsOpen, setPanelsOpen] = useState(false);
@@ -173,14 +178,36 @@ export function App() {
   }, [clock.tMs, clock.playing, scene?.id]);
 
   // Cloud save: keep the signed-in account's durable copy current
-  // (debounced; no-ops when signed out). localStorage stays the
-  // working copy, the cloud row is what the hub restores from.
+  // (debounced; no-ops when signed out) and flush on page hide so closing
+  // or switching tabs within the debounce window still pushes edits (#373).
+  const latestProjectRef = useRef(project);
+  const cloudDirtyRef = useRef(false);
   useEffect(() => {
+    latestProjectRef.current = project;
+    cloudDirtyRef.current = true;
     const timer = setTimeout(() => {
+      cloudDirtyRef.current = false;
       void syncProjectToCloud(project);
     }, 4000);
     return () => clearTimeout(timer);
   }, [project]);
+
+  useEffect(() => {
+    const flush = () => {
+      if (!cloudDirtyRef.current) return;
+      cloudDirtyRef.current = false;
+      void syncProjectToCloud(latestProjectRef.current);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
 
   const totalExportMs = projectTimeline(project).totalMs;
 
@@ -195,6 +222,11 @@ export function App() {
   return (
     <div className="studio">
       <TopBar />
+      {storageWarning && (
+        <div className="storage-warning" role="alert">
+          {storageWarning}
+        </div>
+      )}
       {coach && (
         <div className="coachbar">
           <strong>Quick start:</strong>

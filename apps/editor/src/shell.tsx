@@ -18,7 +18,15 @@ import { useEffect, useState } from "react";
 import { App } from "./App";
 import { FilmCraftStudioFrame } from "./components/FilmCraftStudioFrame";
 import { currentSession, signIn, signInWithGoogle, signOut, supabaseEnabled } from "./supabase";
-import { useStudioStore, makeStarterProject, readProjectLibrary, libraryProject, removeProjectFromLibrary } from "./store";
+import {
+  useStudioStore,
+  makeStarterProject,
+  readProjectLibrary,
+  libraryProject,
+  removeProjectFromLibrary,
+  hydrateDurableStorage,
+  hasStoredProject,
+} from "./store";
 import {
   deleteCloudProject,
   fetchCloudProject,
@@ -372,6 +380,11 @@ export function FrontPage({
   const current = useStudioStore((s) => s.project);
   const loadProject = useStudioStore((s) => s.loadProject);
   const newProject = useStudioStore((s) => s.newProject);
+  // Subscribe so the hub refreshes when IndexedDB hydration completes (#373).
+  useStudioStore((s) => s.storageRevision);
+  useEffect(() => {
+    void hydrateDurableStorage();
+  }, []);
   const [cloudProjects, setCloudProjects] = useState<CloudProjectSummary[]>([]);
   const [cloudExports, setCloudExports] = useState<CloudExport[]>([]);
   const [restoreNote, setRestoreNote] = useState("");
@@ -618,6 +631,12 @@ export function Root() {
     let live = true;
     void resolveEmbed(window.location.search).then(async (resolved) => {
       if (!live) return;
+      const isEmbed = resolved.kind === "handoff" || resolved.kind === "legacy";
+      // Hydrate durable IndexedDB storage (active project, project library,
+      // custom characters) before leaving the loading state so reopened
+      // projects and saved characters are present immediately (issue #373).
+      await hydrateDurableStorage({ skipProject: isEmbed });
+      if (!live) return;
       if (resolved.kind === "handoff") {
         const { context } = resolved;
         const state = useStudioStore.getState();
@@ -659,7 +678,7 @@ export function Root() {
     if (resolution === null || embedded) return;
     try {
       const fresh = new URLSearchParams(window.location.search).has("fresh");
-      if (!fresh && localStorage.getItem("ocf.video-studio.project.v1")) return;
+      if (!fresh && hasStoredProject()) return;
       const state = useStudioStore.getState();
       const p = state.project;
       if (

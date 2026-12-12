@@ -196,6 +196,24 @@ export function RiggingWizard() {
     );
   }, []);
   const [note, setNote] = useState("");
+  const [noteIsWarning, setNoteIsWarning] = useState(false);
+
+  const showNote = (message: string, warning = false) => {
+    setNote(message);
+    setNoteIsWarning(warning);
+  };
+
+  const resetForNewCharacter = () => {
+    setEditing(null);
+    setName("");
+    setImage(null);
+    setGeneratedArt(false);
+    setDetected(null);
+    setPins(null);
+    setPartFiles([]);
+    setSvgText("");
+    showNote("Ready to rig a new character.");
+  };
 
   const singleRef = useRef<HTMLInputElement>(null);
   const partRef = useRef<HTMLInputElement>(null);
@@ -268,7 +286,7 @@ export function RiggingWizard() {
     setSeparation(measured?.separation ?? 0);
     setHasTransparency(measured?.hasTransparency ?? true);
     setEditing(null);
-    setNote(
+    showNote(
       measured
         ? "First pass pins are placed from the figure outline. Drag any pin that sits off its joint."
         : "First pass pins use standard proportions. Drag any pin that sits off its joint.",
@@ -305,18 +323,30 @@ export function RiggingWizard() {
       derivedAt: new Date().toISOString(),
     });
     const updated: CustomCharacterDef = { ...editing, customRig: rig };
-    saveCustomCharacter(updated);
+    const persisted = await saveCustomCharacter(updated);
     setEditing(updated);
     setImage({ dataUrl, width: img.naturalWidth, height: img.naturalHeight });
     setDetected(rig.detectedPins);
     setPins(rig.pins);
     setSeparation(measured?.separation ?? 0);
     setHasTransparency(measured?.hasTransparency ?? true);
-    setNote("Base image replaced and the rig was re-derived. Pins you had fine tuned kept their offsets on the new art.");
+    if (persisted) {
+      showNote(
+        "Base image replaced and the rig was re-derived. Pins you had fine tuned kept their offsets on the new art.",
+      );
+    } else {
+      showNote(
+        `Not safely saved: browser storage is full, so the updated rig for "${editing.name}" is kept for this session only and will be lost on reload.`,
+        true,
+      );
+    }
   };
 
   const onPartFile = async (file: File) => {
     const dataUrl = await readAsDataUrl(file);
+    if (editing && editing.customRig.sourceKind !== "part-pngs") {
+      setEditing(null);
+    }
     setPartFiles((prev) => [
       ...prev.filter((p) => p.slot !== partSlot),
       { slot: partSlot, ref: dataUrl, name: file.name },
@@ -326,10 +356,13 @@ export function RiggingWizard() {
       setDetected(det);
       setPins(det);
     }
-    setNote(`Added the ${partSlot} part. Add at least six parts for a full part rig.`);
+    showNote(`Added the ${partSlot} part. Add at least six parts for a full part rig.`);
   };
 
   const onSvgFile = async (file: File) => {
+    if (editing && editing.customRig.sourceKind !== "svg-template") {
+      setEditing(null);
+    }
     setSvgText(await file.text());
   };
 
@@ -340,8 +373,12 @@ export function RiggingWizard() {
     setName(def.name);
     setDetected(def.customRig.detectedPins);
     setPins(def.customRig.pins);
-    if (def.customRig.baseImageRef && def.customRig.sourceKind === "single-png") {
+    if (
+      def.customRig.baseImageRef &&
+      (def.customRig.sourceKind === "single-png" || def.customRig.sourceKind === "generated")
+    ) {
       setTab("single");
+      setGeneratedArt(def.customRig.sourceKind === "generated");
       setImage({
         dataUrl: def.customRig.baseImageRef,
         width: def.customRig.imageSize?.width ?? 200,
@@ -354,26 +391,33 @@ export function RiggingWizard() {
       setTab("parts");
       setPartFiles((def.customRig.parts ?? []).map((p) => ({ slot: p.slot, ref: p.ref, name: p.slot })));
     }
-    setNote(`Editing "${def.name}". Nudge pins, adjust proportions, or replace the base image, then save.`);
+    showNote(`Editing "${def.name}". Nudge pins, adjust proportions, or replace the base image, then save.`);
   };
 
-  const saveWizard = () => {
+  const saveWizard = async () => {
     const trimmed = name.trim() || "My character";
     if (tab === "svg") {
       const rig = rigFromSvgTemplate(svgText, new Date().toISOString());
       if (!rig) {
-        setNote("That SVG does not match the template yet. Fix the missing groups listed below and try again.");
+        showNote("That SVG does not match the template yet. Fix the missing groups listed below and try again.");
         return;
       }
       const id = editing?.id ?? `custom-${Date.now().toString(36)}-${++wizardCounter}`;
       const def: CustomCharacterDef = { ...buildCharacter(id, trimmed, {}), customRig: rig };
-      saveCustomCharacter(def);
+      const persisted = await saveCustomCharacter(def);
       setEditing(def);
-      setNote(`Saved "${trimmed}" to your character library at full part quality.`);
+      if (persisted) {
+        showNote(`Saved "${trimmed}" to your character library at full part quality.`);
+      } else {
+        showNote(
+          `Not safely saved: browser storage is full, so "${trimmed}" is kept for this session only and will be lost on reload or in a new project.`,
+          true,
+        );
+      }
       return;
     }
     if (!pins || !detected || !boneMap) {
-      setNote("Upload art and place the pins first.");
+      showNote("Upload art and place the pins first.");
       return;
     }
     const id = editing?.id ?? `custom-${Date.now().toString(36)}-${++wizardCounter}`;
@@ -396,9 +440,16 @@ export function RiggingWizard() {
       facePack: { ...buildFacePack(pins, boneMap), ...(rig.facePack.expressionOverrides ? { expressionOverrides: rig.facePack.expressionOverrides } : {}) },
     };
     const def: CustomCharacterDef = { ...buildCharacter(id, trimmed, {}), customRig: finalRig };
-    saveCustomCharacter(def);
+    const persisted = await saveCustomCharacter(def);
     setEditing(def);
-    setNote(`Saved "${trimmed}" to your character library. It is available in every project.`);
+    if (persisted) {
+      showNote(`Saved "${trimmed}" to your character library. It is available in every project.`);
+    } else {
+      showNote(
+        `Not safely saved: browser storage is full, so "${trimmed}" is kept for this session only and will be lost on reload or in a new project.`,
+        true,
+      );
+    }
   };
 
   const tryGenerate = async () => {
@@ -544,7 +595,12 @@ export function RiggingWizard() {
           </div>
           <textarea
             value={svgText}
-            onChange={(e) => setSvgText(e.target.value)}
+            onChange={(e) => {
+              if (editing && editing.customRig.sourceKind !== "svg-template") {
+                setEditing(null);
+              }
+              setSvgText(e.target.value);
+            }}
             placeholder="Or paste SVG markup here"
             rows={4}
             style={{ width: "100%" }}
@@ -727,10 +783,17 @@ export function RiggingWizard() {
             <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="My character" />
           </label>
           <div className="lib-row">
-            <button type="button" className="primary" onClick={saveWizard}>
+            <button type="button" className="primary" onClick={() => void saveWizard()}>
               {editing ? "Save changes" : "Save to library"}
             </button>
-            {editing && editing.customRig.sourceKind === "single-png" && (
+            {editing && (
+              <button type="button" onClick={resetForNewCharacter}>
+                New character
+              </button>
+            )}
+            {editing &&
+              (editing.customRig.sourceKind === "single-png" ||
+                editing.customRig.sourceKind === "generated") && (
               <>
                 <button type="button" onClick={() => replaceRef.current?.click()}>Replace base image</button>
                 <input
@@ -757,7 +820,11 @@ export function RiggingWizard() {
         </div>
       )}
 
-      {note && <p className="muted">{note}</p>}
+      {note && (
+        <p className={noteIsWarning ? "storage-alert" : "muted"} role={noteIsWarning ? "alert" : undefined}>
+          {note}
+        </p>
+      )}
 
       <div className="sub-title">Your character library</div>
       {customCharacters.length === 0 && (

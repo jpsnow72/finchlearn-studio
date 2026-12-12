@@ -122,16 +122,23 @@ export function MediaPanel() {
   const [groupSearch, setGroupSearch] = useState("");
   const [videoUrl, setVideoUrl] = useState("");
   const [note, setNote] = useState("");
+  const [noteIsWarning, setNoteIsWarning] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const scene = project.scenes.find((item) => item.id === currentSceneId);
   const selectedObjects = scene?.objects.filter((object) => selectedObjectIds.includes(object.id)) ?? [];
 
-  const persistGroups = (next: SceneGroupPreset[]) => {
+  const showNote = (message: string, warning = false) => {
+    setNote(message);
+    setNoteIsWarning(warning);
+  };
+
+  const persistGroups = (next: SceneGroupPreset[]): boolean => {
     setGroups(next);
     try {
       localStorage.setItem(GROUPS_KEY, JSON.stringify(next));
+      return true;
     } catch {
-      setNote("Saved group is available for this session only (browser storage full).");
+      return false;
     }
   };
 
@@ -143,15 +150,22 @@ export function MediaPanel() {
       name,
       objects: JSON.parse(JSON.stringify(selectedObjects)) as CourseObject[],
     };
-    persistGroups([preset, ...groups]);
+    const persisted = persistGroups([preset, ...groups]);
     setGroupName("");
-    setNote(`Saved "${name}" to your library.`);
+    if (persisted) {
+      showNote(`Saved "${name}" to your library.`);
+    } else {
+      showNote(
+        `Not safely saved: browser storage is full, so "${name}" is kept for this session only and will be lost on reload.`,
+        true,
+      );
+    }
   };
 
   const place = (asset: MediaAsset) => {
     if (!asset.remoteUrl) return;
     addObject(makeStudioImage(asset.remoteUrl, asset.credit ? `${asset.name} (${asset.credit})` : asset.name));
-    setNote(`Added "${asset.name}" to the scene.`);
+    showNote(`Added "${asset.name}" to the scene.`);
   };
 
   const onUpload = async (file: File) => {
@@ -163,19 +177,28 @@ export function MediaPanel() {
     });
     const hash = await hashOf(dataUrl);
     if (mine.some((m) => m.hash === hash)) {
-      setNote("That file is already in your library, no duplicate added.");
+      showNote("That file is already in your library, no duplicate added.");
       return;
     }
     const item: UserItem = { id: `usr-${hash}`, name: file.name, dataUrl, hash };
     const next = [...mine, item];
     setMine(next);
+    let persisted = false;
     try {
       localStorage.setItem(LS_KEY, JSON.stringify(next));
+      persisted = true;
     } catch {
-      setNote("Library is full in this browser; the image was added for this session only.");
+      persisted = false;
     }
     addObject(makeStudioImage(dataUrl, file.name));
-    setNote(`Uploaded and added "${file.name}".`);
+    if (persisted) {
+      showNote(`Uploaded and added "${file.name}".`);
+    } else {
+      showNote(
+        `Added "${file.name}" to the scene, but browser storage is full so it is kept for this session only and is not safely saved to your media library.`,
+        true,
+      );
+    }
   };
 
   const addVideoByUrl = () => {
@@ -185,15 +208,15 @@ export function MediaPanel() {
     const object = makeStudioVideo(url, name);
     addObject(object);
     setVideoUrl("");
-    setNote(`Added "${name}" to the scene.`);
+    showNote(`Added "${name}" to the scene.`);
     // The object is usable at once from its original URL; the ingest
     // job (issue #7) runs behind it and switches preview to the 720p
     // proxy when its artefacts are ready.
     void ingestVideoObjectByUrl(object, updateObject).then((outcome) => {
       if (outcome.status === "done") {
-        setNote(`Ingest finished for "${name}": preview now uses the 720p proxy.`);
+        showNote(`Ingest finished for "${name}": preview now uses the 720p proxy.`);
       } else if (outcome.status === "failed") {
-        setNote(
+        showNote(
           `Ingest did not finish for "${name}" (${outcome.error}). The original video stays in the scene.`,
         );
       }
@@ -205,9 +228,9 @@ export function MediaPanel() {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const anim = await loadLottieFromBytes(bytes);
       addObject(makeImportedLottieObject(anim, file.name, "import"));
-      setNote(`Imported "${file.name}" as an animated Lottie object.`);
+      showNote(`Imported "${file.name}" as an animated Lottie object.`);
     } catch (err) {
-      setNote(
+      showNote(
         err instanceof Error
           ? `Could not import "${file.name}": ${err.message}`
           : `Could not import "${file.name}".`,
@@ -238,7 +261,7 @@ export function MediaPanel() {
     try {
       const anim = await fetchGenerativeIconAnimation(result);
       addObject(makeImportedLottieObject(anim, result.label, "generative-icons"));
-      setNote(`Added "${result.label}" from Generative Icons to the scene.`);
+      showNote(`Added "${result.label}" from Generative Icons to the scene.`);
     } catch (err) {
       setBrowseError(
         err instanceof Error ? err.message : `Could not add "${result.label}".`,
@@ -289,7 +312,7 @@ export function MediaPanel() {
                   title={`${prop.name}, ${bundledFamilyName(prop.family)}. Original bundled art, cleared for commercial use.`}
                   onClick={() => {
                     addObject(makeBundledPropObject(prop));
-                    setNote(`Added "${prop.name}" to the scene.`);
+                    showNote(`Added "${prop.name}" to the scene.`);
                   }}
                 >
                   <img src={prop.dataUri} alt={prop.name} loading="lazy" />
@@ -311,7 +334,7 @@ export function MediaPanel() {
                   onClick={() => {
                     if (!scene) return;
                     setSceneBackground(scene.id, bundledBackgroundRef(bg));
-                    setNote(`Background set to "${bg.name}".`);
+                    showNote(`Background set to "${bg.name}".`);
                   }}
                 >
                   <img src={bg.dataUri} alt={bg.name} loading="lazy" />
@@ -344,7 +367,7 @@ export function MediaPanel() {
                 title={`${item.name}, Generative Icons, MIT license. Animated Lottie object.`}
                 onClick={() => {
                   addObject(makeBundledLottieObject(item));
-                  setNote(`Added "${item.name}" to the scene.`);
+                  showNote(`Added "${item.name}" to the scene.`);
                 }}
               >
                 <LottiePackThumb item={item} />
@@ -508,9 +531,17 @@ export function MediaPanel() {
                 <span>
                   <button type="button" onClick={() => {
                     insertObjectGroup(group.objects);
-                    setNote(`Added "${group.name}" to the scene.`);
+                    showNote(`Added "${group.name}" to the scene.`);
                   }}>Insert</button>
-                  <button type="button" onClick={() => persistGroups(groups.filter((item) => item.id !== group.id))}>Delete</button>
+                  <button type="button" onClick={() => {
+                    const persisted = persistGroups(groups.filter((item) => item.id !== group.id));
+                    if (!persisted) {
+                      showNote(
+                        "Browser storage is full; this group change is kept for this session only and is not safely saved.",
+                        true,
+                      );
+                    }
+                  }}>Delete</button>
                 </span>
               </div>
             ))}
@@ -520,7 +551,11 @@ export function MediaPanel() {
           </div>
         </div>
       ) : null}
-      {note && <p className="muted">{note}</p>}
+      {note && (
+        <p className={noteIsWarning ? "storage-alert" : "muted"} role={noteIsWarning ? "alert" : undefined}>
+          {note}
+        </p>
+      )}
     </div>
   );
 }

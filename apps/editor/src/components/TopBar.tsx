@@ -46,6 +46,7 @@ export function TopBar() {
   const undo = useStudioStore((s) => s.undo);
   const redo = useStudioStore((s) => s.redo);
   const selectScene = useStudioStore((s) => s.selectScene);
+  const storageWarning = useStudioStore((s) => s.storageWarning);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -365,7 +366,10 @@ export function TopBar() {
         <button
           type="button"
           onClick={() => {
-            if (window.confirm("Start a new project? Unsaved work is kept in autosave.")) {
+            const prompt = storageWarning
+              ? "Start a new project? Browser storage is full, so your current changes are not safely saved and will be lost."
+              : "Start a new project? Unsaved work is kept in autosave.";
+            if (window.confirm(prompt)) {
               newProject();
             }
           }}

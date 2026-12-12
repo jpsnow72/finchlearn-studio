@@ -624,6 +624,9 @@ body:has(.shell) { background: var(--studio-stage); }
 .caption-cue-timing input { width: 100%; }
 .char-family { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 8px 0 4px; }
 .coachbar { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: var(--bg2); border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
+.storage-warning { padding: 8px 12px; background: var(--nle-ripple-bg); color: var(--nle-ripple-text); border-bottom: 1px solid var(--nle-ripple); font-size: 13px; }
+.storage-alert { margin: 8px 0 0; padding: 8px; border-radius: 6px; background: var(--nle-ripple-bg); color: var(--nle-ripple-text); border: 1px solid var(--nle-ripple); font-size: 12px; }
+.storage-alert-tag { display: inline-block; padding: 2px 6px; border-radius: 4px; background: var(--nle-ripple-bg); color: var(--nle-ripple-text); border: 1px solid var(--nle-ripple); font-size: 11px; }
 .narration-lines { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .narration-lines li { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; }
 /* #241: narration text wraps inside its row instead of clamping on one
