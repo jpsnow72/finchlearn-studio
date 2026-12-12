@@ -50,6 +50,7 @@ import {
   type ColorCorrection,
 } from "../colorCorrection";
 import { drawOnForObject, whiteboardForScene } from "../drawOn";
+import { chartDataOf } from "../chart";
 import type { WhiteboardHandStyle } from "@finch-studio/motion";
 import type { LottieColorSlot } from "../lottie/lottieCore";
 import {
@@ -60,6 +61,21 @@ import {
 
 let speechCounter = 0;
 
+function serializeChartCsv(
+  labels: string[],
+  datasets: { label: string; values: number[] }[],
+): string {
+  const activeDatasets =
+    datasets.length > 0
+      ? datasets
+      : [{ label: "Value", values: labels.map(() => 0) }];
+  const header = ["Label", ...activeDatasets.map((d) => d.label || "Value")].join(",");
+  const rows = labels.map((label, i) =>
+    [label, ...activeDatasets.map((d) => String(d.values[i] ?? 0))].join(","),
+  );
+  return [header, ...rows].join("\n");
+}
+
 function ChartEditor({
   object,
   onChange,
@@ -68,6 +84,29 @@ function ChartEditor({
   onChange: (chart: NonNullable<ChartObject["chart"]>) => void;
 }) {
   const chart = object.chart;
+  const data = chartDataOf(object);
+  const primaryValues = data.datasets[0]?.values ?? [];
+
+  const updateRow = (rowIndex: number, nextLabel: string, nextValue: number) => {
+    const nextLabels = data.labels.map((l, i) => (i === rowIndex ? nextLabel : l));
+    const nextDatasets = (
+      data.datasets.length > 0
+        ? data.datasets
+        : [{ label: "Value", values: data.labels.map(() => 0) }]
+    ).map((ds, dsIndex) =>
+      dsIndex === 0
+        ? {
+            ...ds,
+            values: nextLabels.map((_, i) => (i === rowIndex ? nextValue : (ds.values[i] ?? 0))),
+          }
+        : ds,
+    );
+    onChange({
+      ...(chart ?? { chartType: "bar" }),
+      csv: serializeChartCsv(nextLabels, nextDatasets),
+    });
+  };
+
   return (
     <>
       <label className="field">
@@ -86,6 +125,47 @@ function ChartEditor({
           <option value="pie">Pie</option>
         </select>
       </label>
+      {data.labels.length > 0 && (
+        <>
+          <div className="sub-title">Rows</div>
+          {data.labels.map((label, i) => {
+            const val = primaryValues[i] ?? 0;
+            return (
+              <div key={`${object.id}-row-${i}`} className="field-row">
+                <label className="field">
+                  <span>Label</span>
+                  <input
+                    type="text"
+                    key={`${object.id}-label-${i}-${label}`}
+                    defaultValue={label}
+                    onBlur={(e) => {
+                      const trimmed = e.target.value.trim();
+                      if (trimmed !== label) {
+                        updateRow(i, trimmed || label, val);
+                      }
+                    }}
+                  />
+                </label>
+                <label className="field">
+                  <span>Value</span>
+                  <input
+                    type="number"
+                    key={`${object.id}-value-${i}-${val}`}
+                    defaultValue={val}
+                    onBlur={(e) => {
+                      const parsed = Number(e.target.value);
+                      const nextVal = Number.isFinite(parsed) ? parsed : 0;
+                      if (nextVal !== val) {
+                        updateRow(i, label, nextVal);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+            );
+          })}
+        </>
+      )}
       <label className="field">
         <span>Paste data table</span>
         <textarea

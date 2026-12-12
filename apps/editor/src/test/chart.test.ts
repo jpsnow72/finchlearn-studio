@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 import { chartProgress, chartSvg, parseChartTable } from "../chart.js";
+import { PropsPanel } from "../components/PropsPanel.js";
 import { makeStudioChart, useStudioStore } from "../store.js";
 
 describe("chart elements", () => {
@@ -60,5 +63,79 @@ describe("chart elements", () => {
     const pie = makeStudioChart("pie") as Extract<ReturnType<typeof makeStudioChart>, { type: "chart" }>;
     expect(chartSvg(pie, 0.5)).toContain("<path");
     expect(chartProgress({ ...bar, timing: { start: 0, duration: 1 } }, 500)).toBeGreaterThan(0);
+  });
+
+  it("keeps per-row Label and Value editors after undo and after save/reload (issue #119)", () => {
+    useStudioStore.getState().newProject();
+    const chart = makeStudioChart("bar", "Label,Value\nQ1,40\nQ2,65");
+    useStudioStore.getState().addObject(chart);
+    useStudioStore.getState().selectObject(chart.id);
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const renderPanel = () => {
+      act(() => {
+        root.render(createElement(PropsPanel, { pathEdit: false, setPathEdit: () => {} }));
+      });
+    };
+
+    renderPanel();
+
+    const getRowInputs = () => ({
+      labels: Array.from(container.querySelectorAll<HTMLInputElement>('input[type="text"]')).filter(
+        (el) => el.closest("label")?.querySelector("span")?.textContent === "Label",
+      ),
+      values: Array.from(container.querySelectorAll<HTMLInputElement>('input[type="number"]')).filter(
+        (el) => el.closest("label")?.querySelector("span")?.textContent === "Value",
+      ),
+    });
+
+    expect(getRowInputs().labels.map((i) => i.value)).toEqual(["Q1", "Q2"]);
+    expect(getRowInputs().values.map((i) => i.value)).toEqual(["40", "65"]);
+
+    // Edit first row label & value via focusout (React onBlur)
+    act(() => {
+      const { labels, values } = getRowInputs();
+      labels[0].value = "Spring";
+      labels[0].dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    renderPanel();
+    act(() => {
+      const { values } = getRowInputs();
+      values[0].value = "99";
+      values[0].dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    renderPanel();
+    expect(getRowInputs().labels[0].value).toBe("Spring");
+    expect(getRowInputs().values[0].value).toBe("99");
+
+    // Undo and verify per-row editors are still present with undone values
+    act(() => {
+      useStudioStore.getState().undo();
+      useStudioStore.getState().selectObject(chart.id);
+    });
+    renderPanel();
+    expect(getRowInputs().labels.length).toBe(2);
+    expect(getRowInputs().values.length).toBe(2);
+    expect(getRowInputs().labels[0].value).toBe("Spring");
+    expect(getRowInputs().values[0].value).toBe("40");
+
+    // Save project, reset store, reload project, and re-select chart
+    const savedProject = JSON.parse(JSON.stringify(useStudioStore.getState().project));
+    act(() => {
+      useStudioStore.getState().newProject();
+      useStudioStore.getState().loadProject(savedProject);
+      useStudioStore.getState().selectObject(chart.id);
+    });
+    renderPanel();
+    expect(getRowInputs().labels.map((i) => i.value)).toEqual(["Spring", "Q2"]);
+    expect(getRowInputs().values.map((i) => i.value)).toEqual(["40", "65"]);
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
   });
 });
