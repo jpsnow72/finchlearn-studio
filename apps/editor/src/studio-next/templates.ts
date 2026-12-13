@@ -12,6 +12,7 @@
 import { isStudioNextFeatureEnabled, type StudioNextFlagOverrides } from "./featureFlags";
 import type { NleState } from "./nleState";
 import { wrapFilmCraftToOcf, type PersistedFilmCraftProject } from "./ocfProjectMapping";
+import type { BrandSlotBindings } from "../brandKit";
 
 export interface StudioNextTemplate {
   id: string;
@@ -19,6 +20,8 @@ export interface StudioNextTemplate {
   description: string;
   aspect: "16:9" | "9:16" | "1:1";
   initialState: NleState;
+  /** Optional brand kit slot bindings (#37). */
+  brandSlots?: BrandSlotBindings;
 }
 
 export const STUDIO_NEXT_TEMPLATES: readonly StudioNextTemplate[] = [

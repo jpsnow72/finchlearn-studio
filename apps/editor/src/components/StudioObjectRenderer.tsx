@@ -41,6 +41,12 @@ import {
   visemesFromText,
 } from "@finch-studio/characters";
 import { studioActionFor } from "../videoExport";
+import { useStudioStore } from "../store";
+import {
+  brandKitPalette,
+  getCharacterPaletteRef,
+  getProjectBrandKit,
+} from "../brandKit";
 import { getStoredIngest } from "@finch-studio/media";
 import { previewSourceFor, storedIngestProxyUrl } from "../ingestClient";
 import { fetchSameOriginBlobUrl, fetchStageProxyUrl, mattedStageBlobNeeded } from "../stageBlobSource";
@@ -184,6 +190,8 @@ function CharacterView({ object }: { object: CharacterObject }) {
           action={studioActionFor(object.characterAnimation)}
           tMs={now}
           {...(mouth ? { mouthOverride: mouth } : {})}
+          paletteRef={getCharacterPaletteRef(object)}
+          palette={brandKitPalette(getProjectBrandKit(useStudioStore.getState().project))}
           style={{ width: "100%", height: "100%" }}
         />
       )}

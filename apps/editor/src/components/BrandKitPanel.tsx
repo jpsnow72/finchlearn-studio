@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { useStudioStore } from "../store";
 import {
+  applyBrandKitToCharacters,
   applyBrandKitToProject,
   getProjectBrandKit,
+  setProjectBrandKit,
   type BrandKit,
 } from "../brandKit";
 
@@ -10,16 +12,28 @@ export function BrandKitPanel() {
   const project = useStudioStore((s) => s.project);
   const [kit, setKit] = useState<BrandKit>(() => getProjectBrandKit(project));
   const [applied, setApplied] = useState(false);
+  const [charsApplied, setCharsApplied] = useState(false);
 
   const update = (patch: Partial<BrandKit>) => {
-    setKit((prev) => ({ ...prev, ...patch }));
+    setKit((prev) => {
+      const next = { ...prev, ...patch };
+      useStudioStore.setState({ project: setProjectBrandKit(project, next) });
+      return next;
+    });
     setApplied(false);
+    setCharsApplied(false);
   };
 
   const handleApply = () => {
     const next = applyBrandKitToProject(project, kit);
     useStudioStore.setState({ project: next });
     setApplied(true);
+  };
+
+  const handleApplyCharacters = () => {
+    const next = applyBrandKitToCharacters(project, kit);
+    useStudioStore.setState({ project: next });
+    setCharsApplied(true);
   };
 
   return (
@@ -77,6 +91,9 @@ export function BrandKitPanel() {
         </label>
         <button type="button" onClick={handleApply}>
           {applied ? "Applied to project" : "Apply to project"}
+        </button>
+        <button type="button" onClick={handleApplyCharacters}>
+          {charsApplied ? "Applied to characters" : "Apply palette to characters"}
         </button>
       </div>
     </div>
