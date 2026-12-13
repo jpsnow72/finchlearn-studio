@@ -5,6 +5,11 @@
  * Click selects; in path-edit mode, clicks drop waypoints for the selected
  * character (coordinates in scene pixels).
  */
+import {
+  cameraFrameToCssTransform,
+  resolveSceneCamera,
+  type SceneCamera,
+} from "@finch-studio/schema";
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import type { CharacterObject } from "@finch-studio/core";
 import {
@@ -142,6 +147,16 @@ export function StudioCanvas({
   const animatedStageStyle =
     tMs === null ? stageStyle : mergeAnimatedStyle(stageStyle, timelineStyleFor(scene.animations, tMs));
 
+  const cameraProgress =
+    scene.durationMs > 0 && tMs !== null ? Math.max(0, Math.min(1, tMs / scene.durationMs)) : 0;
+  const cameraFrame = resolveSceneCamera(
+    (scene as { camera?: SceneCamera }).camera,
+    cameraProgress,
+    stageW,
+    stageH,
+  );
+  const cameraTransform = cameraFrameToCssTransform(cameraFrame);
+
   return (
     <div className="studio-canvas-wrap" ref={wrapRef}>
       <div
@@ -153,6 +168,16 @@ export function StudioCanvas({
           style={animatedStageStyle}
           onClick={onStageClick}
         >
+          <div
+            className="studio-stage-camera"
+            style={{
+              width: "100%",
+              height: "100%",
+              position: "relative",
+              transformOrigin: "50% 50%",
+              transform: cameraTransform,
+            }}
+          >
           <SceneTimeContext.Provider value={tMs}>
             {scene.objects
               .filter((o) => {
@@ -272,6 +297,7 @@ export function StudioCanvas({
                 />
               ))}
           </SceneTimeContext.Provider>
+          </div>
           {showGuides && (
             <>
               <div

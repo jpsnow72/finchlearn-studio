@@ -25,6 +25,11 @@
  * and by the server render host): narration, clips with fades and
  * volume keyframes, music ducking, and per clip Clean Voice (#29).
  */
+import {
+  applyCameraToCanvas,
+  resolveSceneCamera,
+  type SceneCamera,
+} from "@finch-studio/schema";
 import type {
   CharacterObject,
   ChartObject,
@@ -1377,6 +1382,15 @@ export async function exportVideoProject(
       viewport.offsetX,
       viewport.offsetY,
     );
+    const camStageW = width / viewport.scale;
+    const camStageH = height / viewport.scale;
+    const camProgress = scene.durationMs > 0 ? Math.max(0, Math.min(1, localT / scene.durationMs)) : 0;
+    applyCameraToCanvas(
+      target,
+      resolveSceneCamera((scene as { camera?: SceneCamera }).camera, camProgress, camStageW, camStageH),
+      camStageW,
+      camStageH,
+    );
     for (const o of scene.objects) {
       const range = timelineClipRange(o, scene.durationMs);
       // Multicam (#47): exports resolve the same angle segments as
@@ -1546,6 +1560,15 @@ export async function exportMp4Project(
     if (bgImage) target.drawImage(bgImage, 0, 0, width, height);
     target.setTransform(
       viewport.scale, 0, 0, viewport.scale, viewport.offsetX, viewport.offsetY,
+    );
+    const camStageW2 = width / viewport.scale;
+    const camStageH2 = height / viewport.scale;
+    const camProgress2 = scene.durationMs > 0 ? Math.max(0, Math.min(1, localT / scene.durationMs)) : 0;
+    applyCameraToCanvas(
+      target,
+      resolveSceneCamera((scene as { camera?: SceneCamera }).camera, camProgress2, camStageW2, camStageH2),
+      camStageW2,
+      camStageH2,
     );
     for (const o of scene.objects) {
       const range = timelineClipRange(o, scene.durationMs);

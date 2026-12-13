@@ -5,6 +5,7 @@
  * All project mutations go through the store so scene and timeline edits
  * share one undo history.
  */
+import type { SceneCamera } from "@finch-studio/schema";
 import { create } from "zustand";
 import type {
   AudioObject,
@@ -813,6 +814,7 @@ interface VideoStudioState {
   setSceneBackground: (id: string, background: string | undefined) => void;
   setScenePresets: (id: string, presets: AnimationPreset[]) => void;
   setSceneWhiteboard: (id: string, whiteboard: WhiteboardSceneData | undefined) => void;
+  setSceneCamera: (id: string, camera: SceneCamera | undefined) => void;
   moveScene: (id: string, dir: -1 | 1) => void;
   moveSceneTo: (id: string, index: number) => void;
   selectScene: (id: string) => void;
@@ -1338,6 +1340,8 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
       ),
     setSceneWhiteboard: (id, whiteboard) =>
       commit(patchScene(get().project, id, (s) => withSceneWhiteboard(s, whiteboard))),
+    setSceneCamera: (id, camera) =>
+      commit(patchScene(get().project, id, (s) => ({ ...s, camera } as typeof s))),
     moveScene: (id, dir) => {
       const i = get().project.scenes.findIndex((scene) => scene.id === id);
       get().moveSceneTo(id, i + dir);

@@ -8,6 +8,7 @@
  */
 
 import type { AnimationPreset } from "@finch-studio/core";
+import type { SceneCamera } from "./camera.js";
 import {
   FOOTAGE_MAX_SPEED,
   FOOTAGE_MIN_SPEED,
@@ -435,6 +436,8 @@ export interface StudioScene {
   background?: AssetRef | { color: string };
   /** Whiteboard presentation style for this scene (issue #52). */
   whiteboard?: WhiteboardSceneStyle;
+  /** Per-scene camera movement: pan/zoom preset or custom start/end frame (issue #23). */
+  camera?: SceneCamera;
   elements: SceneElement[];
   dialogue: DialogueLine[];
   markers?: CueMarker[];

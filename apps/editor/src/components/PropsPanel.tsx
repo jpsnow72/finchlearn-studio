@@ -4,6 +4,12 @@
  * Character: animation, facing, colors, waypoints (curve/speed), speech lines.
  * Text: content. Shape: fill. All: name, position/size.
  */
+import {
+  CAMERA_PRESET_LABELS,
+  NEUTRAL_CAMERA_FRAME,
+  type CameraPreset,
+  type SceneCamera,
+} from "@finch-studio/schema";
 import { useEffect, useState } from "react";
 import type {
   AnimationPreset,
@@ -213,6 +219,7 @@ export function PropsPanel({
   const setScenePresets = useStudioStore((s) => s.setScenePresets);
   const setObjectDrawOn = useStudioStore((s) => s.setObjectDrawOn);
   const setSceneWhiteboard = useStudioStore((s) => s.setSceneWhiteboard);
+  const setSceneCamera = useStudioStore((s) => s.setSceneCamera);
   const removeObject = useStudioStore((s) => s.removeObject);
   const setCharAnimation = useStudioStore((s) => s.setCharAnimation);
   const setCharFacing = useStudioStore((s) => s.setCharFacing);
@@ -286,6 +293,146 @@ export function PropsPanel({
               </p>
             </>
           )}
+        </div>
+        <div className="panel props-panel">
+          <div className="panel-title">Camera</div>
+          {(() => {
+            const sceneId = scene!.id;
+            const cam = (scene as { camera?: SceneCamera }).camera ?? { preset: "none" as CameraPreset };
+            const start = cam.startFrame ?? NEUTRAL_CAMERA_FRAME;
+            const end = cam.endFrame ?? NEUTRAL_CAMERA_FRAME;
+            return (
+              <>
+                <label className="field">
+                  <span>Movement</span>
+                  <select
+                    aria-label="Camera preset"
+                    value={cam.preset}
+                    onChange={(e) => {
+                      const preset = e.target.value as CameraPreset;
+                      if (preset === "none") {
+                        setSceneCamera(sceneId, undefined);
+                      } else if (preset === "custom") {
+                        setSceneCamera(sceneId, {
+                          preset: "custom",
+                          startFrame: cam.startFrame ?? { ...NEUTRAL_CAMERA_FRAME },
+                          endFrame: cam.endFrame ?? { x: 0, y: 0, zoom: 1.2 },
+                        });
+                      } else {
+                        setSceneCamera(sceneId, { preset });
+                      }
+                    }}
+                  >
+                    {(Object.keys(CAMERA_PRESET_LABELS) as CameraPreset[]).map((p) => (
+                      <option key={p} value={p}>
+                        {CAMERA_PRESET_LABELS[p]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {cam.preset === "custom" && (
+                  <>
+                    <div className="panel-subtitle">Start frame</div>
+                    <div className="field-row">
+                      <label className="field">
+                        <span>X</span>
+                        <input
+                          type="number"
+                          aria-label="Camera start X"
+                          value={start.x}
+                          onChange={(e) =>
+                            setSceneCamera(sceneId, {
+                              ...cam,
+                              startFrame: { ...start, x: Number(e.target.value) || 0 },
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Y</span>
+                        <input
+                          type="number"
+                          aria-label="Camera start Y"
+                          value={start.y}
+                          onChange={(e) =>
+                            setSceneCamera(sceneId, {
+                              ...cam,
+                              startFrame: { ...start, y: Number(e.target.value) || 0 },
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Zoom</span>
+                        <input
+                          type="number"
+                          step={0.05}
+                          min={0.25}
+                          max={4}
+                          aria-label="Camera start zoom"
+                          value={start.zoom}
+                          onChange={(e) =>
+                            setSceneCamera(sceneId, {
+                              ...cam,
+                              startFrame: { ...start, zoom: Number(e.target.value) || 1 },
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                    <div className="panel-subtitle">End frame</div>
+                    <div className="field-row">
+                      <label className="field">
+                        <span>X</span>
+                        <input
+                          type="number"
+                          aria-label="Camera end X"
+                          value={end.x}
+                          onChange={(e) =>
+                            setSceneCamera(sceneId, {
+                              ...cam,
+                              endFrame: { ...end, x: Number(e.target.value) || 0 },
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Y</span>
+                        <input
+                          type="number"
+                          aria-label="Camera end Y"
+                          value={end.y}
+                          onChange={(e) =>
+                            setSceneCamera(sceneId, {
+                              ...cam,
+                              endFrame: { ...end, y: Number(e.target.value) || 0 },
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Zoom</span>
+                        <input
+                          type="number"
+                          step={0.05}
+                          min={0.25}
+                          max={4}
+                          aria-label="Camera end zoom"
+                          value={end.zoom}
+                          onChange={(e) =>
+                            setSceneCamera(sceneId, {
+                              ...cam,
+                              endFrame: { ...end, zoom: Number(e.target.value) || 1 },
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                  </>
+                )}
+              </>
+            );
+          })()}
         </div>
       </>
     );
