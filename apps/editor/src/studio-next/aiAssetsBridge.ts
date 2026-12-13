@@ -12,7 +12,7 @@ import {
   type AllowancePort,
   type AssetGenerationProvider,
   type AssetKind,
-  type GeneratedLibraryAsset,
+  type GeneratedAssetResult,
 } from "@finch-studio/ai-assets";
 import { FILMCRAFT_FEATURE_FLAG_KEYS, isStudioNextFeatureEnabled } from "./featureFlags";
 
@@ -22,13 +22,13 @@ export interface FilmCraftGenerateAssetRequest {
   styleFamily?: string;
   provider: AssetGenerationProvider;
   allowance: AllowancePort;
-  saveToLibrary: (asset: GeneratedLibraryAsset) => Promise<void> | void;
+  saveToLibrary: (asset: GeneratedAssetResult["asset"]) => Promise<void> | void;
   flags?: Partial<Record<string, boolean>>;
 }
 
 export async function generateFilmCraftAiAsset(
   request: FilmCraftGenerateAssetRequest,
-): Promise<GeneratedLibraryAsset> {
+): Promise<GeneratedAssetResult> {
   if (
     !isStudioNextFeatureEnabled(
       request.flags,
@@ -40,13 +40,18 @@ export async function generateFilmCraftAiAsset(
 
   return generateAndSaveAsset(
     {
-      prompt: request.prompt,
+      description: request.prompt,
       kind: request.kind,
     },
     {
       provider: request.provider,
       allowance: request.allowance,
-      saveToLibrary: request.saveToLibrary,
+      library: {
+        save: async (asset) => {
+          await request.saveToLibrary(asset);
+          return asset;
+        },
+      },
     },
   );
 }
