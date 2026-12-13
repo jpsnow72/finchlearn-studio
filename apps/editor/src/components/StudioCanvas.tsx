@@ -7,6 +7,7 @@
  */
 import {
   cameraFrameToCssTransform,
+  depthScaleForY,
   resolveSceneCamera,
   type SceneCamera,
 } from "@finch-studio/schema";
@@ -269,14 +270,32 @@ export function StudioCanvas({
                       beginTimelineEdit();
                     }}
                   >
-                    <StudioObjectRenderer
-                      object={o}
-                      drawOn={
-                        drawSample && drawTreatment
-                          ? { sample: drawSample, treatment: drawTreatment }
-                          : undefined
-                      }
-                    />
+                    {(() => {
+                      const depthScale = depthScaleForY(
+                        pos.y ?? 0,
+                        stageH,
+                        (scene as { depthScaling?: boolean }).depthScaling,
+                      );
+                      return (
+                        <div
+                          style={{
+                            width: "100%",
+                            height: "100%",
+                            transform: depthScale !== 1 ? `scale(${depthScale})` : undefined,
+                            transformOrigin: "50% 100%",
+                          }}
+                        >
+                          <StudioObjectRenderer
+                            object={o}
+                            drawOn={
+                              drawSample && drawTreatment
+                                ? { sample: drawSample, treatment: drawTreatment }
+                                : undefined
+                            }
+                          />
+                        </div>
+                      );
+                    })()}
                     {blockOverlay && (
                       <div className="studio-block-reveal" style={blockOverlay} />
                     )}

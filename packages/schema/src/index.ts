@@ -8,3 +8,4 @@ export * from "./colorCorrection.js";
 export * from "./multicam.js";
 export * from "./matting.js";
 export * from "./camera.js";
+export * from "./staging.js";

@@ -220,6 +220,7 @@ export function PropsPanel({
   const setObjectDrawOn = useStudioStore((s) => s.setObjectDrawOn);
   const setSceneWhiteboard = useStudioStore((s) => s.setSceneWhiteboard);
   const setSceneCamera = useStudioStore((s) => s.setSceneCamera);
+  const setSceneDepthScaling = useStudioStore((s) => s.setSceneDepthScaling);
   const removeObject = useStudioStore((s) => s.removeObject);
   const setCharAnimation = useStudioStore((s) => s.setCharAnimation);
   const setCharFacing = useStudioStore((s) => s.setCharFacing);
@@ -433,6 +434,21 @@ export function PropsPanel({
               </>
             );
           })()}
+        </div>
+        <div className="panel props-panel">
+          <div className="panel-title">Staging</div>
+          <label className="field-check">
+            <input
+              type="checkbox"
+              aria-label="Depth scaling"
+              checked={Boolean((scene as { depthScaling?: boolean }).depthScaling)}
+              onChange={(e) => setSceneDepthScaling(scene!.id, e.target.checked)}
+            />
+            <span>Depth scaling</span>
+          </label>
+          <p className="muted">
+            Scales characters and objects by vertical position on the background plane.
+          </p>
         </div>
       </>
     );

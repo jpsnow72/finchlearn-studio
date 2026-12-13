@@ -815,6 +815,7 @@ interface VideoStudioState {
   setScenePresets: (id: string, presets: AnimationPreset[]) => void;
   setSceneWhiteboard: (id: string, whiteboard: WhiteboardSceneData | undefined) => void;
   setSceneCamera: (id: string, camera: SceneCamera | undefined) => void;
+  setSceneDepthScaling: (id: string, depthScaling: boolean) => void;
   moveScene: (id: string, dir: -1 | 1) => void;
   moveSceneTo: (id: string, index: number) => void;
   selectScene: (id: string) => void;
@@ -1342,6 +1343,8 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
       commit(patchScene(get().project, id, (s) => withSceneWhiteboard(s, whiteboard))),
     setSceneCamera: (id, camera) =>
       commit(patchScene(get().project, id, (s) => ({ ...s, camera } as typeof s))),
+    setSceneDepthScaling: (id, depthScaling) =>
+      commit(patchScene(get().project, id, (s) => ({ ...s, depthScaling } as typeof s))),
     moveScene: (id, dir) => {
       const i = get().project.scenes.findIndex((scene) => scene.id === id);
       get().moveSceneTo(id, i + dir);

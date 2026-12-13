@@ -438,6 +438,8 @@ export interface StudioScene {
   whiteboard?: WhiteboardSceneStyle;
   /** Per-scene camera movement: pan/zoom preset or custom start/end frame (issue #23). */
   camera?: SceneCamera;
+  /** Depth scaling across the background plane as objects/characters move vertically (issue #40). */
+  depthScaling?: boolean;
   elements: SceneElement[];
   dialogue: DialogueLine[];
   markers?: CueMarker[];
