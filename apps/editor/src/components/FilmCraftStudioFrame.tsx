@@ -12,6 +12,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MediaAsset } from "@finch-studio/media";
+import type { VideoProject } from "@finch-studio/core";
+import { buildFinishPayload, deliverFinish, type EmbedContext } from "../embed";
 import { FinchMediaSourceRail } from "./FinchMediaSourceRail";
 import {
   CraftHostIframeViewport,
@@ -86,6 +88,10 @@ export interface FilmCraftStudioFrameProps {
   onExported?: ((assetId: string) => void) | undefined;
   /** Admin switch: filmcraft-recording (default on). */
   recordingEnabled?: boolean;
+  /** Signed embed context from FinchLearn (issue #542). */
+  embedContext?: EmbedContext | null;
+  /** Admin switch: filmcraft-embed (default on). */
+  embedEnabled?: boolean;
 }
 
 let exportSeq = 0;
@@ -122,6 +128,8 @@ export function FilmCraftStudioFrame({
   demoOverlay,
   onExported,
   recordingEnabled = true,
+  embedContext = null,
+  embedEnabled = true,
 }: FilmCraftStudioFrameProps) {
   const params = readSearchParams();
   const demoParam = params?.get("demo");
@@ -296,6 +304,27 @@ export function FilmCraftStudioFrame({
     }
   }, [artifactWriter, nle, onExported, ownerId]);
 
+  const saveAndReturn = useCallback(() => {
+    if (!embedEnabled || !embedContext) return;
+    const minimalProject = {
+      id: embedContext.projectId ?? "studio-next",
+      name: nle.projectName || "FinchVideo",
+      scenes: [],
+      width: 1280,
+      height: 720,
+      fps: 30,
+      background: "#000000",
+    } as unknown as VideoProject;
+    const payload = buildFinishPayload({
+      context: embedContext,
+      project: minimalProject,
+      renderState: "rendering",
+      render: null,
+    });
+    deliverFinish(payload, embedContext);
+    setNote("Saved and returned to course.");
+  }, [embedEnabled, embedContext, nle.projectName]);
+
   const handleModeChange = useCallback((nextMode: "simple" | "advanced") => {
     setMode(nextMode);
     bridgeRef.current?.setMode(nextMode);
@@ -379,6 +408,15 @@ export function FilmCraftStudioFrame({
           <button type="button" onClick={() => void exportToLibrary()}>
             Export to library
           </button>
+          {embedEnabled && embedContext && (
+            <button
+              type="button"
+              data-testid="filmcraft-save-and-return-btn"
+              onClick={saveAndReturn}
+            >
+              Save and Return
+            </button>
+          )}
         </div>
       </header>
       {recordingEnabled && showRecord && (

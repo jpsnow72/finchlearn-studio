@@ -736,7 +736,13 @@ export function Root() {
     typeof window !== "undefined" &&
     (window.location.pathname === "/studio-next" ||
       new URLSearchParams(window.location.search).has("studio-next"));
-  if (studioNext) return <FilmCraftStudioFrame />;
+  if (studioNext) {
+    return (
+      <FilmCraftStudioFrame
+        embedContext={resolution?.kind === "handoff" ? resolution.context : null}
+      />
+    );
+  }
   if (embedded || inEditor) return <App />;
   if (!session) {
     return (
