@@ -56,6 +56,13 @@ import {
   type ColorCorrection,
 } from "../colorCorrection";
 import { drawOnForObject, whiteboardForScene } from "../drawOn";
+import {
+  MOTION_EASINGS,
+  objectMotionFor,
+  upsertStartEndTrack,
+  withObjectMotion,
+  type ObjectMotion,
+} from "../objectMotion";
 import { chartDataOf } from "../chart";
 import type { WhiteboardHandStyle } from "@finch-studio/motion";
 import type { LottieColorSlot } from "../lottie/lottieCore";
@@ -502,6 +509,18 @@ export function PropsPanel({
           onChange={(treatment) => setObjectDrawOn(obj.id, treatment)}
         />
       )}
+
+      <ObjectMotionEditor
+        obj={obj}
+        pathEdit={pathEdit}
+        setPathEdit={setPathEdit}
+        onChange={(motion) => {
+          const updated = withObjectMotion(obj, motion);
+          updateObject(obj.id, {
+            extensions: (updated as { extensions?: Record<string, unknown> }).extensions,
+          } as never);
+        }}
+      />
 
       {char && (
         <>
@@ -1555,3 +1574,295 @@ function KineticTextSection({
     </>
   );
 }
+
+function ObjectMotionEditor({
+  obj,
+  pathEdit,
+  setPathEdit,
+  onChange,
+}: {
+  obj: CourseObject;
+  pathEdit: boolean;
+  setPathEdit: (v: boolean) => void;
+  onChange: (motion: ObjectMotion | undefined) => void;
+}) {
+  const motion = objectMotionFor(obj);
+  const pos = obj.position ?? {};
+  const baseX = pos.x ?? 0;
+  const baseY = pos.y ?? 0;
+  const durationMs = Math.max(500, ((obj.timing?.duration ?? 3) * 1000));
+
+  const trackFor = (prop: "x" | "y" | "scale" | "opacity") =>
+    motion?.tracks?.find((t) => t.property === prop);
+
+  const xTrack = trackFor("x");
+  const yTrack = trackFor("y");
+  const scaleTrack = trackFor("scale");
+  const opacityTrack = trackFor("opacity");
+
+  const currentEasing =
+    (typeof xTrack?.keyframes[1]?.easing === "string" ? xTrack.keyframes[1].easing : undefined) ??
+    (typeof scaleTrack?.keyframes[1]?.easing === "string" ? scaleTrack.keyframes[1].easing : undefined) ??
+    (typeof opacityTrack?.keyframes[1]?.easing === "string" ? opacityTrack.keyframes[1].easing : undefined) ??
+    "ease-in-out";
+
+  const setTrackRange = (
+    prop: "x" | "y" | "scale" | "opacity",
+    startVal: number,
+    endVal: number,
+  ) => {
+    const nextTracks = upsertStartEndTrack(
+      motion?.tracks,
+      prop,
+      0,
+      startVal,
+      durationMs,
+      endVal,
+      currentEasing as (typeof MOTION_EASINGS)[number],
+    );
+    onChange({ ...motion, tracks: nextTracks });
+  };
+
+  const setEasing = (easing: (typeof MOTION_EASINGS)[number]) => {
+    const nextTracks = (motion?.tracks ?? []).map((t) => ({
+      ...t,
+      keyframes: t.keyframes.map((k) => ({ ...k, easing })),
+    }));
+    const nextPath = motion?.path
+      ? {
+          ...motion.path,
+          waypoints: motion.path.waypoints.map((w) => ({ ...w, easing })),
+        }
+      : undefined;
+    onChange({ ...motion, tracks: nextTracks, path: nextPath });
+  };
+
+  const waypoints = motion?.path?.waypoints ?? [];
+
+  return (
+    <>
+      <div className="sub-title">Motion</div>
+      <label className="field">
+        <span>Easing</span>
+        <select
+          aria-label="Motion easing"
+          value={currentEasing}
+          onChange={(e) => setEasing(e.target.value as (typeof MOTION_EASINGS)[number])}
+        >
+          {MOTION_EASINGS.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="field-row">
+        <label className="field-inline">
+          X
+          <input
+            type="number"
+            aria-label="Motion start X"
+            defaultValue={xTrack?.keyframes[0]?.value ?? baseX}
+            key={`mx0-${obj.id}-${xTrack?.keyframes[0]?.value ?? baseX}`}
+            onBlur={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) setTrackRange("x", v, xTrack?.keyframes[1]?.value ?? baseX);
+            }}
+          />
+          →
+          <input
+            type="number"
+            aria-label="Motion end X"
+            defaultValue={xTrack?.keyframes[1]?.value ?? baseX}
+            key={`mx1-${obj.id}-${xTrack?.keyframes[1]?.value ?? baseX}`}
+            onBlur={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) setTrackRange("x", xTrack?.keyframes[0]?.value ?? baseX, v);
+            }}
+          />
+        </label>
+      </div>
+      <div className="field-row">
+        <label className="field-inline">
+          Y
+          <input
+            type="number"
+            aria-label="Motion start Y"
+            defaultValue={yTrack?.keyframes[0]?.value ?? baseY}
+            key={`my0-${obj.id}-${yTrack?.keyframes[0]?.value ?? baseY}`}
+            onBlur={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) setTrackRange("y", v, yTrack?.keyframes[1]?.value ?? baseY);
+            }}
+          />
+          →
+          <input
+            type="number"
+            aria-label="Motion end Y"
+            defaultValue={yTrack?.keyframes[1]?.value ?? baseY}
+            key={`my1-${obj.id}-${yTrack?.keyframes[1]?.value ?? baseY}`}
+            onBlur={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) setTrackRange("y", yTrack?.keyframes[0]?.value ?? baseY, v);
+            }}
+          />
+        </label>
+      </div>
+      <div className="field-row">
+        <label className="field-inline">
+          Scale
+          <input
+            type="number"
+            step={0.1}
+            min={0.1}
+            aria-label="Motion start scale"
+            defaultValue={scaleTrack?.keyframes[0]?.value ?? 1}
+            key={`ms0-${obj.id}-${scaleTrack?.keyframes[0]?.value ?? 1}`}
+            onBlur={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) setTrackRange("scale", v, scaleTrack?.keyframes[1]?.value ?? 1);
+            }}
+          />
+          →
+          <input
+            type="number"
+            step={0.1}
+            min={0.1}
+            aria-label="Motion end scale"
+            defaultValue={scaleTrack?.keyframes[1]?.value ?? 1}
+            key={`ms1-${obj.id}-${scaleTrack?.keyframes[1]?.value ?? 1}`}
+            onBlur={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) setTrackRange("scale", scaleTrack?.keyframes[0]?.value ?? 1, v);
+            }}
+          />
+        </label>
+      </div>
+      <div className="field-row">
+        <label className="field-inline">
+          Opacity
+          <input
+            type="number"
+            step={0.1}
+            min={0}
+            max={1}
+            aria-label="Motion start opacity"
+            defaultValue={opacityTrack?.keyframes[0]?.value ?? 1}
+            key={`mo0-${obj.id}-${opacityTrack?.keyframes[0]?.value ?? 1}`}
+            onBlur={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) setTrackRange("opacity", v, opacityTrack?.keyframes[1]?.value ?? 1);
+            }}
+          />
+          →
+          <input
+            type="number"
+            step={0.1}
+            min={0}
+            max={1}
+            aria-label="Motion end opacity"
+            defaultValue={opacityTrack?.keyframes[1]?.value ?? 1}
+            key={`mo1-${obj.id}-${opacityTrack?.keyframes[1]?.value ?? 1}`}
+            onBlur={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) setTrackRange("opacity", opacityTrack?.keyframes[0]?.value ?? 1, v);
+            }}
+          />
+        </label>
+      </div>
+      {obj.type !== "character" && (
+        <>
+          <button
+            type="button"
+            className={pathEdit ? "active" : ""}
+            onClick={() => setPathEdit(!pathEdit)}
+          >
+            {pathEdit ? "📍 Path mode: ON — click stage" : "📍 Edit path on stage"}
+          </button>
+          {waypoints.length > 0 && (
+            <label className="chk">
+              <input
+                type="checkbox"
+                checked={motion?.path?.smooth ?? true}
+                onChange={(e) =>
+                  onChange({
+                    ...motion,
+                    path: { smooth: e.target.checked, waypoints },
+                  })
+                }
+              />
+              Smooth path
+            </label>
+          )}
+          {waypoints.map((w, i) => (
+            <div key={i} className="wp-row">
+              <span className="wp-num">{i + 1}</span>
+              <label>
+                X
+                <input
+                  type="number"
+                  defaultValue={w.x}
+                  key={`owx${i}${w.x}`}
+                  onBlur={(e) => {
+                    const v = parseFloat(e.target.value);
+                    if (Number.isNaN(v)) return;
+                    const next = waypoints.map((wp, idx) => (idx === i ? { ...wp, x: v } : wp));
+                    onChange({ ...motion, path: { smooth: motion?.path?.smooth ?? true, waypoints: next } });
+                  }}
+                />
+              </label>
+              <label>
+                Y
+                <input
+                  type="number"
+                  defaultValue={w.y}
+                  key={`owy${i}${w.y}`}
+                  onBlur={(e) => {
+                    const v = parseFloat(e.target.value);
+                    if (Number.isNaN(v)) return;
+                    const next = waypoints.map((wp, idx) => (idx === i ? { ...wp, y: v } : wp));
+                    onChange({ ...motion, path: { smooth: motion?.path?.smooth ?? true, waypoints: next } });
+                  }}
+                />
+              </label>
+              <label>
+                T
+                <input
+                  type="number"
+                  defaultValue={w.atMs}
+                  min={0}
+                  key={`owt${i}${w.atMs}`}
+                  onBlur={(e) => {
+                    const v = parseFloat(e.target.value);
+                    if (Number.isNaN(v)) return;
+                    const next = waypoints.map((wp, idx) => (idx === i ? { ...wp, atMs: v } : wp));
+                    onChange({ ...motion, path: { smooth: motion?.path?.smooth ?? true, waypoints: next } });
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                aria-label="Remove waypoint"
+                onClick={() => {
+                  const next = waypoints.filter((_, idx) => idx !== i);
+                  onChange({
+                    ...motion,
+                    path: next.length > 0 ? { smooth: motion?.path?.smooth ?? true, waypoints: next } : undefined,
+                  });
+                }}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+        </>
+      )}
+      {motion && (
+        <button type="button" onClick={() => onChange(undefined)}>
+          Clear motion
+        </button>
+      )}
+    </>
+  );
+}
+

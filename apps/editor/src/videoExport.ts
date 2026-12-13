@@ -113,6 +113,7 @@ import {
   sampleDrawOnForObject,
   whiteboardSurfaceForScene,
 } from "./drawOn";
+import { sampleObjectMotion } from "./objectMotion";
 import { ensureLineAudio } from "./narration";
 import { getCaptionAt, getCaptionStyle } from "./captions";
 import { getRenderViewport, projectStageDimensions } from "./exportPresets";
@@ -558,6 +559,31 @@ function drawObject(
   const drawSample = sampleDrawOnForObject(o, clipRange, tMs);
   if (drawSample && !drawSample.visible) return;
   const drawTreatment = drawSample ? drawOnForObject(o) : undefined;
+  const objMotion = sampleObjectMotion(o, tMs);
+  const hasMotion =
+    objMotion.x !== undefined ||
+    objMotion.y !== undefined ||
+    objMotion.scale !== undefined ||
+    objMotion.opacity !== undefined;
+  const basePos = o.position ?? {};
+  const mx = objMotion.x ?? basePos.x ?? 0;
+  const my = objMotion.y ?? basePos.y ?? 0;
+  const mw = basePos.w ?? 200;
+  const mh = basePos.h ?? 100;
+  const dx = mx - (basePos.x ?? 0);
+  const dy = my - (basePos.y ?? 0);
+  if (hasMotion) {
+    ctx.save();
+    if (objMotion.opacity !== undefined) ctx.globalAlpha *= objMotion.opacity;
+    if (dx !== 0 || dy !== 0) ctx.translate(dx, dy);
+    if (objMotion.scale !== undefined && objMotion.scale !== 1) {
+      const cx = (basePos.x ?? 0) + mw / 2;
+      const cy = (basePos.y ?? 0) + mh / 2;
+      ctx.translate(cx, cy);
+      ctx.scale(objMotion.scale, objMotion.scale);
+      ctx.translate(-cx, -cy);
+    }
+  }
   switch (o.type) {
     case "lottie": {
       const sprite = lottieSprites?.get(o.id);
@@ -775,6 +801,7 @@ function drawObject(
     default:
       break;
   }
+  if (hasMotion) ctx.restore();
 }
 
 export interface CaptionOptions {
