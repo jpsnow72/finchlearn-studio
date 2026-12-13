@@ -534,7 +534,7 @@ body:has(.shell) { background: var(--studio-stage); }
   padding: 6px 12px;
   border-radius: 6px;
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--bg2);
   color: var(--text);
   font-size: 13px;
   cursor: pointer;
@@ -542,7 +542,7 @@ body:has(.shell) { background: var(--studio-stage); }
 .shell-lane h2 { font-size: 20px; margin: 0 0 12px; }
 .shell-lane-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .shell-lane-head h2 { margin: 0; }
-.shell-badge {
+.shell-badge-soon {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;

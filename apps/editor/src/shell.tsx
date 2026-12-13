@@ -581,7 +581,7 @@ export function FrontPage({
       <section className="shell-lane">
         <div className="shell-lane-head">
           <h2>Templates</h2>
-          <span className="shell-badge">Coming soon</span>
+          <span className="shell-badge-soon">Coming soon</span>
         </div>
         <p className="shell-empty">No templates yet. Saved scene groups and starter templates will appear here.</p>
       </section>
