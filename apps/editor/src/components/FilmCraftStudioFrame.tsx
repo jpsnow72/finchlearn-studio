@@ -20,6 +20,7 @@ import {
 import { InspectorPanel, PreviewStage, TimelineArea } from "./NlePanels";
 import { SimpleAdvancedModeSwitch } from "./SimpleAdvancedModeSwitch";
 import { FilmCraftAdvancedEditor } from "./FilmCraftAdvancedEditor";
+import { RecordPanel } from "./RecordPanel";
 import type { DemoManipulationOverlay } from "./FilmCraftAdvancedTimeline";
 import {
   DEFAULT_FILMCRAFT_FRAME_BASE,
@@ -83,6 +84,8 @@ export interface FilmCraftStudioFrameProps {
   /** Fired when an export lands in the shared library, so the host
    * can refresh its library views without a reload. */
   onExported?: ((assetId: string) => void) | undefined;
+  /** Admin switch: filmcraft-recording (default on). */
+  recordingEnabled?: boolean;
 }
 
 let exportSeq = 0;
@@ -118,6 +121,7 @@ export function FilmCraftStudioFrame({
   theme,
   demoOverlay,
   onExported,
+  recordingEnabled = true,
 }: FilmCraftStudioFrameProps) {
   const params = readSearchParams();
   const demoParam = params?.get("demo");
@@ -189,6 +193,7 @@ export function FilmCraftStudioFrame({
   const [playing, setPlaying] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [note, setNote] = useState("");
+  const [showRecord, setShowRecord] = useState(false);
   const bridgeRef = useRef<FilmCraftBridge | null>(null);
   const resolvedHostOrigin =
     hostOrigin ?? (typeof window !== "undefined" ? window.location.origin : "");
@@ -362,11 +367,34 @@ export function FilmCraftStudioFrame({
           forceTooltip={isDemoSimpleEntry}
         />
         <div className="filmcraft-frame-head-right">
+          {recordingEnabled && (
+            <button
+              type="button"
+              data-testid="filmcraft-record-btn"
+              onClick={() => setShowRecord((v) => !v)}
+            >
+              {showRecord ? "Close Record" : "Record"}
+            </button>
+          )}
           <button type="button" onClick={() => void exportToLibrary()}>
             Export to library
           </button>
         </div>
       </header>
+      {recordingEnabled && showRecord && (
+        <section
+          className="filmcraft-record-drawer"
+          data-testid="filmcraft-record-drawer"
+          aria-label="Screen and webcam recording"
+        >
+          <RecordPanel
+            onAssetRecorded={(asset) => {
+              insertAsset(asset);
+              setShowRecord(false);
+            }}
+          />
+        </section>
+      )}
       <div className="filmcraft-frame-main">
         <FinchMediaSourceRail
           items={libraryItems}
