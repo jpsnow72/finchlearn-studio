@@ -9,7 +9,7 @@
 
 import {
   generateAndSaveAsset,
-  type AllowancePort,
+  type AiAllowancePort,
   type AssetGenerationProvider,
   type AssetKind,
   type GeneratedAssetResult,
@@ -21,7 +21,7 @@ export interface FilmCraftGenerateAssetRequest {
   kind: AssetKind;
   styleFamily?: string;
   provider: AssetGenerationProvider;
-  allowance: AllowancePort;
+  allowance: AiAllowancePort;
   saveToLibrary: (asset: GeneratedAssetResult["asset"]) => Promise<void> | void;
   flags?: Partial<Record<string, boolean>>;
 }
