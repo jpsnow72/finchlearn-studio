@@ -79,6 +79,8 @@ export interface FilmCraftStudioFrameProps {
   initialMode?: "simple" | "advanced";
   /** Optional pre-seeded shared NLE state. */
   initialState?: NleState;
+  /** Optional existing course video/media asset to seed Simple mode (#567). */
+  initialAsset?: MediaAsset | null;
   /** Explicit theme override (defaults to dark, or ?theme=light). */
   theme?: "dark" | "light";
   /** Optional timeline manipulation showcase overlay for visual verification. */
@@ -124,6 +126,7 @@ export function FilmCraftStudioFrame({
   hostOrigin,
   initialMode,
   initialState,
+  initialAsset = null,
   theme,
   demoOverlay,
   onExported,
@@ -179,12 +182,35 @@ export function FilmCraftStudioFrame({
     if (isDemoAdvanced || isDemoResting || isDemoSimpleEntry) {
       return createNleHistory(createDemoAdvancedState());
     }
-    return createNleHistory({
+    const paramAssetId = params?.get("assetId");
+    const paramAssetUrl = params?.get("assetUrl");
+    const seededAsset: MediaAsset | null =
+      initialAsset ??
+      (paramAssetId && paramAssetUrl
+        ? {
+            id: paramAssetId,
+            name: params?.get("assetName") || "Course video",
+            kind:
+              params?.get("assetKind") === "audio"
+                ? "audio"
+                : params?.get("assetKind") === "image"
+                  ? "image"
+                  : "video",
+            remoteUrl: paramAssetUrl,
+            source: "user",
+            tags: [],
+            durationMs: 10_000,
+          }
+        : null);
+    const baseState: NleState = {
       ...emptyNleState(),
       captions: [
         { id: "cue-1", startMs: 0, endMs: 2500, text: "Welcome to the lesson." },
       ],
-    });
+    };
+    return createNleHistory(
+      seededAsset ? addClip(baseState, clipFromAsset(seededAsset, 0)) : baseState,
+    );
   });
 
   const nle = history.present;
