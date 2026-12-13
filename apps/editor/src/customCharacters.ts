@@ -18,8 +18,14 @@
 import type { CharacterObject, CourseObject } from "@finch-studio/core";
 import {
   isValidCustomCharacterDef,
+  isValidCustomQuadrupedDef,
+  isValidQuadrupedCharacterDef,
   parseCustomCharacterLibrary,
+  type AnimalExpressionName,
+  type BodyPlan,
   type CustomCharacterDef,
+  type CustomQuadrupedCharacterDef,
+  type QuadrupedCharacterDef,
 } from "@finch-studio/characters";
 import { idbGet, idbPut } from "./localDb";
 
@@ -215,5 +221,124 @@ export function withCustomCharacterDef<T extends CourseObject>(
   } as T;
 }
 
-export type { CustomCharacterDef };
+export type { CustomCharacterDef, CustomQuadrupedCharacterDef, QuadrupedCharacterDef };
 export type CustomCharacterObject = CharacterObject;
+
+// ---------------------------------------------------------------------------
+// Quadruped character helpers (Studio #360, Phase 1)
+// ---------------------------------------------------------------------------
+
+export const CUSTOM_QUADRUPEDS_KEY = "finch-studio.user-quadrupeds";
+
+/** Load saved custom quadruped characters from localStorage. */
+export function loadCustomQuadrupeds(
+  storage: StorageLike | null = defaultStorage(),
+): CustomQuadrupedCharacterDef[] {
+  if (!storage) return [];
+  try {
+    const raw = JSON.parse(storage.getItem(CUSTOM_QUADRUPEDS_KEY) ?? "[]") as unknown;
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(isValidCustomQuadrupedDef);
+  } catch {
+    return [];
+  }
+}
+
+/** Persist custom quadruped characters to localStorage. */
+export function saveCustomQuadrupeds(
+  defs: CustomQuadrupedCharacterDef[],
+  storage: StorageLike | null = defaultStorage(),
+): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(CUSTOM_QUADRUPEDS_KEY, JSON.stringify(defs));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function upsertCustomQuadruped(
+  defs: CustomQuadrupedCharacterDef[],
+  def: CustomQuadrupedCharacterDef,
+): CustomQuadrupedCharacterDef[] {
+  return [def, ...defs.filter((d) => d.id !== def.id)];
+}
+
+/** The quadruped def carried by a scene object, when it is a quadruped character. */
+export function quadrupedDefOfObject(
+  object: CourseObject,
+): QuadrupedCharacterDef | CustomQuadrupedCharacterDef | null {
+  if (object.type !== "character") return null;
+  const meta = object.extensions?.[STUDIO_EXTENSION];
+  const def = meta?.quadrupedDef;
+  if (isValidCustomQuadrupedDef(def)) return def;
+  if (isValidQuadrupedCharacterDef(def)) return def;
+  return null;
+}
+
+/** Resolve the body plan of any scene object (defaults to "humanoid"). */
+export function bodyPlanOfObject(object: CourseObject): BodyPlan {
+  if (object.type !== "character") return "humanoid";
+  const c = object as CharacterObject;
+  if (c.bodyPlan === "quadruped") return "quadruped";
+  const meta = object.extensions?.[STUDIO_EXTENSION];
+  if (meta?.bodyPlan === "quadruped") return "quadruped";
+  if (quadrupedDefOfObject(object)) return "quadruped";
+  return "humanoid";
+}
+
+/** Stamp a character object as a quadruped placement with bodyPlan: "quadruped". */
+export function withQuadrupedDef<T extends CourseObject>(
+  object: T,
+  def: QuadrupedCharacterDef | CustomQuadrupedCharacterDef,
+): T {
+  return {
+    ...object,
+    name: def.name,
+    bodyPlan: "quadruped",
+    extensions: {
+      ...object.extensions,
+      [STUDIO_EXTENSION]: {
+        ...(object.extensions?.[STUDIO_EXTENSION] ?? {}),
+        bodyPlan: "quadruped",
+        quadrupedId: def.id,
+        quadrupedDef: def,
+      },
+    },
+  } as T;
+}
+
+/** Read the animal expression name stored on a quadruped scene object. */
+export function animalExpressionOfObject(object: CourseObject): AnimalExpressionName {
+  const meta = object.extensions?.[STUDIO_EXTENSION];
+  const expr = meta?.animalExpression;
+  if (
+    expr === "neutral" ||
+    expr === "happy" ||
+    expr === "alert" ||
+    expr === "relaxed" ||
+    expr === "shy" ||
+    expr === "startled"
+  ) {
+    return expr;
+  }
+  return "neutral";
+}
+
+/** Stamp an animal expression onto a quadruped scene object. */
+export function withAnimalExpression<T extends CourseObject>(
+  object: T,
+  expression: AnimalExpressionName,
+): T {
+  return {
+    ...object,
+    extensions: {
+      ...object.extensions,
+      [STUDIO_EXTENSION]: {
+        ...(object.extensions?.[STUDIO_EXTENSION] ?? {}),
+        animalExpression: expression,
+      },
+    },
+  } as T;
+}

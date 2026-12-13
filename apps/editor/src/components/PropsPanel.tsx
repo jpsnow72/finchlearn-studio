@@ -50,11 +50,14 @@ import {
 import { useStudioStore, useCurrentScene, useSelectedObject } from "../store";
 import {
   ACTION_CATALOGUE,
+  ANIMAL_EXPRESSION_NAMES,
   groupedActionCatalogue,
   INTERACTIONS,
   INTERACTION_NAMES,
   isInteractionRoleAction,
+  type AnimalExpressionName,
 } from "@finch-studio/characters";
+import { animalExpressionOfObject, bodyPlanOfObject } from "../customCharacters";
 import {
   NEUTRAL_COLOR_CORRECTION,
   computeAutoFixForObject,
@@ -238,6 +241,7 @@ export function PropsPanel({
   const setSceneDepthScaling = useStudioStore((s) => s.setSceneDepthScaling);
   const removeObject = useStudioStore((s) => s.removeObject);
   const setCharAnimation = useStudioStore((s) => s.setCharAnimation);
+  const setAnimalExpression = useStudioStore((s) => s.setAnimalExpression);
   const setCharFacing = useStudioStore((s) => s.setCharFacing);
   const applyInteraction = useStudioStore((s) => s.applyInteraction);
   const setCharColors = useStudioStore((s) => s.setCharColors);
@@ -645,7 +649,10 @@ export function PropsPanel({
         </div>
       )}
 
-      {char && (
+      {char && (() => {
+        const bodyPlan = bodyPlanOfObject(char);
+        const isQuadruped = bodyPlan === "quadruped";
+        return (
         <>
           <label className="field">
             <span>Animation</span>
@@ -655,14 +662,14 @@ export function PropsPanel({
                 setCharAnimation(obj.id, e.target.value as CharacterAnimationName)
               }
             >
-              {isInteractionRoleAction(char.characterAnimation) && (
+              {!isQuadruped && isInteractionRoleAction(char.characterAnimation) && (
                 <option value={char.characterAnimation} disabled>
                   {ACTION_CATALOGUE.find((e) => e.name === char.characterAnimation)?.label ??
                     char.characterAnimation}{" "}
                   (two characters)
                 </option>
               )}
-              {groupedActionCatalogue()
+              {groupedActionCatalogue(bodyPlan)
                 .filter((g) => g.group !== "two-characters")
                 .map((g) => (
                   <optgroup key={g.group} label={g.label}>
@@ -676,6 +683,28 @@ export function PropsPanel({
                 ))}
             </select>
           </label>
+          {isQuadruped && (
+            <>
+              <label className="field">
+                <span>Expression</span>
+                <select
+                  value={animalExpressionOfObject(char)}
+                  onChange={(e) =>
+                    setAnimalExpression(obj.id, e.target.value as AnimalExpressionName)
+                  }
+                >
+                  {ANIMAL_EXPRESSION_NAMES.map((expr) => (
+                    <option key={expr} value={expr}>
+                      {expr.charAt(0).toUpperCase() + expr.slice(1)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="muted small">
+                Animal characters express dialogue with ear, tail, and eye acting (no lip sync).
+              </p>
+            </>
+          )}
           <div className="field">
             <span>Facing</span>
             <div className="seg">
@@ -691,8 +720,8 @@ export function PropsPanel({
               ))}
             </div>
           </div>
-          {(scene?.objects ?? []).some(
-            (o) => o.type === "character" && o.id !== obj.id,
+          {!isQuadruped && (scene?.objects ?? []).some(
+            (o) => o.type === "character" && o.id !== obj.id && bodyPlanOfObject(o) === "humanoid",
           ) && (
             <div className="field">
               <span>Two characters</span>
@@ -715,25 +744,27 @@ export function PropsPanel({
               </p>
             </div>
           )}
-          <div className="field-row">
-            {(
-              [
-                ["Skin", "skin", "#f1c27d"],
-                ["Hair", "hair", "#3b2a20"],
-                ["Shirt", "shirt", "#2b6cb0"],
-                ["Pants", "pants", "#2d3748"],
-              ] as const
-            ).map(([label, key, fallback]) => (
-              <label key={key} className="color-field">
-                <span>{label}</span>
-                <input
-                  type="color"
-                  value={/^#[0-9a-fA-F]{6}$/.test(colors[key] ?? "") ? (colors[key] as string) : fallback}
-                  onChange={(e) => setCharColors(obj.id, { [key]: e.target.value })}
-                />
-              </label>
-            ))}
-          </div>
+          {!isQuadruped && (
+            <div className="field-row">
+              {(
+                [
+                  ["Skin", "skin", "#f1c27d"],
+                  ["Hair", "hair", "#3b2a20"],
+                  ["Shirt", "shirt", "#2b6cb0"],
+                  ["Pants", "pants", "#2d3748"],
+                ] as const
+              ).map(([label, key, fallback]) => (
+                <label key={key} className="color-field">
+                  <span>{label}</span>
+                  <input
+                    type="color"
+                    value={/^#[0-9a-fA-F]{6}$/.test(colors[key] ?? "") ? (colors[key] as string) : fallback}
+                    onChange={(e) => setCharColors(obj.id, { [key]: e.target.value })}
+                  />
+                </label>
+              ))}
+            </div>
+          )}
 
           <div className="sub-title">Movement path</div>
           <button
@@ -787,7 +818,8 @@ export function PropsPanel({
             + Add line
           </button>
         </>
-      )}
+        );
+      })()}
 
       {obj.type === "text" && (
         <>

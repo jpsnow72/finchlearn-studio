@@ -71,15 +71,23 @@ import type { VideoObject } from "@finch-studio/core";
 import {
   characterForLegacyId,
   planInteraction,
+  type AnimalExpressionName,
   type CustomCharacterDef,
+  type CustomQuadrupedCharacterDef,
   type InteractionName,
+  type QuadrupedCharacterDef,
 } from "@finch-studio/characters";
 import {
   loadCustomCharacters,
   loadCustomCharactersDurable,
+  loadCustomQuadrupeds,
   saveCustomCharactersDurable,
+  saveCustomQuadrupeds,
   upsertCustomCharacter,
+  upsertCustomQuadruped,
+  withAnimalExpression,
   withCustomCharacterDef,
+  withQuadrupedDef,
 } from "./customCharacters";
 import { durableKvAvailable, idbDelete, idbGet, idbPut } from "./localDb";
 import type { EmbedContext } from "./embed";
@@ -170,6 +178,28 @@ export function makeStudioCharacter(characterId: CharacterId): CharacterObject {
  */
 export function makeStudioCustomCharacter(def: CustomCharacterDef): CharacterObject {
   return withCustomCharacterDef(makeStudioCharacter("businesswoman"), def);
+}
+
+/**
+ * A placed quadruped character (Studio #360 Phase 1): carries
+ * bodyPlan: "quadruped" and the quadruped def under x-finch-studio so
+ * StudioObjectRenderer, videoExport, and PropsPanel route to the
+ * quadruped figure and quadruped action catalogue.
+ */
+export function makeStudioQuadruped(
+  def: QuadrupedCharacterDef | CustomQuadrupedCharacterDef,
+): CharacterObject {
+  const base: CharacterObject = {
+    id: newObjId("qp"),
+    type: "character",
+    name: def.name,
+    bodyPlan: "quadruped",
+    position: { x: 200 + objCounter * 40, y: 220, w: 160, h: 320 },
+    characterId: "businesswoman",
+    characterAnimation: "idle",
+    facing: "right",
+  };
+  return withQuadrupedDef(base, def);
 }
 
 export function makeStudioPeep(def?: Partial<PeepDef>): CourseObject {
@@ -811,6 +841,10 @@ interface VideoStudioState {
   customCharacters: CustomCharacterDef[];
   saveCustomCharacter: (def: CustomCharacterDef) => Promise<boolean>;
   removeCustomCharacter: (id: string) => Promise<boolean>;
+  /** User rigged quadruped characters saved to the library (Studio #360). */
+  customQuadrupeds: CustomQuadrupedCharacterDef[];
+  saveCustomQuadruped: (def: CustomQuadrupedCharacterDef) => boolean;
+  removeCustomQuadruped: (id: string) => boolean;
   /** Non-null when durable storage refused the latest save (issue #373). */
   storageWarning: string | null;
   /** Incremented after durable storage hydration so hub lists refresh. */
@@ -888,6 +922,7 @@ interface VideoStudioState {
   clearMulticam: () => void;
   // characters
   setCharAnimation: (id: string, a: CharacterAnimationName) => void;
+  setAnimalExpression: (id: string, expression: AnimalExpressionName) => void;
   setCharFacing: (id: string, f: CharacterFacing) => void;
   applyInteraction: (initiatorId: string, name: InteractionName, orientationId: string) => void;
   setCharColors: (id: string, c: CharacterColors) => void;
@@ -1125,8 +1160,19 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
     embedObjectId,
     embedContext: null,
     customCharacters: loadCustomCharacters(),
+    customQuadrupeds: loadCustomQuadrupeds(),
     storageWarning: null,
     storageRevision: 0,
+    saveCustomQuadruped: (def) => {
+      const next = upsertCustomQuadruped(get().customQuadrupeds, def);
+      set({ customQuadrupeds: next });
+      return saveCustomQuadrupeds(next);
+    },
+    removeCustomQuadruped: (id) => {
+      const next = get().customQuadrupeds.filter((d) => d.id !== id);
+      set({ customQuadrupeds: next });
+      return saveCustomQuadrupeds(next);
+    },
     saveCustomCharacter: (def) => {
       customCharactersMutatedSinceBoot = true;
       removedCustomCharacterIds.delete(def.id);
@@ -1982,6 +2028,15 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
         patchObject(project, currentSceneId, id, (o) => {
           const c = asCharacter(o);
           return c ? { ...c, characterAnimation: a } : o;
+        }),
+      );
+    },
+    setAnimalExpression: (id, expression) => {
+      const { project, currentSceneId } = get();
+      commit(
+        patchObject(project, currentSceneId, id, (o) => {
+          const c = asCharacter(o);
+          return c ? withAnimalExpression(c, expression) : o;
         }),
       );
     },

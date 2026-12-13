@@ -71,15 +71,23 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   ACTION_NAMES,
   CustomCharacterFigure,
+  QuadrupedCharacterFigure,
   RiggedCharacter,
   characterForLegacyId,
   defWithColors,
   isInteractionRoleAction,
   mouthAt,
+  quadrupedActionFor,
+  quadrupedById,
   visemesFromText,
   type ActionName,
 } from "@finch-studio/characters";
-import { customDefOfObject } from "./customCharacters";
+import {
+  animalExpressionOfObject,
+  bodyPlanOfObject,
+  customDefOfObject,
+  quadrupedDefOfObject,
+} from "./customCharacters";
 import { loadPeepSvg, peepDefOfObject } from "./peeps";
 import { timelineClipRange, timelineLaneForObject, characterVoiceId } from "./store";
 import {
@@ -147,7 +155,10 @@ const CYCLE_MS = 2600;
 async function buildCharacterFrames(
   char: CharacterObject,
 ): Promise<CharFrames | null> {
-  const customDef = customDefOfObject(char);
+  const bodyPlan = bodyPlanOfObject(char);
+  const quadrupedDef =
+    bodyPlan === "quadruped" ? (quadrupedDefOfObject(char) ?? quadrupedById(char.characterId)) : null;
+  const customDef = bodyPlan === "humanoid" ? customDefOfObject(char) : null;
   const def = defWithColors(characterForLegacyId(char.characterId), char.colors);
   const action = studioActionFor(char.characterAnimation);
   const frames: HTMLImageElement[] = [];
@@ -155,26 +166,36 @@ async function buildCharacterFrames(
     const line = (char.speech ?? []).find(
       (sp) => t >= sp.start && t < sp.start + sp.duration,
     );
-    const mouth = line?.text
-      ? mouthAt(visemesFromText(line.text), t - line.start)
-      : undefined;
-    const markup = customDef
+    const mouth =
+      bodyPlan === "humanoid" && line?.text
+        ? mouthAt(visemesFromText(line.text), t - line.start)
+        : undefined;
+    const markup = quadrupedDef
       ? renderToStaticMarkup(
-          createElement(CustomCharacterFigure, {
-            def: customDef,
-            action,
+          createElement(QuadrupedCharacterFigure, {
+            def: quadrupedDef,
+            action: quadrupedActionFor(char.characterAnimation),
+            expression: animalExpressionOfObject(char),
             tMs: t,
-            ...(mouth ? { mouthOverride: mouth } : {}),
           }),
         )
-      : renderToStaticMarkup(
-          createElement(RiggedCharacter, {
-            def,
-            action,
-            tMs: t,
-            ...(mouth ? { mouthOverride: mouth } : {}),
-          }),
-        );
+      : customDef
+        ? renderToStaticMarkup(
+            createElement(CustomCharacterFigure, {
+              def: customDef,
+              action,
+              tMs: t,
+              ...(mouth ? { mouthOverride: mouth } : {}),
+            }),
+          )
+        : renderToStaticMarkup(
+            createElement(RiggedCharacter, {
+              def,
+              action,
+              tMs: t,
+              ...(mouth ? { mouthOverride: mouth } : {}),
+            }),
+          );
     const img = new Image();
     img.src =
       "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);

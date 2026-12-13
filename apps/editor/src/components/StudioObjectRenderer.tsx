@@ -34,10 +34,13 @@ import {
 } from "@finch-studio/animation";
 import {
   CustomCharacterFigure,
+  QuadrupedCharacterFigure,
   RiggedCharacter,
   characterForLegacyId,
   defWithColors,
   mouthAt,
+  quadrupedActionFor,
+  quadrupedById,
   visemesFromText,
 } from "@finch-studio/characters";
 import { studioActionFor } from "../videoExport";
@@ -50,7 +53,12 @@ import {
 import { getStoredIngest } from "@finch-studio/media";
 import { previewSourceFor, storedIngestProxyUrl } from "../ingestClient";
 import { fetchSameOriginBlobUrl, fetchStageProxyUrl, mattedStageBlobNeeded } from "../stageBlobSource";
-import { customDefOfObject } from "../customCharacters";
+import {
+  animalExpressionOfObject,
+  bodyPlanOfObject,
+  customDefOfObject,
+  quadrupedDefOfObject,
+} from "../customCharacters";
 import { peepDefOfObject } from "../peeps";
 import { PeepFigure } from "./PeepFigure";
 import { textDirectionOf } from "@finch-studio/translation";
@@ -167,18 +175,29 @@ function ShapeDrawOnView({
 function CharacterView({ object }: { object: CharacterObject }) {
   const tMs = useContext(SceneTimeContext);
   const dir = textDirectionOf(object);
-  const customDef = customDefOfObject(object);
+  const bodyPlan = bodyPlanOfObject(object);
+  const quadrupedDef = bodyPlan === "quadruped" ? (quadrupedDefOfObject(object) ?? quadrupedById(object.characterId)) : null;
+  const customDef = bodyPlan === "humanoid" ? customDefOfObject(object) : null;
   const def = defWithColors(characterForLegacyId(object.characterId), object.colors);
   const now = tMs ?? 0;
   const line = (object.speech ?? []).find(
     (sp) => now >= sp.start && now < sp.start + sp.duration,
   );
-  const mouth = line?.text
-    ? mouthAt(visemesFromText(line.text), now - line.start)
-    : undefined;
+  const mouth =
+    bodyPlan === "humanoid" && line?.text
+      ? mouthAt(visemesFromText(line.text), now - line.start)
+      : undefined;
   return (
     <div style={{ position: "relative", width: "100%", height: "100%" }}>
-      {customDef ? (
+      {quadrupedDef ? (
+        <QuadrupedCharacterFigure
+          def={quadrupedDef}
+          action={quadrupedActionFor(object.characterAnimation)}
+          expression={animalExpressionOfObject(object)}
+          tMs={now}
+          style={{ width: "100%", height: "100%" }}
+        />
+      ) : customDef ? (
         <CustomCharacterFigure
           def={customDef}
           action={studioActionFor(object.characterAnimation)}

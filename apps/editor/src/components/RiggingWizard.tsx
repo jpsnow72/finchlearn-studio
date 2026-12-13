@@ -20,28 +20,48 @@ import {
   PIN_IDS,
   PIN_LABELS,
   PIN_SEGMENTS,
+  QUADRUPED_ACTION_NAMES,
+  QUADRUPED_PART_SLOTS,
+  QUADRUPED_PIN_IDS,
+  QUADRUPED_PIN_LABELS,
+  QUADRUPED_PIN_SEGMENTS,
+  QuadrupedRigPosePreview,
   RigPosePreview,
   SVG_TEMPLATE_SVG,
   boneMapFromPins,
   buildCharacter,
   buildFacePack,
+  buildQuadruped,
+  buildQuadrupedRig,
   buildRig,
   decideRigMode,
   detectJoints,
+  detectQuadrupedJoints,
   jointSeparationScore,
   matchSvgTemplate,
+  quadrupedBoneMapFromPins,
   rederiveRig,
   rigFromSvgTemplate,
   withProportions,
   type ActionName,
+  type BodyPlan,
   type BoneId,
   type CustomCharacterDef,
+  type CustomQuadrupedCharacterDef,
   type CustomRig,
   type PinId,
   type PinSet,
+  type QuadrupedActionName,
+  type QuadrupedPinId,
+  type QuadrupedPinSet,
+  type QuadrupedPresetId,
   type StyleFamilyId,
 } from "@finch-studio/characters";
-import { useStudioStore, makeStudioCustomCharacter } from "../store";
+import {
+  useStudioStore,
+  makeStudioCustomCharacter,
+  makeStudioQuadruped,
+} from "../store";
 import { AiAssetsGeneratedSource } from "../generatedCharacterSource";
 import {
   probeGenerationService,
@@ -151,9 +171,20 @@ export function RiggingWizard() {
   const customCharacters = useStudioStore((s) => s.customCharacters);
   const saveCustomCharacter = useStudioStore((s) => s.saveCustomCharacter);
   const removeCustomCharacter = useStudioStore((s) => s.removeCustomCharacter);
+  const customQuadrupeds = useStudioStore((s) => s.customQuadrupeds);
+  const saveCustomQuadruped = useStudioStore((s) => s.saveCustomQuadruped);
+  const removeCustomQuadruped = useStudioStore((s) => s.removeCustomQuadruped);
   const addObject = useStudioStore((s) => s.addObject);
   const project = useStudioStore((s) => s.project);
   const currentSceneId = useStudioStore((s) => s.currentSceneId);
+
+  const [bodyPlan, setBodyPlan] = useState<BodyPlan>("humanoid");
+  const [quadrupedPreset, setQuadrupedPreset] = useState<QuadrupedPresetId>("dog");
+  const [qDetected, setQDetected] = useState<QuadrupedPinSet | null>(null);
+  const [qPins, setQPins] = useState<QuadrupedPinSet | null>(null);
+  const [qDragging, setQDragging] = useState<QuadrupedPinId | null>(null);
+  const [qPreviewAction, setQPreviewAction] = useState<QuadrupedActionName>("idle");
+  const [editingQuadruped, setEditingQuadruped] = useState<CustomQuadrupedCharacterDef | null>(null);
 
   const [tab, setTab] = useState<"single" | "parts" | "svg" | "generated">("single");
   const [name, setName] = useState("");
@@ -205,11 +236,14 @@ export function RiggingWizard() {
 
   const resetForNewCharacter = () => {
     setEditing(null);
+    setEditingQuadruped(null);
     setName("");
     setImage(null);
     setGeneratedArt(false);
     setDetected(null);
     setPins(null);
+    setQDetected(null);
+    setQPins(null);
     setPartFiles([]);
     setSvgText("");
     showNote("Ready to rig a new character.");
@@ -265,6 +299,18 @@ export function RiggingWizard() {
     return withProportions(boneMapFromPins(pins), expandedProportions);
   }, [pins, expandedProportions]);
 
+  const quadrupedBoneMap = useMemo(() => {
+    if (!qPins) return null;
+    return quadrupedBoneMapFromPins(qPins, quadrupedPreset);
+  }, [qPins, quadrupedPreset]);
+
+  const adjustedQuadrupedPins = useMemo(() => {
+    if (!qPins || !qDetected) return [] as QuadrupedPinId[];
+    return QUADRUPED_PIN_IDS.filter(
+      (id) => Math.abs(qPins[id].x - qDetected[id].x) > 0.001 || Math.abs(qPins[id].y - qDetected[id].y) > 0.001,
+    );
+  }, [qPins, qDetected]);
+
   const adjustedPins = useMemo(() => {
     if (!pins || !detected) return [] as PinId[];
     return PIN_IDS.filter(
@@ -277,6 +323,28 @@ export function RiggingWizard() {
   const acceptImage = (loaded: LoadedImage, img: HTMLImageElement) => {
     const firstPass = detectJoints({ width: loaded.width, height: loaded.height });
     const measured = measureImage(img, firstPass);
+    if (bodyPlan === "quadruped") {
+      const qDet = detectQuadrupedJoints(
+        {
+          width: loaded.width,
+          height: loaded.height,
+          ...(measured ? { content: measured.content } : {}),
+        },
+        quadrupedPreset,
+      );
+      setImage(loaded);
+      setQDetected(qDet);
+      setQPins(qDet);
+      setSeparation(measured?.separation ?? 0);
+      setHasTransparency(measured?.hasTransparency ?? true);
+      setEditingQuadruped(null);
+      showNote(
+        measured
+          ? `First pass ${quadrupedPreset} pins are placed from the side-view outline. Drag any pin that sits off its joint.`
+          : `First pass ${quadrupedPreset} pins use standard side-view proportions. Drag any pin that sits off its joint.`,
+      );
+      return;
+    }
     const det = measured
       ? detectJoints({ width: loaded.width, height: loaded.height, content: measured.content })
       : firstPass;
@@ -351,6 +419,15 @@ export function RiggingWizard() {
       ...prev.filter((p) => p.slot !== partSlot),
       { slot: partSlot, ref: dataUrl, name: file.name },
     ]);
+    if (bodyPlan === "quadruped") {
+      if (!qDetected) {
+        const qDet = detectQuadrupedJoints({ width: 200, height: 400 }, quadrupedPreset);
+        setQDetected(qDet);
+        setQPins(qDet);
+      }
+      showNote(`Added the ${partSlot} part. Add at least six parts for a full part quadruped rig.`);
+      return;
+    }
     if (!detected) {
       const det = detectJoints({ width: 200, height: 400 });
       setDetected(det);
@@ -394,8 +471,67 @@ export function RiggingWizard() {
     showNote(`Editing "${def.name}". Nudge pins, adjust proportions, or replace the base image, then save.`);
   };
 
+  const startEditQuadruped = (def: CustomQuadrupedCharacterDef) => {
+    setBodyPlan("quadruped");
+    setQuadrupedPreset(def.preset);
+    setEditing(null);
+    setEditingQuadruped(def);
+    setName(def.name);
+    setQDetected(def.customRig.detectedPins);
+    setQPins(def.customRig.pins);
+    if (
+      def.customRig.baseImageRef &&
+      (def.customRig.sourceKind === "single-png" || def.customRig.sourceKind === "generated")
+    ) {
+      setTab("single");
+      setGeneratedArt(def.customRig.sourceKind === "generated");
+      setImage({
+        dataUrl: def.customRig.baseImageRef,
+        width: def.customRig.imageSize?.width ?? 200,
+        height: def.customRig.imageSize?.height ?? 400,
+      });
+    } else {
+      setTab("parts");
+      setPartFiles((def.customRig.parts ?? []).map((p) => ({ slot: p.slot, ref: p.ref, name: p.slot })));
+    }
+    showNote(`Editing quadruped "${def.name}". Nudge pins or replace the base image, then save.`);
+  };
+
   const saveWizard = async () => {
-    const trimmed = name.trim() || "My character";
+    const trimmed = name.trim() || (bodyPlan === "quadruped" ? "My animal" : "My character");
+    if (bodyPlan === "quadruped") {
+      if (!qPins || !qDetected || !quadrupedBoneMap) {
+        showNote("Upload side-view animal art and place the pins first.");
+        return;
+      }
+      const id = editingQuadruped?.id ?? `custom-qp-${Date.now().toString(36)}-${++wizardCounter}`;
+      const rig = buildQuadrupedRig({
+        sourceKind: tab === "parts" ? "part-pngs" : generatedArt ? "generated" : "single-png",
+        preset: quadrupedPreset,
+        pins: qPins,
+        detectedPins: qDetected,
+        userAdjustedPins: adjustedQuadrupedPins,
+        decision,
+        derivedAt: new Date().toISOString(),
+        ...(tab === "parts"
+          ? { parts: partFiles.map((p) => ({ slot: p.slot, ref: p.ref })) }
+          : image
+            ? { baseImageRef: image.dataUrl, imageSize: { width: image.width, height: image.height } }
+            : {}),
+      });
+      const def: CustomQuadrupedCharacterDef = {
+        ...buildQuadruped(id, trimmed, quadrupedPreset),
+        customRig: { ...rig, boneMap: quadrupedBoneMap },
+      };
+      const persisted = saveCustomQuadruped(def);
+      setEditingQuadruped(def);
+      if (persisted) {
+        showNote(`Saved quadruped "${trimmed}" to your character library.`);
+      } else {
+        showNote(`Not safely saved: browser storage is full, so "${trimmed}" is kept for this session only.`, true);
+      }
+      return;
+    }
     if (tab === "svg") {
       const rig = rigFromSvgTemplate(svgText, new Date().toISOString());
       if (!rig) {
@@ -493,11 +629,17 @@ export function RiggingWizard() {
   };
 
   const onStagePointerMove = (e: React.PointerEvent) => {
-    if (!dragging || !pins || !stageRef.current) return;
+    if (!stageRef.current) return;
     const rect = stageRef.current.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
     const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
     const y = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+    if (bodyPlan === "quadruped") {
+      if (!qDragging || !qPins) return;
+      setQPins({ ...qPins, [qDragging]: { x, y } });
+      return;
+    }
+    if (!dragging || !pins) return;
     setPins({ ...pins, [dragging]: { x, y } });
   };
 
@@ -507,10 +649,56 @@ export function RiggingWizard() {
   return (
     <div className="panel rigging-wizard">
       <div className="panel-title">Custom character rigging</div>
+      <div className="seg" role="group" aria-label="Body plan">
+        <button
+          type="button"
+          className={bodyPlan === "humanoid" ? "active" : ""}
+          onClick={() => {
+            setBodyPlan("humanoid");
+            setPartSlot("head");
+          }}
+        >
+          Humanoid
+        </button>
+        <button
+          type="button"
+          className={bodyPlan === "quadruped" ? "active" : ""}
+          onClick={() => {
+            setBodyPlan("quadruped");
+            if (tab === "svg") setTab("single");
+            setPartSlot("torso");
+          }}
+        >
+          Quadruped (Dog / Cat)
+        </button>
+      </div>
+      {bodyPlan === "quadruped" && (
+        <div className="seg" role="group" aria-label="Quadruped preset">
+          {(["dog", "cat"] as QuadrupedPresetId[]).map((p) => (
+            <button
+              key={p}
+              type="button"
+              className={quadrupedPreset === p ? "active" : ""}
+              onClick={() => {
+                setQuadrupedPreset(p);
+                if (image) {
+                  const qDet = detectQuadrupedJoints({ width: image.width, height: image.height }, p);
+                  setQDetected(qDet);
+                  setQPins(qDet);
+                }
+              }}
+            >
+              {p === "dog" ? "Dog preset" : "Cat preset"}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="seg" role="tablist" aria-label="Character source">
         <button type="button" role="tab" aria-selected={tab === "single"} className={tab === "single" ? "active" : ""} onClick={() => setTab("single")}>One PNG</button>
         <button type="button" role="tab" aria-selected={tab === "parts"} className={tab === "parts" ? "active" : ""} onClick={() => setTab("parts")}>Part PNGs</button>
-        <button type="button" role="tab" aria-selected={tab === "svg"} className={tab === "svg" ? "active" : ""} onClick={() => setTab("svg")}>SVG template</button>
+        {bodyPlan === "humanoid" && (
+          <button type="button" role="tab" aria-selected={tab === "svg"} className={tab === "svg" ? "active" : ""} onClick={() => setTab("svg")}>SVG template</button>
+        )}
         <button type="button" role="tab" aria-selected={tab === "generated"} className={tab === "generated" ? "active" : ""} onClick={() => setTab("generated")}>AI generate</button>
       </div>
 
@@ -547,7 +735,7 @@ export function RiggingWizard() {
           </p>
           <div className="lib-row">
             <select value={partSlot} onChange={(e) => setPartSlot(e.target.value)} aria-label="Part slot">
-              {PART_SLOTS_FOR_UPLOAD.map((s) => (
+              {(bodyPlan === "quadruped" ? QUADRUPED_PART_SLOTS : PART_SLOTS_FOR_UPLOAD).map((s) => (
                 <option key={s} value={s}>{s}</option>
               ))}
             </select>
@@ -675,7 +863,92 @@ export function RiggingWizard() {
         </div>
       )}
 
-      {tab !== "generated" && tab !== "svg" && pins && (
+      {bodyPlan === "quadruped" && tab !== "generated" && tab !== "svg" && qPins && (
+        <div>
+          <div className="sub-title">Quadruped pins and ghost skeleton (18 side-view pins)</div>
+          <svg
+            ref={stageRef}
+            className="rig-stage"
+            viewBox={`0 0 ${stageW} ${stageH}`}
+            onPointerMove={onStagePointerMove}
+            onPointerUp={() => setQDragging(null)}
+            onPointerLeave={() => setQDragging(null)}
+            role="application"
+            aria-label="Quadruped pin editor. Drag each pin onto its joint."
+          >
+            {image && tab === "single" && (
+              <image href={image.dataUrl} x={0} y={0} width={stageW} height={stageH} />
+            )}
+            {QUADRUPED_PIN_SEGMENTS.map(([a, b]) => (
+              <line
+                key={`${a}-${b}`}
+                x1={qPins[a].x * stageW}
+                y1={qPins[a].y * stageH}
+                x2={qPins[b].x * stageW}
+                y2={qPins[b].y * stageH}
+                stroke="var(--accent)"
+                strokeWidth={Math.max(2, stageW * 0.006)}
+                opacity={0.65}
+              />
+            ))}
+            {QUADRUPED_PIN_IDS.map((id) => (
+              <g key={id}>
+                <circle
+                  cx={qPins[id].x * stageW}
+                  cy={qPins[id].y * stageH}
+                  r={Math.max(5, stageW * 0.016)}
+                  fill={qDragging === id ? "var(--accent)" : "var(--bg2)"}
+                  stroke="var(--accent)"
+                  strokeWidth={2}
+                  style={{ cursor: "grab" }}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    setQDragging(id);
+                  }}
+                >
+                  <title>{QUADRUPED_PIN_LABELS[id]}</title>
+                </circle>
+              </g>
+            ))}
+          </svg>
+          <p className="muted small">
+            Drag the 18 side-view pins onto the joints (far-side legs mirror automatically).{" "}
+            {adjustedQuadrupedPins.length} pin{adjustedQuadrupedPins.length === 1 ? "" : "s"} fine tuned so far.
+          </p>
+
+          <div className="sub-title">Rig quality</div>
+          <p className="small">{decision.reason}</p>
+          <p className="muted small">{decision.qualityNote}</p>
+
+          {quadrupedBoneMap && (
+            <div>
+              <div className="sub-title">Action preview</div>
+              <div className="seg" role="group" aria-label="Quadruped preview action">
+                {QUADRUPED_ACTION_NAMES.map((a) => (
+                  <button
+                    key={a}
+                    type="button"
+                    className={qPreviewAction === a ? "active" : ""}
+                    onClick={() => setQPreviewAction(a)}
+                  >
+                    {a}
+                  </button>
+                ))}
+              </div>
+              <div className="rig-preview">
+                <QuadrupedRigPosePreview
+                  map={quadrupedBoneMap}
+                  action={qPreviewAction}
+                  tMs={previewT}
+                  style={{ width: 90, height: 180 }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {bodyPlan === "humanoid" && tab !== "generated" && tab !== "svg" && pins && (
         <div>
           <div className="sub-title">Pins and ghost skeleton</div>
           <svg
@@ -827,7 +1100,7 @@ export function RiggingWizard() {
       )}
 
       <div className="sub-title">Your character library</div>
-      {customCharacters.length === 0 && (
+      {customCharacters.length === 0 && customQuadrupeds.length === 0 && (
         <p className="muted small">No custom characters yet. Rig one above and it will live here, in every project.</p>
       )}
       {customCharacters.map((def) => (
@@ -842,6 +1115,22 @@ export function RiggingWizard() {
             <button type="button" onClick={() => addObject(makeStudioCustomCharacter(def))}>Add to scene</button>
             <button type="button" onClick={() => startEdit(def)}>Edit rig</button>
             <button type="button" onClick={() => removeCustomCharacter(def.id)}>Delete</button>
+          </span>
+        </div>
+      ))}
+      {customQuadrupeds.map((def) => (
+        <div key={def.id} className="lib-snap">
+          <span>
+            {def.name}{" "}
+            <span className="muted">
+              ({def.preset},{" "}
+              {def.customRig.mode === "segmented" ? "full part quality" : "mesh deformation"})
+            </span>
+          </span>
+          <span>
+            <button type="button" onClick={() => addObject(makeStudioQuadruped(def))}>Add to scene</button>
+            <button type="button" onClick={() => startEditQuadruped(def)}>Edit rig</button>
+            <button type="button" onClick={() => removeCustomQuadruped(def.id)}>Delete</button>
           </span>
         </div>
       ))}
