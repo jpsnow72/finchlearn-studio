@@ -574,7 +574,10 @@ export function FrontPage({
         </div>
       </section>
       <section className="shell-lane">
-        <h2>Templates</h2>
+        <div className="shell-lane-head">
+          <h2>Templates</h2>
+          <span className="shell-badge">Coming soon</span>
+        </div>
         <p className="shell-empty">Starter templates land with the template system. Your saved scene groups will live here too.</p>
       </section>
       <section className="shell-lane">
