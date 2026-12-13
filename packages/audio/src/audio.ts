@@ -201,3 +201,44 @@ export function normalizeGain(peakGain: number, targetDb = -16): number {
   const factor = dbToGain(targetDb) / peakGain;
   return Math.min(factor, 4);
 }
+
+export type LoudnessStatus = "too_quiet" | "good" | "too_loud";
+
+export const LOUDNESS_LABELS: Record<LoudnessStatus, string> = {
+  too_quiet: "Too quiet",
+  good: "Good",
+  too_loud: "Too loud",
+};
+
+/** Classify a peak gain against a target loudness in dB (default -16 dB, +/- 3 dB). */
+export function loudnessStatus(
+  peakGain: number,
+  targetDb = -16,
+  toleranceDb = 3,
+): LoudnessStatus {
+  if (peakGain <= 0) return "too_quiet";
+  const db = gainToDb(peakGain);
+  if (db < targetDb - toleranceDb) return "too_quiet";
+  if (db > targetDb + toleranceDb) return "too_loud";
+  return "good";
+}
+
+/**
+ * Precompute a clip's gain envelope across its duration at `stepMs` intervals
+ * so preview and export sample the exact same ducking, fades, and keyframes.
+ */
+export function precomputeGainEnvelope(
+  clip: AudioClip,
+  allClips: AudioClip[],
+  stepMs = 10,
+  duck: DuckingSettings = DEFAULT_DUCKING,
+): number[] {
+  if (clip.durationMs <= 0 || stepMs <= 0) return [];
+  const count = Math.max(1, Math.floor(clip.durationMs / stepMs) + 1);
+  const out: number[] = new Array(count);
+  for (let i = 0; i < count; i++) {
+    const localMs = Math.min(i * stepMs, Math.max(0, clip.durationMs - 0.001));
+    out[i] = clipGainAt(clip, allClips, clip.startMs + localMs, duck);
+  }
+  return out;
+}

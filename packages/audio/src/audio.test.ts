@@ -5,6 +5,9 @@ import {
   DEFAULT_DUCKING,
   duckFactorFor,
   duckingSettingsFor,
+  loudnessStatus,
+  normalizeGain,
+  precomputeGainEnvelope,
   voiceActivityAt,
   type AudioClip,
 } from "./audio.js";
@@ -54,5 +57,29 @@ describe("envelope and fades", () => {
     const c: AudioClip = { ...music, fadeInMs: 1000 };
     expect(clipGainAt(c, [c], 0)).toBeCloseTo(0, 3);
     expect(clipGainAt(c, [c], 1000)).toBeCloseTo(0.8, 3);
+  });
+});
+
+describe("precomputed gain envelope and loudness (#28)", () => {
+  it("precomputes gain samples matching clipGainAt", () => {
+    const env = precomputeGainEnvelope(music, [voice, music], 500);
+    expect(env.length).toBeGreaterThan(2);
+    // At t=2000ms (index 4), music is ducked under voice.
+    expect(env[4]).toBeCloseTo(clipGainAt(music, [voice, music], 2000), 5);
+    // At t=8000ms (index 16), music is unducked.
+    expect(env[16]).toBeCloseTo(clipGainAt(music, [voice, music], 8000), 5);
+  });
+
+  it("classifies loudness into too_quiet, good, too_loud", () => {
+    expect(loudnessStatus(0)).toBe("too_quiet");
+    expect(loudnessStatus(dbToGain(-24))).toBe("too_quiet");
+    expect(loudnessStatus(dbToGain(-16))).toBe("good");
+    expect(loudnessStatus(dbToGain(-6))).toBe("too_loud");
+  });
+
+  it("auto level normalizes toward -16 dB", () => {
+    const peak = dbToGain(-26);
+    const factor = normalizeGain(peak, -16);
+    expect(loudnessStatus(peak * factor, -16)).toBe("good");
   });
 });
