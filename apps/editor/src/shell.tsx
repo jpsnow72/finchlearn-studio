@@ -583,7 +583,7 @@ export function FrontPage({
           <h2>Templates</h2>
           <span className="shell-badge">Coming soon</span>
         </div>
-        <p className="shell-empty">Starter templates land with the template system. Your saved scene groups will live here too.</p>
+        <p className="shell-empty">No templates yet. Saved scene groups and starter templates will appear here.</p>
       </section>
       <section className="shell-lane">
         <h2>Recent Exports</h2>
