@@ -356,6 +356,8 @@ export interface CharacterElement extends ElementBase {
   kind: "character";
   /** Character id in the rigged character system (design gated, issue #16). */
   characterRef: string;
+  /** Body plan discriminator (Studio #360). Absent defaults to "humanoid". */
+  bodyPlan?: "humanoid" | "quadruped";
   action?: string;
   expression?: string;
   dialogueLineId?: string;

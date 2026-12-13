@@ -372,11 +372,13 @@ function elementToOCF(el: SceneElement): CourseObject | null {
         ...base,
         type: "character",
         characterId: el.characterRef as CharacterObject["characterId"],
+        ...(el.bodyPlan ? { bodyPlan: el.bodyPlan } : {}),
         characterAnimation: (el.action as CharacterObject["characterAnimation"]) ?? "idle",
         speech: [],
         extensions: {
           "x-finch-studio": {
             characterRef: el.characterRef,
+            ...(el.bodyPlan ? { bodyPlan: el.bodyPlan } : {}),
             expression: el.expression ?? "",
             dialogueLineId: el.dialogueLineId ?? "",
           },
@@ -528,10 +530,16 @@ function ocfToElement(obj: CourseObject): SceneElement | null {
     case "character": {
       const c = obj as CharacterObject;
       const ext = c.extensions?.["x-finch-studio"] ?? {};
+      const bodyPlan =
+        c.bodyPlan ??
+        (ext["bodyPlan"] === "quadruped" || ext["bodyPlan"] === "humanoid"
+          ? ext["bodyPlan"]
+          : undefined);
       const el: CharacterElement = {
         ...base,
         kind: "character",
         characterRef: (ext["characterRef"] as string) || c.characterId,
+        ...(bodyPlan ? { bodyPlan } : {}),
         action: c.characterAnimation,
         expression: (ext["expression"] as string) || undefined,
         dialogueLineId: (ext["dialogueLineId"] as string) || undefined,

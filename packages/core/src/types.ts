@@ -585,7 +585,11 @@ export type CharacterAnimationName =
   | "handshake-right"
   | "handshake-left"
   | "high-five-right"
-  | "high-five-left";
+  | "high-five-left"
+  // Quadruped animal actions (Studio #360 Phase 1): filtered by bodyPlan
+  // in groupedActionCatalogue() so never offered for humanoids.
+  | "lie-down"
+  | "tail-wag";
 
 /** Which way the character faces. Auto-set from path direction while moving. */
 export type CharacterFacing = "left" | "right";
@@ -639,6 +643,8 @@ export interface CharacterSpeech {
 export interface CharacterObject extends ObjectBase {
   type: "character";
   characterId: CharacterId;
+  /** Body plan discriminator (Studio #360). Absent defaults to "humanoid". */
+  bodyPlan?: "humanoid" | "quadruped";
   /** Active limb animation. Defaults to "idle". */
   characterAnimation?: CharacterAnimationName;
   /** Facing direction. Defaults to "right"; auto-set while moving on a path. */
