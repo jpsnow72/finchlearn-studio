@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { VideoProject } from "@finch-studio/core";
 import {
   addReviewComment,
@@ -11,6 +13,19 @@ import {
   parseShareReviewToken,
   toggleResolveReviewComment,
 } from "../shareReview";
+import {
+  deleteOwnerReviewComment,
+  listOwnerProjectReviewComments,
+  listTokenReviewComments,
+  MAX_COMMENT_BODY_LENGTH,
+  postTokenReviewComment,
+  resolveOwnerReviewComment,
+  syncShareLinkRegistry,
+  type ShareReviewBackendClient,
+  type ShareReviewTableQuery,
+} from "../shareReviewBackend";
+import { ShareReviewPanel } from "../components/ShareReviewPanel";
+import { useStudioStore } from "../store";
 
 function makeProject(name = "Demo"): VideoProject {
   return {
@@ -58,5 +73,186 @@ describe("shareReview (#35)", () => {
   it("formats timestamps as mm:ss", () => {
     expect(formatTimestampMs(0)).toBe("00:00");
     expect(formatTimestampMs(65000)).toBe("01:05");
+  });
+});
+
+function createMockBackendClient() {
+  const links = new Map<string, { projectId: string; enabled: boolean }>();
+  const rows: Array<{
+    id: string;
+    token: string;
+    project_id: string;
+    scene_id: string | null;
+    time_ms: number | null;
+    author_name: string;
+    body: string;
+    created_at: string;
+    resolved: boolean;
+    deleted_at: string | null;
+  }> = [];
+
+  const client: ShareReviewBackendClient = {
+    async rpc(fn, params = {}) {
+      if (fn === "upsert_share_review_link") {
+        links.set(String(params.p_token), {
+          projectId: String(params.p_project_id),
+          enabled: Boolean(params.p_enabled),
+        });
+        return { data: "link-1", error: null };
+      }
+      if (fn === "list_share_review_comments") {
+        const link = links.get(String(params.p_token));
+        if (!link || !link.enabled) {
+          return { data: null, error: { message: "invalid_or_revoked_share_token" } };
+        }
+        return {
+          data: rows.filter((r) => r.token === params.p_token && r.deleted_at === null),
+          error: null,
+        };
+      }
+      if (fn === "post_share_review_comment") {
+        const link = links.get(String(params.p_token));
+        if (!link || !link.enabled) {
+          return { data: null, error: { message: "invalid_or_revoked_share_token" } };
+        }
+        const row = {
+          id: `c_${rows.length + 1}`,
+          token: String(params.p_token),
+          project_id: link.projectId,
+          scene_id: (params.p_scene_id as string | null) ?? null,
+          time_ms: (params.p_time_ms as number | null) ?? null,
+          author_name: String(params.p_author_name),
+          body: String(params.p_body),
+          created_at: new Date().toISOString(),
+          resolved: false,
+          deleted_at: null,
+        };
+        rows.push(row);
+        return { data: [row], error: null };
+      }
+      return { data: null, error: { message: `unknown rpc: ${fn}` } };
+    },
+    from() {
+      let mode: "select" | "update" = "select";
+      let updatePatch: Record<string, unknown> = {};
+      let filterProjectId: string | null = null;
+      let filterId: string | null = null;
+      let onlyActive = false;
+
+      const query: ShareReviewTableQuery = {
+        select() {
+          mode = "select";
+          return query;
+        },
+        update(values) {
+          mode = "update";
+          updatePatch = values;
+          return query;
+        },
+        eq(col, val) {
+          if (col === "project_id") filterProjectId = String(val);
+          if (col === "id") filterId = String(val);
+          return query;
+        },
+        is(col, val) {
+          if (col === "deleted_at" && val === null) onlyActive = true;
+          return query;
+        },
+        async order() {
+          const filtered = rows.filter(
+            (r) =>
+              (!filterProjectId || r.project_id === filterProjectId) &&
+              (!onlyActive || r.deleted_at === null),
+          );
+          return { data: filtered, error: null };
+        },
+        then(onfulfilled, onrejected) {
+          const run = async () => {
+            if (mode === "update" && filterId) {
+              for (const r of rows) {
+                if (r.id === filterId) Object.assign(r, updatePatch);
+              }
+            }
+            return { data: null, error: null };
+          };
+          return run().then(onfulfilled, onrejected);
+        },
+      };
+      return query;
+    },
+  };
+
+  return { client };
+}
+
+describe("shareReviewBackend (#35)", () => {
+  it("scopes list and post to a live share token and rejects revoked tokens", async () => {
+    const { client } = createMockBackendClient();
+    await syncShareLinkRegistry("proj-1", "tok-live", true, client);
+
+    const posted = await postTokenReviewComment(
+      "tok-live",
+      { authorName: "Pat", body: "Trim intro by 1s", timeMs: 1500, sceneId: "s1" },
+      client,
+    );
+    expect(posted.authorName).toBe("Pat");
+    expect(posted.body).toBe("Trim intro by 1s");
+
+    const listed = await listTokenReviewComments("tok-live", client);
+    expect(listed).toHaveLength(1);
+    expect(listed[0].id).toBe(posted.id);
+
+    await syncShareLinkRegistry("proj-1", "tok-live", false, client);
+    await expect(listTokenReviewComments("tok-live", client)).rejects.toThrow(
+      "invalid_or_revoked_share_token",
+    );
+    await expect(
+      postTokenReviewComment("tok-live", { authorName: "Pat", body: "After revoke" }, client),
+    ).rejects.toThrow("invalid_or_revoked_share_token");
+  });
+
+  it("enforces the 2000-character comment body cap", async () => {
+    const { client } = createMockBackendClient();
+    await syncShareLinkRegistry("proj-1", "tok-cap", true, client);
+
+    const tooLong = "x".repeat(MAX_COMMENT_BODY_LENGTH + 1);
+    await expect(
+      postTokenReviewComment("tok-cap", { authorName: "Pat", body: tooLong }, client),
+    ).rejects.toThrow(`Comment must be ${MAX_COMMENT_BODY_LENGTH} characters or fewer.`);
+  });
+
+  it("supports owner moderation listing, resolve, and soft delete", async () => {
+    const { client } = createMockBackendClient();
+    await syncShareLinkRegistry("proj-1", "tok-mod", true, client);
+    const c1 = await postTokenReviewComment("tok-mod", { authorName: "A", body: "Note 1" }, client);
+    const c2 = await postTokenReviewComment("tok-mod", { authorName: "B", body: "Note 2" }, client);
+
+    await resolveOwnerReviewComment(c1.id, true, client);
+    await deleteOwnerReviewComment(c2.id, client);
+
+    const ownerList = await listOwnerProjectReviewComments("proj-1", client);
+    expect(ownerList).toHaveLength(1);
+    expect(ownerList[0].id).toBe(c1.id);
+    expect(ownerList[0].resolved).toBe(true);
+  });
+
+  it("renders comment bodies as plain text without HTML injection", () => {
+    const xssPayload = '<img src=x onerror="alert(1)"><script>alert(2)</script>';
+    const project = addReviewComment(makeProject("XSS Check"), {
+      timeMs: 1000,
+      authorName: "Reviewer",
+      body: xssPayload,
+    });
+    const initial = useStudioStore.getInitialState();
+    const prevProject = initial.project;
+    initial.project = project;
+    try {
+      const html = renderToStaticMarkup(createElement(ShareReviewPanel, { reviewToken: null }));
+      expect(html).not.toContain("<script>");
+      expect(html).not.toContain("<img ");
+      expect(html).toContain("&lt;script&gt;alert(2)&lt;/script&gt;");
+    } finally {
+      initial.project = prevProject;
+    }
   });
 });
