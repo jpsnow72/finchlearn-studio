@@ -10,6 +10,7 @@
  * stays in native FilmCraft form without OCF wrapping.
  */
 import { isStudioNextFeatureEnabled, type StudioNextFlagOverrides } from "./featureFlags";
+import type { PoseKeyframe, RiggedCharacterClipPayload } from "./customRigging";
 import type { NleClip, NleState } from "./nleState";
 
 export const FINCH_STUDIO_EXTENSION_KEY = "x-finch-studio" as const;
@@ -34,7 +35,7 @@ export interface OcfMappedFilmCraftDocument {
     durationMs: number;
     objects: Array<{
       id: string;
-      type: "footage" | "audio" | "image" | "nested";
+      type: "footage" | "audio" | "image" | "nested" | "rigged-character";
       assetId: string;
       startMs: number;
       durationMs: number;
@@ -45,6 +46,8 @@ export interface OcfMappedFilmCraftDocument {
           sourceOutMs: number;
           volume: number;
           colorGrade?: NleClip["colorGrade"];
+          riggedCharacter?: RiggedCharacterClipPayload;
+          poseKeyframes?: PoseKeyframe[];
         };
       };
     }>;
@@ -107,6 +110,8 @@ export function wrapFilmCraftToOcf(
               sourceOutMs: clip.sourceOutMs,
               volume: clip.volume,
               colorGrade: clip.colorGrade,
+              ...(clip.riggedCharacter ? { riggedCharacter: clip.riggedCharacter } : {}),
+              ...(clip.poseKeyframes ? { poseKeyframes: clip.poseKeyframes } : {}),
             },
           },
         })),
