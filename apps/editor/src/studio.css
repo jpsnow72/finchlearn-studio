@@ -517,6 +517,28 @@ body:has(.shell) { background: var(--studio-stage); }
 .shell-cta { padding: 12px 20px; border-radius: 8px; border: 1px solid var(--studio-primary); background: var(--studio-primary); color: var(--studio-on-primary); font-size: 15px; font-weight: 600; cursor: pointer; }
 .shell-cta.secondary { background: var(--studio-pill); color: var(--studio-pill-text); border-color: var(--studio-pill-line); }
 .shell-lane { margin-top: 36px; }
+.shell-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.shell-header h1 { margin: 0 0 4px; }
+.shell-account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.shell-signout {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
 .shell-lane h2 { font-size: 20px; margin: 0 0 12px; }
 .shell-lane-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .shell-lane-head h2 { margin: 0; }

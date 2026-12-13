@@ -504,11 +504,16 @@ export function FrontPage({
   };
   return (
     <main className="shell">
-      <h1>Welcome back</h1>
-      <p className="shell-empty">
-        Signed in as {session.email}. Pick up where you left off.{" "}
-        <button type="button" onClick={onSignOut}>Sign out</button>
-      </p>
+      <header className="shell-header">
+        <div>
+          <h1>Welcome back</h1>
+          <p className="shell-empty">Pick up where you left off.</p>
+        </div>
+        <div className="shell-account">
+          <span className="shell-empty">{session.email}</span>
+          <button type="button" className="shell-signout" onClick={onSignOut}>Sign out</button>
+        </div>
+      </header>
       <section className="shell-lane">
         <h2>Continue Editing</h2>
         {visibleProjects.length === 0 ? (
