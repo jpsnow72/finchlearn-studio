@@ -8,7 +8,7 @@
  */
 import { CustomCharacterFigure, RiggedCharacter, STUDIO_CHARACTERS, CANONICAL_LEGACY_ID, STYLE_FAMILIES, type StyleFamilyId } from "@finch-studio/characters";
 import type { CharacterId } from "@finch-studio/core";
-import { useStudioStore, makeStudioCharacter, makeStudioCustomCharacter } from "../store";
+import { useStudioStore, makeStudioCharacter, makeStudioCustomCharacter, makeStudioPeep } from "../store";
 
 export function CharacterPicker() {
   const addObject = useStudioStore((s) => s.addObject);
@@ -18,6 +18,22 @@ export function CharacterPicker() {
   return (
     <div className="panel character-picker">
       <div className="panel-title">Characters</div>
+      <div>
+        <div className="char-family">Open Peeps</div>
+        <div className="char-grid">
+          <button
+            type="button"
+            className="char-card"
+            onClick={() => addObject(makeStudioPeep())}
+            title="Add Open Peep"
+          >
+            <div className="char-thumb" style={{ display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12 }}>
+              Peep
+            </div>
+            <span className="char-card-label">Open Peep</span>
+          </button>
+        </div>
+      </div>
       {customCharacters.length > 0 && (
         <div>
           <div className="char-family">Your characters</div>

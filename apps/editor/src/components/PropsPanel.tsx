@@ -11,6 +11,14 @@ import {
   type SceneCamera,
 } from "@finch-studio/schema";
 import { useEffect, useState } from "react";
+import {
+  PEEP_CATALOG,
+  peepAtomLabel,
+  peepDefOfObject,
+  randomizePeepDef,
+  withPeepDef,
+  type PeepDef,
+} from "../peeps";
 import type {
   AnimationPreset,
   AnimationPresetName,
@@ -465,6 +473,12 @@ export function PropsPanel({
   const isChar = obj.type === "character";
   const char = isChar ? (obj as CharacterObject) : null;
   const colors = char?.colors ?? {};
+  const peepDef = peepDefOfObject(obj);
+
+  const updatePeep = (next: PeepDef) => {
+    const updated = withPeepDef(obj, next);
+    updateObject(obj.id, { extensions: updated.extensions } as never);
+  };
 
   const setPos = (patch: { x?: number; y?: number; w?: number; h?: number }) =>
     updateObject(obj.id, { position: { ...pos, ...patch } } as never);
@@ -521,6 +535,115 @@ export function PropsPanel({
           } as never);
         }}
       />
+
+      {peepDef && (
+        <div className="peep-props" style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <span style={{ fontWeight: 600, fontSize: 12 }}>Open Peep</span>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => updatePeep(randomizePeepDef(peepDef))}
+            >
+              Randomize
+            </button>
+          </div>
+          <label className="field">
+            <span>Pose</span>
+            <select
+              value={peepDef.pose}
+              onChange={(e) => updatePeep({ ...peepDef, pose: e.target.value })}
+            >
+              <optgroup label="Standing">
+                {PEEP_CATALOG.standingPoses.map((id) => (
+                  <option key={id} value={id}>{peepAtomLabel(id)}</option>
+                ))}
+              </optgroup>
+              <optgroup label="Sitting">
+                {PEEP_CATALOG.sittingPoses.map((id) => (
+                  <option key={id} value={id}>{peepAtomLabel(id)}</option>
+                ))}
+              </optgroup>
+            </select>
+          </label>
+          <label className="field">
+            <span>Head</span>
+            <select
+              value={peepDef.head}
+              onChange={(e) => updatePeep({ ...peepDef, head: e.target.value })}
+            >
+              {PEEP_CATALOG.heads.map((id) => (
+                <option key={id} value={id}>{peepAtomLabel(id)}</option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Face</span>
+            <select
+              value={peepDef.face}
+              onChange={(e) => updatePeep({ ...peepDef, face: e.target.value })}
+            >
+              {PEEP_CATALOG.faces.map((id) => (
+                <option key={id} value={id}>{peepAtomLabel(id)}</option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Facial Hair</span>
+            <select
+              value={peepDef.facialHair}
+              onChange={(e) => updatePeep({ ...peepDef, facialHair: e.target.value })}
+            >
+              {PEEP_CATALOG.facialHair.map((id) => (
+                <option key={id} value={id}>{peepAtomLabel(id)}</option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Accessory</span>
+            <select
+              value={peepDef.accessory}
+              onChange={(e) => updatePeep({ ...peepDef, accessory: e.target.value })}
+            >
+              {PEEP_CATALOG.accessories.map((id) => (
+                <option key={id} value={id}>{peepAtomLabel(id)}</option>
+              ))}
+            </select>
+          </label>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+            <label className="field">
+              <span>Skin</span>
+              <input
+                type="color"
+                value={peepDef.colors.skin}
+                onChange={(e) =>
+                  updatePeep({ ...peepDef, colors: { ...peepDef.colors, skin: e.target.value } })
+                }
+              />
+            </label>
+            <label className="field">
+              <span>Clothing</span>
+              <input
+                type="color"
+                value={peepDef.colors.clothing}
+                onChange={(e) =>
+                  updatePeep({ ...peepDef, colors: { ...peepDef.colors, clothing: e.target.value } })
+                }
+              />
+            </label>
+            <label className="field">
+              <span>Ink</span>
+              <input
+                type="color"
+                value={peepDef.colors.ink}
+                onChange={(e) =>
+                  updatePeep({ ...peepDef, colors: { ...peepDef.colors, ink: e.target.value } })
+                }
+              />
+            </label>
+          </div>
+        </div>
+      )}
 
       {char && (
         <>

@@ -80,6 +80,7 @@ import {
   type ActionName,
 } from "@finch-studio/characters";
 import { customDefOfObject } from "./customCharacters";
+import { loadPeepSvg, peepDefOfObject } from "./peeps";
 import { timelineClipRange, timelineLaneForObject, characterVoiceId } from "./store";
 import {
   audioRoleForObject,
@@ -332,6 +333,18 @@ async function buildImageSprites(project: VideoProject): Promise<ImageSprites> {
     }
     for (const o of scene.objects) {
       if (o.type !== "image") continue;
+      const peepDef = peepDefOfObject(o);
+      if (peepDef) {
+        jobs.push(
+          loadPeepSvg(peepDef)
+            .then((svg) => loadSpriteImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`))
+            .then((img) => {
+              if (!img) return;
+              objects.set(o.id, { img, corrected: null });
+            }),
+        );
+        continue;
+      }
       const resource = (o as { resource?: string }).resource;
       if (!resource) continue;
       jobs.push(loadSpriteImage(resource).then((img) => {

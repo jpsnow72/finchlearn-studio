@@ -7,6 +7,7 @@
  */
 import type { SceneCamera } from "@finch-studio/schema";
 import { create } from "zustand";
+import { defaultPeepDef, withPeepDef, type PeepDef } from "./peeps";
 import type {
   AudioObject,
   CharacterAnimationName,
@@ -169,6 +170,27 @@ export function makeStudioCharacter(characterId: CharacterId): CharacterObject {
  */
 export function makeStudioCustomCharacter(def: CustomCharacterDef): CharacterObject {
   return withCustomCharacterDef(makeStudioCharacter("businesswoman"), def);
+}
+
+export function makeStudioPeep(def?: Partial<PeepDef>): CourseObject {
+  const base: PeepDef = {
+    ...defaultPeepDef(),
+    ...def,
+    colors: {
+      ...defaultPeepDef().colors,
+      ...def?.colors,
+    },
+  };
+  return withPeepDef(
+    {
+      id: newObjId("peep"),
+      type: "image",
+      name: "Peep",
+      position: { x: 240 + objCounter * 20, y: 120, w: 180, h: 274 },
+      resource: "",
+    } as CourseObject,
+    base,
+  );
 }
 
 export function makeStudioImage(resource: string, name = "Image"): CourseObject {

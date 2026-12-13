@@ -51,6 +51,8 @@ import { getStoredIngest } from "@finch-studio/media";
 import { previewSourceFor, storedIngestProxyUrl } from "../ingestClient";
 import { fetchSameOriginBlobUrl, fetchStageProxyUrl, mattedStageBlobNeeded } from "../stageBlobSource";
 import { customDefOfObject } from "../customCharacters";
+import { peepDefOfObject } from "../peeps";
+import { PeepFigure } from "./PeepFigure";
 import { textDirectionOf } from "@finch-studio/translation";
 import { feColorMatrixValues } from "@finch-studio/schema";
 import {
@@ -601,6 +603,10 @@ export function StudioObjectRenderer({
       );
     }
     case "image": {
+      const peepDef = peepDefOfObject(object);
+      if (peepDef) {
+        return <PeepFigure def={peepDef} />;
+      }
       const src = (object as { resource?: string }).resource;
       if (!src) return <div className="studio-placeholder">🖼 image</div>;
       const correction = getObjectColorCorrection(object);
