@@ -648,15 +648,118 @@ export function PropsPanel({
       )}
 
       {obj.type === "text" && (
-        <label className="field">
-          <span>Content</span>
-          <textarea
-            rows={4}
-            defaultValue={(obj as { content?: string }).content ?? ""}
-            key={obj.id}
-            onBlur={(e) => updateObject(obj.id, { content: e.target.value } as never)}
-          />
-        </label>
+        <>
+          <label className="field">
+            <span>Content</span>
+            <textarea
+              rows={4}
+              defaultValue={(obj as { content?: string }).content ?? ""}
+              key={obj.id}
+              onBlur={(e) => updateObject(obj.id, { content: e.target.value } as never)}
+            />
+          </label>
+          <div className="panel-subtitle">Brand styling</div>
+          <label className="field">
+            <span>Style preset</span>
+            <select
+              aria-label="Text brand preset"
+              value={String((obj as { style?: { brandPreset?: string } }).style?.brandPreset ?? "body")}
+              onChange={(e) => {
+                const preset = e.target.value;
+                const presets: Record<string, { fontSize: number; fontWeight: string; color: string }> = {
+                  heading: { fontSize: 48, fontWeight: "700", color: "#111827" },
+                  subheading: { fontSize: 32, fontWeight: "600", color: "#1f2937" },
+                  body: { fontSize: 22, fontWeight: "400", color: "#111827" },
+                  caption: { fontSize: 16, fontWeight: "400", color: "#4b5563" },
+                  callout: { fontSize: 28, fontWeight: "700", color: "#2563eb" },
+                };
+                const chosen = presets[preset] ?? presets.body;
+                const curStyle = (obj as { style?: Record<string, unknown> }).style ?? {};
+                updateObject(obj.id, {
+                  style: { ...curStyle, ...chosen, brandPreset: preset },
+                } as never);
+              }}
+            >
+              <option value="heading">Heading</option>
+              <option value="subheading">Subheading</option>
+              <option value="body">Body</option>
+              <option value="caption">Caption</option>
+              <option value="callout">Callout</option>
+            </select>
+          </label>
+          <div className="field-row">
+            <label className="field">
+              <span>Size</span>
+              <input
+                type="number"
+                min={10}
+                max={160}
+                aria-label="Text font size"
+                value={Number((obj as { style?: { fontSize?: number } }).style?.fontSize ?? 22)}
+                onChange={(e) => {
+                  const curStyle = (obj as { style?: Record<string, unknown> }).style ?? {};
+                  updateObject(obj.id, {
+                    style: { ...curStyle, fontSize: Number(e.target.value) || 22 },
+                  } as never);
+                }}
+              />
+            </label>
+            <label className="field">
+              <span>Color</span>
+              <input
+                type="color"
+                aria-label="Text color"
+                value={
+                  /^#[0-9a-fA-F]{6}$/.test(String((obj as { style?: { color?: string } }).style?.color ?? ""))
+                    ? String((obj as { style?: { color?: string } }).style?.color)
+                    : "#111827"
+                }
+                onChange={(e) => {
+                  const curStyle = (obj as { style?: Record<string, unknown> }).style ?? {};
+                  updateObject(obj.id, {
+                    style: { ...curStyle, color: e.target.value },
+                  } as never);
+                }}
+              />
+            </label>
+          </div>
+          <div className="field-row">
+            <label className="field">
+              <span>Weight</span>
+              <select
+                aria-label="Text font weight"
+                value={String((obj as { style?: { fontWeight?: string } }).style?.fontWeight ?? "400")}
+                onChange={(e) => {
+                  const curStyle = (obj as { style?: Record<string, unknown> }).style ?? {};
+                  updateObject(obj.id, {
+                    style: { ...curStyle, fontWeight: e.target.value },
+                  } as never);
+                }}
+              >
+                <option value="400">Regular</option>
+                <option value="600">Semibold</option>
+                <option value="700">Bold</option>
+              </select>
+            </label>
+            <label className="field">
+              <span>Align</span>
+              <select
+                aria-label="Text alignment"
+                value={String((obj as { style?: { textAlign?: string } }).style?.textAlign ?? "left")}
+                onChange={(e) => {
+                  const curStyle = (obj as { style?: Record<string, unknown> }).style ?? {};
+                  updateObject(obj.id, {
+                    style: { ...curStyle, textAlign: e.target.value },
+                  } as never);
+                }}
+              >
+                <option value="left">Left</option>
+                <option value="center">Center</option>
+                <option value="right">Right</option>
+              </select>
+            </label>
+          </div>
+        </>
       )}
 
       {obj.type === "shape" && (
