@@ -114,3 +114,56 @@ describe("video by URL", () => {
     expect(container.textContent).toContain('Added "intro.mp4" to the scene.');
   });
 });
+
+describe("drag and drop upload", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    localStorage.removeItem("finch-studio.user-media");
+    useStudioStore.getState().newProject();
+    container = document.createElement("div");
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+  });
+
+  it("shows drag-over overlay on dragenter/dragleave and uploads dropped image files", async () => {
+    act(() => root.render(<MediaPanel />));
+    const panel = container.querySelector<HTMLElement>('[data-testid="media-panel"]');
+    if (!panel) throw new Error("Missing media panel");
+
+    act(() => {
+      panel.dispatchEvent(new Event("dragenter", { bubbles: true }));
+    });
+    expect(panel.classList.contains("is-dragging")).toBe(true);
+    expect(container.textContent).toContain("Drop files to upload them to your media library");
+
+    act(() => {
+      panel.dispatchEvent(new Event("dragleave", { bubbles: true }));
+    });
+    expect(panel.classList.contains("is-dragging")).toBe(false);
+
+    const file = new File(["img-bytes"], "dropped-photo.png", { type: "image/png" });
+    const dropEvent = new Event("drop", { bubbles: true }) as Event & {
+      dataTransfer: { files: File[] };
+    };
+    Object.defineProperty(dropEvent, "dataTransfer", {
+      value: { files: [file] },
+    });
+
+    await act(async () => {
+      panel.dispatchEvent(dropEvent);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    const objects = useStudioStore.getState().project.scenes[0].objects as {
+      type: string;
+      name?: string;
+    }[];
+    expect(objects.some((o) => o.name === "dropped-photo.png")).toBe(true);
+    expect(container.textContent).toContain('Uploaded and added "dropped-photo.png".');
+  });
+});

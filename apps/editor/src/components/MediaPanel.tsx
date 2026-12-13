@@ -124,6 +124,8 @@ export function MediaPanel() {
   const [note, setNote] = useState("");
   const [noteIsWarning, setNoteIsWarning] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [draggingOver, setDraggingOver] = useState(false);
+  const dragDepth = useRef(0);
   const scene = project.scenes.find((item) => item.id === currentSceneId);
   const selectedObjects = scene?.objects.filter((object) => selectedObjectIds.includes(object.id)) ?? [];
 
@@ -278,9 +280,44 @@ export function MediaPanel() {
       .some((value) => value.toLowerCase().includes(query));
   });
 
+  const handleDrop = async (event: React.DragEvent) => {
+    event.preventDefault();
+    dragDepth.current = 0;
+    setDraggingOver(false);
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+    for (const file of files) {
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith(".json") || lower.endsWith(".lottie") || file.type === "application/json") {
+        await onLottieUpload(file);
+      } else {
+        await onUpload(file);
+      }
+    }
+  };
+
   return (
-    <div className="panel">
+    <div
+      className={`panel${draggingOver ? " is-dragging" : ""}`}
+      data-testid="media-panel"
+      onDragEnter={(event) => {
+        event.preventDefault();
+        dragDepth.current += 1;
+        setDraggingOver(true);
+      }}
+      onDragOver={(event) => event.preventDefault()}
+      onDragLeave={() => {
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (dragDepth.current === 0) setDraggingOver(false);
+      }}
+      onDrop={(event) => void handleDrop(event)}
+    >
       <div className="panel-title">Media</div>
+      {draggingOver && (
+        <div className="media-drop-overlay" role="status">
+          Drop files to upload them to your media library
+        </div>
+      )}
       <div className="media-tabs" role="tablist">
         <button type="button" role="tab" aria-selected={tab === "stock"} className={tab === "stock" ? "active" : ""} onClick={() => setTab("stock")}>Finch Stock</button>
         <button type="button" role="tab" aria-selected={tab === "unsplash"} className={tab === "unsplash" ? "active" : ""} onClick={() => setTab("unsplash")}>Unsplash</button>
