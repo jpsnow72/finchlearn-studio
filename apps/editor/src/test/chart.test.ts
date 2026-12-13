@@ -97,7 +97,7 @@ describe("chart elements", () => {
 
     // Edit first row label & value via focusout (React onBlur)
     act(() => {
-      const { labels, values } = getRowInputs();
+      const { labels } = getRowInputs();
       labels[0].value = "Spring";
       labels[0].dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     });
