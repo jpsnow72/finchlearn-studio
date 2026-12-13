@@ -23,6 +23,8 @@ import { InspectorPanel, PreviewStage, TimelineArea } from "./NlePanels";
 import { SimpleAdvancedModeSwitch } from "./SimpleAdvancedModeSwitch";
 import { FilmCraftAdvancedEditor } from "./FilmCraftAdvancedEditor";
 import { RecordPanel } from "./RecordPanel";
+import { FilmCraftTourOverlay } from "../studio-next/tour/FilmCraftTourOverlay";
+import { startTour } from "../studio-next/tour/controller";
 import { StudioNextCustomRiggingPanel } from "./StudioNextCustomRiggingPanel";
 import type { DemoManipulationOverlay } from "./FilmCraftAdvancedTimeline";
 import { isCustomRiggingEnabled } from "../studio-next/customRigging";
@@ -493,6 +495,14 @@ export function FilmCraftStudioFrame({
               {showStandaloneExport ? "Close Standalone" : "Standalone Export"}
             </button>
           )}
+          <button
+            type="button"
+            data-testid="filmcraft-tour-replay-btn"
+            aria-label="Workspace tour"
+            onClick={(event) => startTour(event.currentTarget)}
+          >
+            Tour
+          </button>
           {embedEnabled && embedContext && (
             <button
               type="button"
@@ -640,6 +650,7 @@ export function FilmCraftStudioFrame({
         onSeek={(ms) => updateEphemeralNle((current) => ({ ...current, playheadMs: ms }))}
       />
       <div aria-live="polite">{note && <p className="muted">{note}</p>}</div>
+      <FilmCraftTourOverlay />
     </main>
   );
 }
