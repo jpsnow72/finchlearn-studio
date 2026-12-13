@@ -23,7 +23,10 @@ import { InspectorPanel, PreviewStage, TimelineArea } from "./NlePanels";
 import { SimpleAdvancedModeSwitch } from "./SimpleAdvancedModeSwitch";
 import { FilmCraftAdvancedEditor } from "./FilmCraftAdvancedEditor";
 import { RecordPanel } from "./RecordPanel";
+import { StudioNextCustomRiggingPanel } from "./StudioNextCustomRiggingPanel";
 import type { DemoManipulationOverlay } from "./FilmCraftAdvancedTimeline";
+import { isCustomRiggingEnabled } from "../studio-next/customRigging";
+import type { StudioNextFlagOverrides } from "../studio-next/featureFlags";
 import {
   DEFAULT_FILMCRAFT_FRAME_BASE,
   type FilmCraftBridge,
@@ -100,6 +103,8 @@ export interface FilmCraftStudioFrameProps {
   embedEnabled?: boolean;
   /** Admin switch: filmcraft-standalone-export (default on, issue #537). */
   standaloneExportEnabled?: boolean;
+  /** Admin feature-flag overrides for studio-next parity features. */
+  featureFlags?: StudioNextFlagOverrides;
 }
 
 let exportSeq = 0;
@@ -140,6 +145,7 @@ export function FilmCraftStudioFrame({
   embedContext = null,
   embedEnabled = true,
   standaloneExportEnabled = true,
+  featureFlags,
 }: FilmCraftStudioFrameProps) {
   const params = readSearchParams();
   const demoParam = params?.get("demo");
@@ -236,6 +242,8 @@ export function FilmCraftStudioFrame({
   const [note, setNote] = useState("");
   const [showRecord, setShowRecord] = useState(false);
   const [showStandaloneExport, setShowStandaloneExport] = useState(false);
+  const [showCustomRigging, setShowCustomRigging] = useState(false);
+  const customRiggingEnabled = isCustomRiggingEnabled(featureFlags);
 
   const exportStandalone = useCallback(
     (format: StandaloneExportFormat) => {
@@ -467,6 +475,15 @@ export function FilmCraftStudioFrame({
           <button type="button" onClick={() => void exportToLibrary()}>
             Export to library
           </button>
+          {customRiggingEnabled && (
+            <button
+              type="button"
+              data-testid="filmcraft-custom-rigging-btn"
+              onClick={() => setShowCustomRigging((v) => !v)}
+            >
+              {showCustomRigging ? "Close Custom Rig" : "Custom Rig"}
+            </button>
+          )}
           {standaloneExportEnabled && (
             <button
               type="button"
@@ -487,6 +504,17 @@ export function FilmCraftStudioFrame({
           )}
         </div>
       </header>
+      {customRiggingEnabled && showCustomRigging && (
+        <section
+          className="filmcraft-record-drawer"
+          data-testid="filmcraft-custom-rigging-drawer"
+          aria-label="Custom character rigging"
+        >
+          <StudioNextCustomRiggingPanel
+            onClose={() => setShowCustomRigging(false)}
+          />
+        </section>
+      )}
       {standaloneExportEnabled && showStandaloneExport && (
         <section
           className="filmcraft-record-drawer"

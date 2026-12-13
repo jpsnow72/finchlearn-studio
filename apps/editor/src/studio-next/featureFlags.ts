@@ -16,6 +16,7 @@ export const FILMCRAFT_FEATURE_FLAG_KEYS = {
   ingest: "filmcraft-ingest",
   aiGeneration: "filmcraft-ai-generation",
   backgroundRemoval: "filmcraft-background-removal",
+  customRigging: "filmcraft-custom-rigging",
 } as const;
 
 export type FilmCraftFeatureFlagKey =
@@ -37,6 +38,7 @@ export const DEFAULT_STUDIO_NEXT_FEATURE_FLAGS: StudioNextFeatureFlags = {
   "filmcraft-ingest": true,
   "filmcraft-ai-generation": true,
   "filmcraft-background-removal": true,
+  "filmcraft-custom-rigging": false,
 };
 
 export const STUDIO_NEXT_FLAG_DEFAULTS: Record<StudioNextFeatureFlag, boolean> =
