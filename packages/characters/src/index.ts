@@ -17,3 +17,15 @@ export {
   type CustomCharacterFigureProps,
   type WorldJoint,
 } from "./CustomCharacterFigure.js";
+export * from "./quadrupedSkeleton.js";
+export * from "./quadrupedDefs.js";
+export * from "./quadrupedExpressions.js";
+export * from "./quadrupedActions.js";
+export * from "./quadrupedRigging.js";
+export {
+  QuadrupedCharacterFigure,
+  QuadrupedRigPosePreview,
+  quadrupedWorldJoints,
+  darkenHex,
+  type QuadrupedCharacterFigureProps,
+} from "./QuadrupedCharacterFigure.js";
