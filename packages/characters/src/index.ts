@@ -3,6 +3,7 @@ export * from "./actions.js";
 export * from "./interactions.js";
 export * from "./expressions.js";
 export * from "./defs.js";
+export * from "./colorZones.js";
 export * from "./rigging.js";
 export * from "./svgTemplate.js";
 export * from "./sourcePort.js";
