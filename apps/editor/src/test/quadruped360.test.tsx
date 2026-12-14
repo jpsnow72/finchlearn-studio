@@ -54,9 +54,11 @@ describe("Quadruped editor integration (#360)", () => {
 
       const values = Array.from(animSelect!.querySelectorAll("option")).map((o) => o.value);
       expect(values.sort()).toEqual([...QUADRUPED_ACTION_NAMES].sort());
+      expect(values).toContain("walk");
+      expect(values).toContain("trot");
+      expect(values).toContain("bark-meow");
       expect(values).not.toContain("wave");
       expect(values).not.toContain("talk");
-      expect(values).not.toContain("walk");
       expect(container.textContent).toContain("no lip sync");
     } finally {
       unmount();
@@ -82,7 +84,7 @@ describe("Quadruped editor integration (#360)", () => {
     }
   });
 
-  it("supports switching RiggingWizard to Quadruped mode with Dog/Cat presets and hides SVG template tab", () => {
+  it("supports switching RiggingWizard to Quadruped mode with Dog/Cat presets and SVG template tab", () => {
     const { container, unmount } = mount(<RiggingWizard />);
     try {
       const qpBtn = Array.from(container.querySelectorAll("button")).find((b) =>
@@ -98,7 +100,7 @@ describe("Quadruped editor integration (#360)", () => {
       );
       expect(buttons).toContain("Dog preset");
       expect(buttons).toContain("Cat preset");
-      expect(buttons).not.toContain("SVG template");
+      expect(buttons).toContain("SVG template");
     } finally {
       unmount();
     }

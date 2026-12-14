@@ -36,6 +36,12 @@ import {
   QUADRUPED_ACTION_NAMES,
   sampleQuadrupedAction,
 } from "./quadrupedActions.js";
+import { QUADRUPED_BASE_ART_SETS } from "./quadrupedDefs.js";
+import {
+  QUADRUPED_SVG_TEMPLATE_SVG,
+  matchQuadrupedSvgTemplate,
+  rigQuadrupedFromSvgTemplate,
+} from "./svgTemplate.js";
 import {
   QUADRUPED_PIN_IDS,
   QUADRUPED_PIN_LABELS,
@@ -274,8 +280,16 @@ describe("quadruped rigging and 18-pin detection (#360)", () => {
 });
 
 describe("quadruped Phase 1 actions, expressions, and bodyPlan menu filtering (#360)", () => {
-  it("ships Phase 1 quadruped actions ONLY (idle, sit, lie-down, tail-wag)", () => {
-    expect(QUADRUPED_ACTION_NAMES).toEqual(["idle", "sit", "lie-down", "tail-wag"]);
+  it("ships Phase 1 + Phase 2 quadruped actions (idle, sit, lie-down, tail-wag, walk, trot, bark-meow)", () => {
+    expect(QUADRUPED_ACTION_NAMES).toEqual([
+      "idle",
+      "sit",
+      "lie-down",
+      "tail-wag",
+      "walk",
+      "trot",
+      "bark-meow",
+    ]);
     expect(Object.keys(QUADRUPED_ACTIONS).sort()).toEqual([...QUADRUPED_ACTION_NAMES].sort());
   });
 
@@ -397,5 +411,75 @@ describe("QuadrupedCharacterFigure segmented renderer (#360)", () => {
 
     const joints = quadrupedWorldJoints(warpRig.boneMap, sampleQuadrupedAction(QUADRUPED_ACTIONS.idle, 0));
     expect(Object.keys(joints)).toHaveLength(24);
+  });
+});
+
+describe("quadruped Phase 2 (#582): gaits, bark/meow, SVG auto-rig, base art sets", () => {
+  it("hand-keyframes walk (8 keyframes, diagonal pairs in phase) and trot (6 keyframes, suspension beat)", () => {
+    expect(QUADRUPED_ACTION_NAMES).toContain("walk");
+    expect(QUADRUPED_ACTION_NAMES).toContain("trot");
+    expect(QUADRUPED_ACTION_NAMES).toContain("bark-meow");
+
+    // Walk: 8 keyframes + closing loop keyframe = 9 entries on root & legs
+    expect(QUADRUPED_ACTIONS.walk.keys.root).toHaveLength(9);
+    expect(QUADRUPED_ACTIONS.walk.keys.frontNearLegUpper).toHaveLength(9);
+    // Diagonal pair A (frontNear + hindFar) move in phase at t=0
+    const walkT0 = sampleQuadrupedAction(QUADRUPED_ACTIONS.walk, 0);
+    expect(walkT0.frontNearLegUpper.rotate).toBeGreaterThan(0);
+    expect(walkT0.hindFarLegUpper.rotate).toBeGreaterThan(0);
+    expect(walkT0.frontFarLegUpper.rotate).toBeLessThan(0);
+    expect(walkT0.hindNearLegUpper.rotate).toBeLessThan(0);
+
+    // Trot: 6 keyframes + closing loop keyframe = 7 entries, suspension beat at 120ms & 480ms
+    expect(QUADRUPED_ACTIONS.trot.keys.root).toHaveLength(7);
+    const trotSusp = sampleQuadrupedAction(QUADRUPED_ACTIONS.trot, 120);
+    expect(trotSusp.root.dy).toBeLessThan(-5);
+  });
+
+  it("samples bark-meow with per-preset head amplitude (dog thrust vs cat lift)", () => {
+    const midMs = QUADRUPED_ACTIONS["bark-meow"].durationMs / 2;
+    const dogPose = sampleQuadrupedAction(QUADRUPED_ACTIONS["bark-meow"], midMs, {
+      presetId: "dog",
+    });
+    const catPose = sampleQuadrupedAction(QUADRUPED_ACTIONS["bark-meow"], midMs, {
+      presetId: "cat",
+    });
+
+    expect(dogPose.jaw.rotate).toBeGreaterThan(0);
+    expect(catPose.jaw.rotate).toBeGreaterThan(0);
+    // Dog thrusts head forward (dx > 0); cat lifts head up (dy < 0, rotate < 0)
+    expect(dogPose.head.dx).toBeGreaterThan(0);
+    expect(catPose.head.dy).toBeLessThan(0);
+    expect(catPose.head.rotate).toBeLessThan(0);
+  });
+
+  it("auto-rigs matching quadruped SVG template with zero manual pins and falls back on mismatch", () => {
+    const match = matchQuadrupedSvgTemplate(QUADRUPED_SVG_TEMPLATE_SVG);
+    expect(match.matches).toBe(true);
+    expect(match.missing).toEqual([]);
+
+    const rig = rigQuadrupedFromSvgTemplate(QUADRUPED_SVG_TEMPLATE_SVG, "cat", "2026-12-14T00:00:00.000Z");
+    expect(rig).not.toBeNull();
+    expect(rig!.sourceKind).toBe("svg-template");
+    expect(rig!.mode).toBe("segmented");
+    expect(rig!.quality).toBe("full-parts");
+    expect(rig!.preset).toBe("cat");
+
+    const badSvg = `<svg xmlns="http://www.w3.org/2000/svg"><g id="torso"/></svg>`;
+    const badMatch = matchQuadrupedSvgTemplate(badSvg);
+    expect(badMatch.matches).toBe(false);
+    expect(badMatch.missing.length).toBeGreaterThan(0);
+    expect(rigQuadrupedFromSvgTemplate(badSvg, "dog")).toBeNull();
+  });
+
+  it("defines 2x2 generated base art sets with flat side-view, separated limbs, plain background prompts", () => {
+    expect(QUADRUPED_BASE_ART_SETS).toHaveLength(4);
+    expect(QUADRUPED_BASE_ART_SETS.filter((s) => s.preset === "dog")).toHaveLength(2);
+    expect(QUADRUPED_BASE_ART_SETS.filter((s) => s.preset === "cat")).toHaveLength(2);
+    for (const set of QUADRUPED_BASE_ART_SETS) {
+      expect(set.prompt).toContain("side-view");
+      expect(set.prompt).toContain("separated limbs");
+      expect(set.prompt).toContain("background");
+    }
   });
 });

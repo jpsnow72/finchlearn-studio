@@ -162,3 +162,58 @@ export function bodyPlanOfDef(
 ): BodyPlan {
   return isQuadrupedDef(def) ? "quadruped" : "humanoid";
 }
+
+// ---------------------------------------------------------------------------
+// Generated base art sets (Studio #582, Phase 2): 2 presets x 2 coat variants
+// ---------------------------------------------------------------------------
+
+export interface QuadrupedBaseArtSet {
+  id: string;
+  preset: QuadrupedPresetId;
+  coatId: "golden" | "spotted" | "tuxedo" | "calico";
+  label: string;
+  prompt: string;
+}
+
+export function quadrupedBaseArtPrompt(
+  preset: QuadrupedPresetId,
+  coatDescription: string,
+): string {
+  const species = preset === "dog" ? "friendly dog" : "sleek cat";
+  return (
+    `Flat 2D vector ${species} (${coatDescription}), strict flat side-view facing right, ` +
+    `cleanly separated limbs (near and far front legs, near and far hind legs, tail, head, jaw, ears), ` +
+    `plain solid transparent-ready background, no ground shadow, no text.`
+  );
+}
+
+export const QUADRUPED_BASE_ART_SETS: QuadrupedBaseArtSet[] = [
+  {
+    id: "dog-golden",
+    preset: "dog",
+    coatId: "golden",
+    label: "Dog - Golden coat",
+    prompt: quadrupedBaseArtPrompt("dog", "warm golden coat with cream belly"),
+  },
+  {
+    id: "dog-spotted",
+    preset: "dog",
+    coatId: "spotted",
+    label: "Dog - Spotted coat",
+    prompt: quadrupedBaseArtPrompt("dog", "white coat with dark brown spots"),
+  },
+  {
+    id: "cat-tuxedo",
+    preset: "cat",
+    coatId: "tuxedo",
+    label: "Cat - Tuxedo coat",
+    prompt: quadrupedBaseArtPrompt("cat", "black tuxedo coat with white chest and paws"),
+  },
+  {
+    id: "cat-calico",
+    preset: "cat",
+    coatId: "calico",
+    label: "Cat - Calico coat",
+    prompt: quadrupedBaseArtPrompt("cat", "white calico coat with orange and dark patches"),
+  },
+];
