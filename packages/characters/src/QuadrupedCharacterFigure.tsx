@@ -216,7 +216,7 @@ export function QuadrupedCharacterFigure({
   const expr = resolveAnimalExpression(expression);
 
   const actionDef = QUADRUPED_ACTIONS[action] ?? QUADRUPED_ACTIONS.idle;
-  let pose = sampleQuadrupedAction(actionDef, tMs, { overlayTailWag });
+  let pose = sampleQuadrupedAction(actionDef, tMs, { overlayTailWag, presetId: def.preset });
 
   // Compose expression overlay (avoid double tail-wag when action or overlay already wags).
   const exprForOverlay: AnimalExpressionDef =

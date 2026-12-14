@@ -20,15 +20,26 @@ import {
   type BoneTransform,
   type QuadrupedBoneId,
   type QuadrupedPose,
+  type QuadrupedPresetId,
 } from "./quadrupedSkeleton.js";
 
-export type QuadrupedActionName = "idle" | "sit" | "lie-down" | "tail-wag";
+export type QuadrupedActionName =
+  | "idle"
+  | "sit"
+  | "lie-down"
+  | "tail-wag"
+  | "walk"
+  | "trot"
+  | "bark-meow";
 
 export const QUADRUPED_ACTION_NAMES: QuadrupedActionName[] = [
   "idle",
   "sit",
   "lie-down",
   "tail-wag",
+  "walk",
+  "trot",
+  "bark-meow",
 ];
 
 export interface QuadrupedBoneKey {
@@ -133,6 +144,177 @@ export const QUADRUPED_ACTIONS: Record<QuadrupedActionName, QuadrupedActionDef> 
       hips: [K(0, -2), K(260, 2), K(520, -2)],
     },
   },
+  // Hand-keyframed 8-keyframe walk cycle (0, 150, 300, 450, 600, 750, 900, 1050 + 1200 wrap).
+  // Diagonal pairs in phase: (frontNear + hindFar) vs (frontFar + hindNear).
+  walk: {
+    name: "walk",
+    durationMs: 1200,
+    loop: true,
+    keys: {
+      root: [
+        K(0, 0, 0, 1),
+        K(150, 0, 0, -1.5),
+        K(300, 0, 0, 0.5),
+        K(450, 0, 0, 2),
+        K(600, 0, 0, 1),
+        K(750, 0, 0, -1.5),
+        K(900, 0, 0, 0.5),
+        K(1050, 0, 0, 2),
+        K(1200, 0, 0, 1),
+      ],
+      spine: [
+        K(0, 1.5), K(150, 0), K(300, -1.5), K(450, 0),
+        K(600, 1.5), K(750, 0), K(900, -1.5), K(1050, 0), K(1200, 1.5),
+      ],
+      head: [
+        K(0, -2), K(150, 0), K(300, 2), K(450, 0),
+        K(600, -2), K(750, 0), K(900, 2), K(1050, 0), K(1200, -2),
+      ],
+      tail1: [
+        K(0, -4), K(150, -2), K(300, 2), K(450, 4),
+        K(600, 2), K(750, -2), K(900, -4), K(1050, -2), K(1200, -4),
+      ],
+      // Diagonal pair A: frontNear + hindFar
+      frontNearLegUpper: [
+        K(0, 22), K(150, 14), K(300, 0), K(450, -16),
+        K(600, -24), K(750, -14), K(900, 2), K(1050, 16), K(1200, 22),
+      ],
+      frontNearLegLower: [
+        K(0, -8), K(150, -4), K(300, 6), K(450, 14),
+        K(600, 4), K(750, -18), K(900, -22), K(1050, -12), K(1200, -8),
+      ],
+      frontNearPaw: [
+        K(0, -14), K(150, -10), K(300, -6), K(450, 2),
+        K(600, 18), K(750, 16), K(900, 8), K(1050, -6), K(1200, -14),
+      ],
+      hindFarLegUpper: [
+        K(0, 20), K(150, 12), K(300, -2), K(450, -16),
+        K(600, -22), K(750, -12), K(900, 4), K(1050, 16), K(1200, 20),
+      ],
+      hindFarLegLower: [
+        K(0, -10), K(150, -6), K(300, 8), K(450, 18),
+        K(600, 6), K(750, -16), K(900, -20), K(1050, -12), K(1200, -10),
+      ],
+      hindFarPaw: [
+        K(0, -10), K(150, -6), K(300, -4), K(450, 4),
+        K(600, 16), K(750, 14), K(900, 6), K(1050, -4), K(1200, -10),
+      ],
+      // Diagonal pair B: frontFar + hindNear (180 deg out of phase)
+      frontFarLegUpper: [
+        K(0, -24), K(150, -14), K(300, 2), K(450, 16),
+        K(600, 22), K(750, 14), K(900, 0), K(1050, -16), K(1200, -24),
+      ],
+      frontFarLegLower: [
+        K(0, 4), K(150, -18), K(300, -22), K(450, -12),
+        K(600, -8), K(750, -4), K(900, 6), K(1050, 14), K(1200, 4),
+      ],
+      frontFarPaw: [
+        K(0, 18), K(150, 16), K(300, 8), K(450, -6),
+        K(600, -14), K(750, -10), K(900, -6), K(1050, 2), K(1200, 18),
+      ],
+      hindNearLegUpper: [
+        K(0, -22), K(150, -12), K(300, 4), K(450, 16),
+        K(600, 20), K(750, 12), K(900, -2), K(1050, -16), K(1200, -22),
+      ],
+      hindNearLegLower: [
+        K(0, 6), K(150, -16), K(300, -20), K(450, -12),
+        K(600, -10), K(750, -6), K(900, 8), K(1050, 18), K(1200, 6),
+      ],
+      hindNearPaw: [
+        K(0, 16), K(150, 14), K(300, 6), K(450, -4),
+        K(600, -10), K(750, -6), K(900, -4), K(1050, 4), K(1200, 16),
+      ],
+    },
+  },
+  // Hand-keyframed 6-keyframe trot cycle (0, 120, 240, 360, 480, 600 + 720 wrap).
+  // Suspension beats at 120ms and 480ms (root dy = -8).
+  trot: {
+    name: "trot",
+    durationMs: 720,
+    loop: true,
+    keys: {
+      root: [
+        K(0, 0, 0, 2),
+        K(120, 0, 0, -8),
+        K(240, 0, 0, 0),
+        K(360, 0, 0, 2),
+        K(480, 0, 0, -8),
+        K(600, 0, 0, 0),
+        K(720, 0, 0, 2),
+      ],
+      spine: [
+        K(0, 3), K(120, 0), K(240, -3),
+        K(360, 3), K(480, 0), K(600, -3), K(720, 3),
+      ],
+      head: [
+        K(0, -3), K(120, 2), K(240, -1),
+        K(360, -3), K(480, 2), K(600, -1), K(720, -3),
+      ],
+      // Diagonal pair A: frontNear + hindFar
+      frontNearLegUpper: [
+        K(0, 32), K(120, 10), K(240, -24),
+        K(360, -32), K(480, -8), K(600, 22), K(720, 32),
+      ],
+      frontNearLegLower: [
+        K(0, -10), K(120, -26), K(240, -14),
+        K(360, 8), K(480, -22), K(600, -18), K(720, -10),
+      ],
+      frontNearPaw: [
+        K(0, -18), K(120, 10), K(240, 16),
+        K(360, 12), K(480, 14), K(600, -12), K(720, -18),
+      ],
+      hindFarLegUpper: [
+        K(0, 30), K(120, 8), K(240, -22),
+        K(360, -30), K(480, -10), K(600, 20), K(720, 30),
+      ],
+      hindFarLegLower: [
+        K(0, -12), K(120, -24), K(240, -12),
+        K(360, 10), K(480, -20), K(600, -16), K(720, -12),
+      ],
+      hindFarPaw: [
+        K(0, -14), K(120, 12), K(240, 14),
+        K(360, 10), K(480, 12), K(600, -10), K(720, -14),
+      ],
+      // Diagonal pair B: frontFar + hindNear
+      frontFarLegUpper: [
+        K(0, -32), K(120, -8), K(240, 22),
+        K(360, 32), K(480, 10), K(600, -24), K(720, -32),
+      ],
+      frontFarLegLower: [
+        K(0, 8), K(120, -22), K(240, -18),
+        K(360, -10), K(480, -26), K(600, -14), K(720, 8),
+      ],
+      frontFarPaw: [
+        K(0, 12), K(120, 14), K(240, -12),
+        K(360, -18), K(480, 10), K(600, 16), K(720, 12),
+      ],
+      hindNearLegUpper: [
+        K(0, -30), K(120, -10), K(240, 20),
+        K(360, 30), K(480, 8), K(600, -22), K(720, -30),
+      ],
+      hindNearLegLower: [
+        K(0, 10), K(120, -20), K(240, -16),
+        K(360, -12), K(480, -24), K(600, -12), K(720, 10),
+      ],
+      hindNearPaw: [
+        K(0, 10), K(120, 12), K(240, -10),
+        K(360, -14), K(480, 12), K(600, 14), K(720, 10),
+      ],
+    },
+  },
+  // Bark / meow: jaw-bob action with per-preset head amplitude in sampleQuadrupedAction.
+  "bark-meow": {
+    name: "bark-meow",
+    durationMs: 650,
+    loop: false,
+    keys: {
+      jaw: [K(0, 0), K(160, 18), K(340, 4), K(480, 16), K(650, 0)],
+      head: [K(0, 0), K(160, 4), K(340, 1), K(480, 3), K(650, 0)],
+      neck: [K(0, 0), K(160, 3), K(340, 0), K(480, 2), K(650, 0)],
+      earL: [K(0, 0), K(160, -6), K(480, -4), K(650, 0)],
+      earR: [K(0, 0), K(160, -6), K(480, -4), K(650, 0)],
+    },
+  },
 };
 
 function channelTrack(
@@ -181,7 +363,7 @@ export function composeQuadrupedPoses(
 export function sampleQuadrupedAction(
   action: QuadrupedActionDef,
   tMs: number,
-  opts?: { overlayTailWag?: boolean },
+  opts?: { overlayTailWag?: boolean; presetId?: QuadrupedPresetId },
 ): Record<QuadrupedBoneId, BoneTransform> {
   if (action.name === "tail-wag") {
     return completeQuadrupedPose(proceduralTailWagPose(tMs));
@@ -213,6 +395,23 @@ export function sampleQuadrupedAction(
     });
   }
 
+  if (action.name === "bark-meow") {
+    const preset = opts?.presetId ?? "dog";
+    // Dog: jaw + head thrust forward; Cat: jaw + head lift upward.
+    const pulse = Math.sin(Math.min(Math.max(t / action.durationMs, 0), 1) * Math.PI);
+    if (preset === "dog") {
+      complete = composeQuadrupedPoses(complete, {
+        head: { rotate: pulse * 6, dx: pulse * 4, dy: pulse * 1 },
+        jaw: { rotate: pulse * 6, dx: 0, dy: 0 },
+      });
+    } else {
+      complete = composeQuadrupedPoses(complete, {
+        head: { rotate: -pulse * 12, dx: -pulse * 1, dy: -pulse * 4 },
+        jaw: { rotate: -pulse * 2, dx: 0, dy: 0 },
+      });
+    }
+  }
+
   if (opts?.overlayTailWag) {
     complete = composeQuadrupedPoses(complete, proceduralTailWagPose(tMs));
   }
@@ -225,7 +424,10 @@ export function isQuadrupedActionName(name: string | undefined): name is Quadrup
     name === "idle" ||
     name === "sit" ||
     name === "lie-down" ||
-    name === "tail-wag"
+    name === "tail-wag" ||
+    name === "walk" ||
+    name === "trot" ||
+    name === "bark-meow"
   );
 }
 
@@ -238,15 +440,17 @@ export function quadrupedActionFor(name: string | undefined): QuadrupedActionNam
 // Quadruped action picker catalogue (filtered by bodyPlan in actions.ts)
 // ---------------------------------------------------------------------------
 
-export type QuadrupedActionGroupId = "basics" | "reactions";
+export type QuadrupedActionGroupId = "basics" | "gaits" | "reactions";
 
 export const QUADRUPED_ACTION_GROUP_ORDER: QuadrupedActionGroupId[] = [
   "basics",
+  "gaits",
   "reactions",
 ];
 
 export const QUADRUPED_ACTION_GROUP_LABELS: Record<QuadrupedActionGroupId, string> = {
   basics: "Basics",
+  gaits: "Gaits",
   reactions: "Reactions",
 };
 
@@ -281,11 +485,32 @@ export const QUADRUPED_ACTION_CATALOGUE: QuadrupedActionCatalogueEntry[] = [
     loops: false,
   },
   {
+    name: "walk",
+    label: "Walk",
+    hint: "8-keyframe diagonal walk cycle",
+    group: "gaits",
+    loops: true,
+  },
+  {
+    name: "trot",
+    label: "Trot",
+    hint: "6-keyframe trot with suspension beat",
+    group: "gaits",
+    loops: true,
+  },
+  {
     name: "tail-wag",
     label: "Tail wag",
     hint: "Happy wagging tail cycle",
     group: "reactions",
     loops: true,
+  },
+  {
+    name: "bark-meow",
+    label: "Bark / Meow",
+    hint: "Jaw-bob with preset head motion",
+    group: "reactions",
+    loops: false,
   },
 ];
 
