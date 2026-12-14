@@ -23,6 +23,12 @@ import {
   type CustomRig,
   type PinSet,
 } from "./rigging.js";
+import {
+  buildQuadrupedRig,
+  detectQuadrupedJoints,
+  type CustomQuadrupedRig,
+} from "./quadrupedRigging.js";
+import type { QuadrupedPresetId } from "./quadrupedSkeleton.js";
 
 /** One required named group in the template. */
 export interface SvgTemplatePart {
@@ -141,6 +147,111 @@ export function rigFromSvgTemplate(
     baseImageRef: svgText,
     imageSize: { width: 200, height: 400 },
     parts: SVG_TEMPLATE_PARTS.map((p) => ({ slot: p.slot, ref: p.group })),
+    ...(derivedAt ? { derivedAt } : {}),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Quadruped SVG named layer auto-rig (Studio #582, Phase 2)
+// ---------------------------------------------------------------------------
+
+export interface QuadrupedSvgTemplatePart {
+  group: string;
+  slot: string;
+}
+
+export const QUADRUPED_SVG_TEMPLATE_PARTS: QuadrupedSvgTemplatePart[] = [
+  { group: "torso", slot: "torso" },
+  { group: "neck", slot: "neck" },
+  { group: "head", slot: "head" },
+  { group: "jaw", slot: "jaw" },
+  { group: "ear-near", slot: "earR" },
+  { group: "ear-far", slot: "earL" },
+  { group: "tail", slot: "tail1" },
+  { group: "front-near-leg-upper", slot: "frontNearLegUpper" },
+  { group: "front-near-leg-lower", slot: "frontNearLegLower" },
+  { group: "front-near-paw", slot: "frontNearPaw" },
+  { group: "front-far-leg-upper", slot: "frontFarLegUpper" },
+  { group: "front-far-leg-lower", slot: "frontFarLegLower" },
+  { group: "front-far-paw", slot: "frontFarPaw" },
+  { group: "hind-near-leg-upper", slot: "hindNearLegUpper" },
+  { group: "hind-near-leg-lower", slot: "hindNearLegLower" },
+  { group: "hind-near-paw", slot: "hindNearPaw" },
+  { group: "hind-far-leg-upper", slot: "hindFarLegUpper" },
+  { group: "hind-far-leg-lower", slot: "hindFarLegLower" },
+  { group: "hind-far-paw", slot: "hindFarPaw" },
+];
+
+export const QUADRUPED_SVG_TEMPLATE_GROUPS: string[] = QUADRUPED_SVG_TEMPLATE_PARTS.map(
+  (p) => p.group,
+);
+
+/**
+ * Downloadable side-view quadruped template SVG in 200 x 400 space.
+ * Cleanly separated named groups allow zero-pin auto-rigging.
+ */
+export const QUADRUPED_SVG_TEMPLATE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 400">
+  <!-- FinchLearn Studio quadruped template (side-view, facing right). Keep every group name exactly as written. -->
+  <g id="hind-far-leg-upper"><rect x="46" y="296" width="14" height="44" rx="7" fill="#b7bdc9"/></g>
+  <g id="hind-far-leg-lower"><rect x="44" y="338" width="12" height="42" rx="6" fill="#a8afbd"/></g>
+  <g id="hind-far-paw"><ellipse cx="54" cy="384" rx="10" ry="6" fill="#9aa3b2"/></g>
+  <g id="front-far-leg-upper"><rect x="118" y="294" width="14" height="44" rx="7" fill="#b7bdc9"/></g>
+  <g id="front-far-leg-lower"><rect x="118" y="336" width="12" height="44" rx="6" fill="#a8afbd"/></g>
+  <g id="front-far-paw"><ellipse cx="128" cy="384" rx="10" ry="6" fill="#9aa3b2"/></g>
+  <g id="tail"><path d="M54 284 Q34 272 22 266" stroke="#9aa3b2" stroke-width="10" stroke-linecap="round" fill="none"/></g>
+  <g id="torso"><rect x="54" y="268" width="88" height="38" rx="18" fill="#c9ced6"/></g>
+  <g id="neck"><rect x="132" y="252" width="22" height="28" rx="10" transform="rotate(-24 140 266)" fill="#c9ced6"/></g>
+  <g id="ear-far"><ellipse cx="154" cy="228" rx="6" ry="12" fill="#b7bdc9"/></g>
+  <g id="head"><ellipse cx="164" cy="246" rx="22" ry="16" fill="#d8dce4"/></g>
+  <g id="jaw"><ellipse cx="174" cy="256" rx="12" ry="6" fill="#c9ced6"/></g>
+  <g id="ear-near"><ellipse cx="160" cy="226" rx="7" ry="13" fill="#c9ced6"/></g>
+  <g id="hind-near-leg-upper"><rect x="58" y="298" width="16" height="46" rx="8" fill="#d8dce4"/></g>
+  <g id="hind-near-leg-lower"><rect x="54" y="342" width="13" height="42" rx="6" fill="#c9ced6"/></g>
+  <g id="hind-near-paw"><ellipse cx="64" cy="386" rx="11" ry="6" fill="#b7bdc9"/></g>
+  <g id="front-near-leg-upper"><rect x="126" y="296" width="15" height="46" rx="7" fill="#d8dce4"/></g>
+  <g id="front-near-leg-lower"><rect x="126" y="340" width="13" height="44" rx="6" fill="#c9ced6"/></g>
+  <g id="front-near-paw"><ellipse cx="136" cy="386" rx="11" ry="6" fill="#b7bdc9"/></g>
+</svg>`;
+
+/** Match an SVG upload against the quadruped template by group name. */
+export function matchQuadrupedSvgTemplate(svgText: string): SvgTemplateMatch {
+  const found = svgGroupNames(svgText);
+  const present = QUADRUPED_SVG_TEMPLATE_GROUPS.filter((g) => found.includes(g));
+  const missing = QUADRUPED_SVG_TEMPLATE_GROUPS.filter((g) => !found.includes(g));
+  const extra = found.filter((g) => !QUADRUPED_SVG_TEMPLATE_GROUPS.includes(g));
+  return { matches: missing.length === 0, present, missing, extra };
+}
+
+/**
+ * Build a full part-quality quadruped rig from a matching SVG upload with
+ * zero manual pins. Returns null when the upload does not match so callers
+ * fall back to the wizard pins.
+ */
+export function rigQuadrupedFromSvgTemplate(
+  svgText: string,
+  preset: QuadrupedPresetId = "dog",
+  derivedAt?: string,
+): CustomQuadrupedRig | null {
+  const match = matchQuadrupedSvgTemplate(svgText);
+  if (!match.matches) return null;
+  const pins = detectQuadrupedJoints(
+    { width: 200, height: 400, content: { left: 0.1, top: 0.15, right: 0.9, bottom: 0.95 } },
+    preset,
+  );
+  const decision = decideRigMode({
+    sourceKind: "svg-template",
+    partCount: QUADRUPED_SVG_TEMPLATE_PARTS.length,
+    hasTransparency: true,
+  });
+  return buildQuadrupedRig({
+    sourceKind: "svg-template",
+    preset,
+    pins,
+    detectedPins: pins,
+    decision,
+    baseImageRef: svgText,
+    imageSize: { width: 200, height: 400 },
+    parts: QUADRUPED_SVG_TEMPLATE_PARTS.map((p) => ({ slot: p.slot, ref: p.group })),
     ...(derivedAt ? { derivedAt } : {}),
   });
 }

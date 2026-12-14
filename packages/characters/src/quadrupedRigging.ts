@@ -383,7 +383,7 @@ export function quadrupedBoneMapSegments(
 // ---------------------------------------------------------------------------
 
 export interface CustomQuadrupedRig {
-  sourceKind: Exclude<RigSourceKind, "svg-template">;
+  sourceKind: RigSourceKind;
   preset: QuadrupedPresetId;
   baseImageRef?: string;
   imageSize?: { width: number; height: number };
@@ -415,7 +415,7 @@ export function isCustomQuadrupedCharacter(
 }
 
 export function buildQuadrupedRig(input: {
-  sourceKind: Exclude<RigSourceKind, "svg-template">;
+  sourceKind: RigSourceKind;
   preset: QuadrupedPresetId;
   pins: QuadrupedPinSet;
   detectedPins?: QuadrupedPinSet;

@@ -27,6 +27,7 @@ import {
   QUADRUPED_PIN_SEGMENTS,
   QuadrupedRigPosePreview,
   RigPosePreview,
+  QUADRUPED_SVG_TEMPLATE_SVG,
   SVG_TEMPLATE_SVG,
   boneMapFromPins,
   buildCharacter,
@@ -38,10 +39,12 @@ import {
   detectJoints,
   detectQuadrupedJoints,
   jointSeparationScore,
+  matchQuadrupedSvgTemplate,
   matchSvgTemplate,
   quadrupedBoneMapFromPins,
   rederiveRig,
   rigFromSvgTemplate,
+  rigQuadrupedFromSvgTemplate,
   withProportions,
   type ActionName,
   type BodyPlan,
@@ -443,7 +446,15 @@ export function RiggingWizard() {
     setSvgText(await file.text());
   };
 
-  const svgMatch = useMemo(() => (svgText ? matchSvgTemplate(svgText) : null), [svgText]);
+  const svgMatch = useMemo(
+    () =>
+      svgText
+        ? bodyPlan === "quadruped"
+          ? matchQuadrupedSvgTemplate(svgText)
+          : matchSvgTemplate(svgText)
+        : null,
+    [svgText, bodyPlan],
+  );
 
   const startEdit = (def: CustomCharacterDef) => {
     setEditing(def);
@@ -500,6 +511,26 @@ export function RiggingWizard() {
   const saveWizard = async () => {
     const trimmed = name.trim() || (bodyPlan === "quadruped" ? "My animal" : "My character");
     if (bodyPlan === "quadruped") {
+      if (tab === "svg") {
+        const qRig = rigQuadrupedFromSvgTemplate(svgText, quadrupedPreset, new Date().toISOString());
+        if (!qRig) {
+          showNote("That SVG does not match the quadruped template yet. Fix the missing groups listed below and try again.");
+          return;
+        }
+        const id = editingQuadruped?.id ?? `custom-qp-${Date.now().toString(36)}-${++wizardCounter}`;
+        const def: CustomQuadrupedCharacterDef = {
+          ...buildQuadruped(id, trimmed, quadrupedPreset, {}),
+          customRig: qRig,
+        };
+        const persisted = await saveCustomQuadruped(def);
+        setEditingQuadruped(def);
+        if (persisted) {
+          showNote(`Saved "${trimmed}" to your character library at full part quality.`);
+        } else {
+          showNote(`"${trimmed}" is ready in this session, but browser storage is full so it will not persist after reload.`);
+        }
+        return;
+      }
       if (!qPins || !qDetected || !quadrupedBoneMap) {
         showNote("Upload side-view animal art and place the pins first.");
         return;
@@ -620,10 +651,15 @@ export function RiggingWizard() {
   };
 
   const downloadTemplate = () => {
-    const blob = new Blob([SVG_TEMPLATE_SVG], { type: "image/svg+xml" });
+    const svg = bodyPlan === "quadruped" ? QUADRUPED_SVG_TEMPLATE_SVG : SVG_TEMPLATE_SVG;
+    const filename =
+      bodyPlan === "quadruped"
+        ? "finch-studio-quadruped-template.svg"
+        : "finch-studio-character-template.svg";
+    const blob = new Blob([svg], { type: "image/svg+xml" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "finch-studio-character-template.svg";
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(a.href);
   };
@@ -696,9 +732,7 @@ export function RiggingWizard() {
       <div className="seg" role="tablist" aria-label="Character source">
         <button type="button" role="tab" aria-selected={tab === "single"} className={tab === "single" ? "active" : ""} onClick={() => setTab("single")}>One PNG</button>
         <button type="button" role="tab" aria-selected={tab === "parts"} className={tab === "parts" ? "active" : ""} onClick={() => setTab("parts")}>Part PNGs</button>
-        {bodyPlan === "humanoid" && (
-          <button type="button" role="tab" aria-selected={tab === "svg"} className={tab === "svg" ? "active" : ""} onClick={() => setTab("svg")}>SVG template</button>
-        )}
+        <button type="button" role="tab" aria-selected={tab === "svg"} className={tab === "svg" ? "active" : ""} onClick={() => setTab("svg")}>SVG template</button>
         <button type="button" role="tab" aria-selected={tab === "generated"} className={tab === "generated" ? "active" : ""} onClick={() => setTab("generated")}>AI generate</button>
       </div>
 
