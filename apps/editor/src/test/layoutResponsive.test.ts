@@ -161,6 +161,17 @@ describe("studio editor round 7 fixes (issues #218, #221, #143)", () => {
     expect(app).not.toContain("aria-label=\"Captions CC\"");
     expect(app).not.toContain("aria-label=\"CC Captions\"");
   });
+
+  it("includes the visible Add Text label in the Add Text rail button accessible name (#584)", () => {
+    const app = readFileSync(
+      fileURLToPath(new URL("../App.tsx", import.meta.url)),
+      "utf8",
+    );
+    expect(app).toContain(
+      "title=\"Add text to scene\">T<span className=\"rail-label\">Add Text</span></button>",
+    );
+    expect(app).not.toContain("aria-label=\"Add text to scene\"");
+  });
 });
 
 describe("studio editor flyout adder row (issue #465)", () => {

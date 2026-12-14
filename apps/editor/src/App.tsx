@@ -277,7 +277,7 @@ export function App() {
           {/* Add Text (issue #561): one click in the rail adds a text
               object to the scene; it used to hide inside the
               Characters flyout adder row. */}
-          <button type="button" onClick={() => addObject(makeStudioText())} title="Add text to scene" aria-label="Add text to scene">T<span className="rail-label">Add Text</span></button>
+          <button type="button" onClick={() => addObject(makeStudioText())} title="Add text to scene">T<span className="rail-label">Add Text</span></button>
           <button type="button" className={flyout === "rigging" ? "active" : ""} onClick={() => setFlyout(flyout === "rigging" ? null : "rigging")} title="Custom character rigging" aria-label="Custom character rigging">🧍<span className="rail-label">Rigging</span></button>
         </nav>
         )}
