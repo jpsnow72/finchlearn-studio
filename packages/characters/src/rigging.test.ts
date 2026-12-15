@@ -322,6 +322,35 @@ describe("custom character rendering and previews (#74)", () => {
     );
     expect(preview).toContain("<svg");
   });
+
+  it("transforms arm segments for wave, point, and celebrate on single-PNG segmented rigs (#371)", () => {
+    const baseDef = customDef();
+    const singlePngSegmented: CustomCharacterDef = {
+      ...baseDef,
+      customRig: {
+        ...baseDef.customRig,
+        mode: "segmented",
+        parts: [],
+        baseImageRef: "data:image/png;base64,AAA",
+      },
+    };
+    for (const [action, tMs] of [
+      ["wave", 300],
+      ["point", 300],
+      ["celebrate", 350],
+    ] as const) {
+      const html = renderToStaticMarkup(
+        createElement(CustomCharacterFigure, { def: singlePngSegmented, action, tMs }),
+      );
+      expect(html).toContain(`clipPath id="armL-${singlePngSegmented.id}"`);
+      expect(html).toContain(`clipPath id="armR-${singlePngSegmented.id}"`);
+      const armRMatch = html.match(
+        new RegExp(`clip-path="url\\(#armR-${singlePngSegmented.id}\\)" transform="rotate\\(([^ )]+)`),
+      );
+      expect(armRMatch).not.toBeNull();
+      expect(Math.abs(Number(armRMatch![1]))).toBeGreaterThan(20);
+    }
+  });
 });
 
 describe("generated character source seam (#74)", () => {

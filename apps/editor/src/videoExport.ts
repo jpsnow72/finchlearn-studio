@@ -25,6 +25,11 @@
  * and by the server render host): narration, clips with fades and
  * volume keyframes, music ducking, and per clip Clean Voice (#29).
  */
+import {
+  applyCameraToCanvas,
+  resolveSceneCamera,
+  type SceneCamera,
+} from "@finch-studio/schema";
 import type {
   CharacterObject,
   ChartObject,
@@ -66,15 +71,24 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   ACTION_NAMES,
   CustomCharacterFigure,
+  QuadrupedCharacterFigure,
   RiggedCharacter,
   characterForLegacyId,
   defWithColors,
   isInteractionRoleAction,
   mouthAt,
+  quadrupedActionFor,
+  quadrupedById,
   visemesFromText,
   type ActionName,
 } from "@finch-studio/characters";
-import { customDefOfObject } from "./customCharacters";
+import {
+  animalExpressionOfObject,
+  bodyPlanOfObject,
+  customDefOfObject,
+  quadrupedDefOfObject,
+} from "./customCharacters";
+import { loadPeepSvg, peepDefOfObject } from "./peeps";
 import { timelineClipRange, timelineLaneForObject, characterVoiceId } from "./store";
 import {
   audioRoleForObject,
@@ -108,6 +122,7 @@ import {
   sampleDrawOnForObject,
   whiteboardSurfaceForScene,
 } from "./drawOn";
+import { sampleObjectMotion } from "./objectMotion";
 import { ensureLineAudio } from "./narration";
 import { getCaptionAt, getCaptionStyle } from "./captions";
 import { getRenderViewport, projectStageDimensions } from "./exportPresets";
@@ -140,7 +155,10 @@ const CYCLE_MS = 2600;
 async function buildCharacterFrames(
   char: CharacterObject,
 ): Promise<CharFrames | null> {
-  const customDef = customDefOfObject(char);
+  const bodyPlan = bodyPlanOfObject(char);
+  const quadrupedDef =
+    bodyPlan === "quadruped" ? (quadrupedDefOfObject(char) ?? quadrupedById(char.characterId)) : null;
+  const customDef = bodyPlan === "humanoid" ? customDefOfObject(char) : null;
   const def = defWithColors(characterForLegacyId(char.characterId), char.colors);
   const action = studioActionFor(char.characterAnimation);
   const frames: HTMLImageElement[] = [];
@@ -148,26 +166,36 @@ async function buildCharacterFrames(
     const line = (char.speech ?? []).find(
       (sp) => t >= sp.start && t < sp.start + sp.duration,
     );
-    const mouth = line?.text
-      ? mouthAt(visemesFromText(line.text), t - line.start)
-      : undefined;
-    const markup = customDef
+    const mouth =
+      bodyPlan === "humanoid" && line?.text
+        ? mouthAt(visemesFromText(line.text), t - line.start)
+        : undefined;
+    const markup = quadrupedDef
       ? renderToStaticMarkup(
-          createElement(CustomCharacterFigure, {
-            def: customDef,
-            action,
+          createElement(QuadrupedCharacterFigure, {
+            def: quadrupedDef,
+            action: quadrupedActionFor(char.characterAnimation),
+            expression: animalExpressionOfObject(char),
             tMs: t,
-            ...(mouth ? { mouthOverride: mouth } : {}),
           }),
         )
-      : renderToStaticMarkup(
-          createElement(RiggedCharacter, {
-            def,
-            action,
-            tMs: t,
-            ...(mouth ? { mouthOverride: mouth } : {}),
-          }),
-        );
+      : customDef
+        ? renderToStaticMarkup(
+            createElement(CustomCharacterFigure, {
+              def: customDef,
+              action,
+              tMs: t,
+              ...(mouth ? { mouthOverride: mouth } : {}),
+            }),
+          )
+        : renderToStaticMarkup(
+            createElement(RiggedCharacter, {
+              def,
+              action,
+              tMs: t,
+              ...(mouth ? { mouthOverride: mouth } : {}),
+            }),
+          );
     const img = new Image();
     img.src =
       "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
@@ -326,6 +354,18 @@ async function buildImageSprites(project: VideoProject): Promise<ImageSprites> {
     }
     for (const o of scene.objects) {
       if (o.type !== "image") continue;
+      const peepDef = peepDefOfObject(o);
+      if (peepDef) {
+        jobs.push(
+          loadPeepSvg(peepDef)
+            .then((svg) => loadSpriteImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`))
+            .then((img) => {
+              if (!img) return;
+              objects.set(o.id, { img, corrected: null });
+            }),
+        );
+        continue;
+      }
       const resource = (o as { resource?: string }).resource;
       if (!resource) continue;
       jobs.push(loadSpriteImage(resource).then((img) => {
@@ -553,6 +593,31 @@ function drawObject(
   const drawSample = sampleDrawOnForObject(o, clipRange, tMs);
   if (drawSample && !drawSample.visible) return;
   const drawTreatment = drawSample ? drawOnForObject(o) : undefined;
+  const objMotion = sampleObjectMotion(o, tMs);
+  const hasMotion =
+    objMotion.x !== undefined ||
+    objMotion.y !== undefined ||
+    objMotion.scale !== undefined ||
+    objMotion.opacity !== undefined;
+  const basePos = o.position ?? {};
+  const mx = objMotion.x ?? basePos.x ?? 0;
+  const my = objMotion.y ?? basePos.y ?? 0;
+  const mw = basePos.w ?? 200;
+  const mh = basePos.h ?? 100;
+  const dx = mx - (basePos.x ?? 0);
+  const dy = my - (basePos.y ?? 0);
+  if (hasMotion) {
+    ctx.save();
+    if (objMotion.opacity !== undefined) ctx.globalAlpha *= objMotion.opacity;
+    if (dx !== 0 || dy !== 0) ctx.translate(dx, dy);
+    if (objMotion.scale !== undefined && objMotion.scale !== 1) {
+      const cx = (basePos.x ?? 0) + mw / 2;
+      const cy = (basePos.y ?? 0) + mh / 2;
+      ctx.translate(cx, cy);
+      ctx.scale(objMotion.scale, objMotion.scale);
+      ctx.translate(-cx, -cy);
+    }
+  }
   switch (o.type) {
     case "lottie": {
       const sprite = lottieSprites?.get(o.id);
@@ -770,6 +835,7 @@ function drawObject(
     default:
       break;
   }
+  if (hasMotion) ctx.restore();
 }
 
 export interface CaptionOptions {
@@ -1377,6 +1443,15 @@ export async function exportVideoProject(
       viewport.offsetX,
       viewport.offsetY,
     );
+    const camStageW = width / viewport.scale;
+    const camStageH = height / viewport.scale;
+    const camProgress = scene.durationMs > 0 ? Math.max(0, Math.min(1, localT / scene.durationMs)) : 0;
+    applyCameraToCanvas(
+      target,
+      resolveSceneCamera((scene as { camera?: SceneCamera }).camera, camProgress, camStageW, camStageH),
+      camStageW,
+      camStageH,
+    );
     for (const o of scene.objects) {
       const range = timelineClipRange(o, scene.durationMs);
       // Multicam (#47): exports resolve the same angle segments as
@@ -1546,6 +1621,15 @@ export async function exportMp4Project(
     if (bgImage) target.drawImage(bgImage, 0, 0, width, height);
     target.setTransform(
       viewport.scale, 0, 0, viewport.scale, viewport.offsetX, viewport.offsetY,
+    );
+    const camStageW2 = width / viewport.scale;
+    const camStageH2 = height / viewport.scale;
+    const camProgress2 = scene.durationMs > 0 ? Math.max(0, Math.min(1, localT / scene.durationMs)) : 0;
+    applyCameraToCanvas(
+      target,
+      resolveSceneCamera((scene as { camera?: SceneCamera }).camera, camProgress2, camStageW2, camStageH2),
+      camStageW2,
+      camStageH2,
     );
     for (const o of scene.objects) {
       const range = timelineClipRange(o, scene.durationMs);

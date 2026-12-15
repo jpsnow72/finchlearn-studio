@@ -4,7 +4,21 @@
  * Character: animation, facing, colors, waypoints (curve/speed), speech lines.
  * Text: content. Shape: fill. All: name, position/size.
  */
+import {
+  CAMERA_PRESET_LABELS,
+  NEUTRAL_CAMERA_FRAME,
+  type CameraPreset,
+  type SceneCamera,
+} from "@finch-studio/schema";
 import { useEffect, useState } from "react";
+import {
+  PEEP_CATALOG,
+  peepAtomLabel,
+  peepDefOfObject,
+  randomizePeepDef,
+  withPeepDef,
+  type PeepDef,
+} from "../peeps";
 import type {
   AnimationPreset,
   AnimationPresetName,
@@ -17,7 +31,7 @@ import type {
   KenBurnsFrame,
   LottieObject,
 } from "@finch-studio/core";
-import { ANIMATION_PRESETS, CHARACTER_ANIMATIONS, CHARACTER_ANIMATION_GROUPS, DEFAULT_KEN_BURNS, presetDefaults } from "@finch-studio/core";
+import { ANIMATION_PRESETS, DEFAULT_KEN_BURNS, presetDefaults } from "@finch-studio/core";
 import {
   applyKenBurns,
   applyKineticText,
@@ -36,10 +50,14 @@ import {
 import { useStudioStore, useCurrentScene, useSelectedObject } from "../store";
 import {
   ACTION_CATALOGUE,
+  ANIMAL_EXPRESSION_NAMES,
+  groupedActionCatalogue,
   INTERACTIONS,
   INTERACTION_NAMES,
   isInteractionRoleAction,
+  type AnimalExpressionName,
 } from "@finch-studio/characters";
+import { animalExpressionOfObject, bodyPlanOfObject } from "../customCharacters";
 import {
   NEUTRAL_COLOR_CORRECTION,
   computeAutoFixForObject,
@@ -49,6 +67,14 @@ import {
   type ColorCorrection,
 } from "../colorCorrection";
 import { drawOnForObject, whiteboardForScene } from "../drawOn";
+import {
+  MOTION_EASINGS,
+  objectMotionFor,
+  upsertStartEndTrack,
+  withObjectMotion,
+  type ObjectMotion,
+} from "../objectMotion";
+import { chartDataOf } from "../chart";
 import type { WhiteboardHandStyle } from "@finch-studio/motion";
 import type { LottieColorSlot } from "../lottie/lottieCore";
 import {
@@ -59,6 +85,21 @@ import {
 
 let speechCounter = 0;
 
+function serializeChartCsv(
+  labels: string[],
+  datasets: { label: string; values: number[] }[],
+): string {
+  const activeDatasets =
+    datasets.length > 0
+      ? datasets
+      : [{ label: "Value", values: labels.map(() => 0) }];
+  const header = ["Label", ...activeDatasets.map((d) => d.label || "Value")].join(",");
+  const rows = labels.map((label, i) =>
+    [label, ...activeDatasets.map((d) => String(d.values[i] ?? 0))].join(","),
+  );
+  return [header, ...rows].join("\n");
+}
+
 function ChartEditor({
   object,
   onChange,
@@ -67,6 +108,29 @@ function ChartEditor({
   onChange: (chart: NonNullable<ChartObject["chart"]>) => void;
 }) {
   const chart = object.chart;
+  const data = chartDataOf(object);
+  const primaryValues = data.datasets[0]?.values ?? [];
+
+  const updateRow = (rowIndex: number, nextLabel: string, nextValue: number) => {
+    const nextLabels = data.labels.map((l, i) => (i === rowIndex ? nextLabel : l));
+    const nextDatasets = (
+      data.datasets.length > 0
+        ? data.datasets
+        : [{ label: "Value", values: data.labels.map(() => 0) }]
+    ).map((ds, dsIndex) =>
+      dsIndex === 0
+        ? {
+            ...ds,
+            values: nextLabels.map((_, i) => (i === rowIndex ? nextValue : (ds.values[i] ?? 0))),
+          }
+        : ds,
+    );
+    onChange({
+      ...(chart ?? { chartType: "bar" }),
+      csv: serializeChartCsv(nextLabels, nextDatasets),
+    });
+  };
+
   return (
     <>
       <label className="field">
@@ -85,6 +149,47 @@ function ChartEditor({
           <option value="pie">Pie</option>
         </select>
       </label>
+      {data.labels.length > 0 && (
+        <>
+          <div className="sub-title">Rows</div>
+          {data.labels.map((label, i) => {
+            const val = primaryValues[i] ?? 0;
+            return (
+              <div key={`${object.id}-row-${i}`} className="field-row">
+                <label className="field">
+                  <span>Label</span>
+                  <input
+                    type="text"
+                    key={`${object.id}-label-${i}-${label}`}
+                    defaultValue={label}
+                    onBlur={(e) => {
+                      const trimmed = e.target.value.trim();
+                      if (trimmed !== label) {
+                        updateRow(i, trimmed || label, val);
+                      }
+                    }}
+                  />
+                </label>
+                <label className="field">
+                  <span>Value</span>
+                  <input
+                    type="number"
+                    key={`${object.id}-value-${i}-${val}`}
+                    defaultValue={val}
+                    onBlur={(e) => {
+                      const parsed = Number(e.target.value);
+                      const nextVal = Number.isFinite(parsed) ? parsed : 0;
+                      if (nextVal !== val) {
+                        updateRow(i, label, nextVal);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+            );
+          })}
+        </>
+      )}
       <label className="field">
         <span>Paste data table</span>
         <textarea
@@ -132,8 +237,11 @@ export function PropsPanel({
   const setScenePresets = useStudioStore((s) => s.setScenePresets);
   const setObjectDrawOn = useStudioStore((s) => s.setObjectDrawOn);
   const setSceneWhiteboard = useStudioStore((s) => s.setSceneWhiteboard);
+  const setSceneCamera = useStudioStore((s) => s.setSceneCamera);
+  const setSceneDepthScaling = useStudioStore((s) => s.setSceneDepthScaling);
   const removeObject = useStudioStore((s) => s.removeObject);
   const setCharAnimation = useStudioStore((s) => s.setCharAnimation);
+  const setAnimalExpression = useStudioStore((s) => s.setAnimalExpression);
   const setCharFacing = useStudioStore((s) => s.setCharFacing);
   const applyInteraction = useStudioStore((s) => s.applyInteraction);
   const setCharColors = useStudioStore((s) => s.setCharColors);
@@ -206,6 +314,161 @@ export function PropsPanel({
             </>
           )}
         </div>
+        <div className="panel props-panel">
+          <div className="panel-title">Camera</div>
+          {(() => {
+            const sceneId = scene!.id;
+            const cam = (scene as { camera?: SceneCamera }).camera ?? { preset: "none" as CameraPreset };
+            const start = cam.startFrame ?? NEUTRAL_CAMERA_FRAME;
+            const end = cam.endFrame ?? NEUTRAL_CAMERA_FRAME;
+            return (
+              <>
+                <label className="field">
+                  <span>Movement</span>
+                  <select
+                    aria-label="Camera preset"
+                    value={cam.preset}
+                    onChange={(e) => {
+                      const preset = e.target.value as CameraPreset;
+                      if (preset === "none") {
+                        setSceneCamera(sceneId, undefined);
+                      } else if (preset === "custom") {
+                        setSceneCamera(sceneId, {
+                          preset: "custom",
+                          startFrame: cam.startFrame ?? { ...NEUTRAL_CAMERA_FRAME },
+                          endFrame: cam.endFrame ?? { x: 0, y: 0, zoom: 1.2 },
+                        });
+                      } else {
+                        setSceneCamera(sceneId, { preset });
+                      }
+                    }}
+                  >
+                    {(Object.keys(CAMERA_PRESET_LABELS) as CameraPreset[]).map((p) => (
+                      <option key={p} value={p}>
+                        {CAMERA_PRESET_LABELS[p]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {cam.preset === "custom" && (
+                  <>
+                    <div className="panel-subtitle">Start frame</div>
+                    <div className="field-row">
+                      <label className="field">
+                        <span>X</span>
+                        <input
+                          type="number"
+                          aria-label="Camera start X"
+                          value={start.x}
+                          onChange={(e) =>
+                            setSceneCamera(sceneId, {
+                              ...cam,
+                              startFrame: { ...start, x: Number(e.target.value) || 0 },
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Y</span>
+                        <input
+                          type="number"
+                          aria-label="Camera start Y"
+                          value={start.y}
+                          onChange={(e) =>
+                            setSceneCamera(sceneId, {
+                              ...cam,
+                              startFrame: { ...start, y: Number(e.target.value) || 0 },
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Zoom</span>
+                        <input
+                          type="number"
+                          step={0.05}
+                          min={0.25}
+                          max={4}
+                          aria-label="Camera start zoom"
+                          value={start.zoom}
+                          onChange={(e) =>
+                            setSceneCamera(sceneId, {
+                              ...cam,
+                              startFrame: { ...start, zoom: Number(e.target.value) || 1 },
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                    <div className="panel-subtitle">End frame</div>
+                    <div className="field-row">
+                      <label className="field">
+                        <span>X</span>
+                        <input
+                          type="number"
+                          aria-label="Camera end X"
+                          value={end.x}
+                          onChange={(e) =>
+                            setSceneCamera(sceneId, {
+                              ...cam,
+                              endFrame: { ...end, x: Number(e.target.value) || 0 },
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Y</span>
+                        <input
+                          type="number"
+                          aria-label="Camera end Y"
+                          value={end.y}
+                          onChange={(e) =>
+                            setSceneCamera(sceneId, {
+                              ...cam,
+                              endFrame: { ...end, y: Number(e.target.value) || 0 },
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Zoom</span>
+                        <input
+                          type="number"
+                          step={0.05}
+                          min={0.25}
+                          max={4}
+                          aria-label="Camera end zoom"
+                          value={end.zoom}
+                          onChange={(e) =>
+                            setSceneCamera(sceneId, {
+                              ...cam,
+                              endFrame: { ...end, zoom: Number(e.target.value) || 1 },
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                  </>
+                )}
+              </>
+            );
+          })()}
+        </div>
+        <div className="panel props-panel">
+          <div className="panel-title">Staging</div>
+          <label className="field-check">
+            <input
+              type="checkbox"
+              aria-label="Depth scaling"
+              checked={Boolean((scene as { depthScaling?: boolean }).depthScaling)}
+              onChange={(e) => setSceneDepthScaling(scene!.id, e.target.checked)}
+            />
+            <span>Depth scaling</span>
+          </label>
+          <p className="muted">
+            Scales characters and objects by vertical position on the background plane.
+          </p>
+        </div>
       </>
     );
   }
@@ -214,6 +477,12 @@ export function PropsPanel({
   const isChar = obj.type === "character";
   const char = isChar ? (obj as CharacterObject) : null;
   const colors = char?.colors ?? {};
+  const peepDef = peepDefOfObject(obj);
+
+  const updatePeep = (next: PeepDef) => {
+    const updated = withPeepDef(obj, next);
+    updateObject(obj.id, { extensions: updated.extensions } as never);
+  };
 
   const setPos = (patch: { x?: number; y?: number; w?: number; h?: number }) =>
     updateObject(obj.id, { position: { ...pos, ...patch } } as never);
@@ -259,7 +528,131 @@ export function PropsPanel({
         />
       )}
 
-      {char && (
+      <ObjectMotionEditor
+        obj={obj}
+        pathEdit={pathEdit}
+        setPathEdit={setPathEdit}
+        onChange={(motion) => {
+          const updated = withObjectMotion(obj, motion);
+          updateObject(obj.id, {
+            extensions: (updated as { extensions?: Record<string, unknown> }).extensions,
+          } as never);
+        }}
+      />
+
+      {peepDef && (
+        <div className="peep-props" style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <span style={{ fontWeight: 600, fontSize: 12 }}>Open Peep</span>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => updatePeep(randomizePeepDef(peepDef))}
+            >
+              Randomize
+            </button>
+          </div>
+          <label className="field">
+            <span>Pose</span>
+            <select
+              value={peepDef.pose}
+              onChange={(e) => updatePeep({ ...peepDef, pose: e.target.value })}
+            >
+              <optgroup label="Standing">
+                {PEEP_CATALOG.standingPoses.map((id) => (
+                  <option key={id} value={id}>{peepAtomLabel(id)}</option>
+                ))}
+              </optgroup>
+              <optgroup label="Sitting">
+                {PEEP_CATALOG.sittingPoses.map((id) => (
+                  <option key={id} value={id}>{peepAtomLabel(id)}</option>
+                ))}
+              </optgroup>
+            </select>
+          </label>
+          <label className="field">
+            <span>Head</span>
+            <select
+              value={peepDef.head}
+              onChange={(e) => updatePeep({ ...peepDef, head: e.target.value })}
+            >
+              {PEEP_CATALOG.heads.map((id) => (
+                <option key={id} value={id}>{peepAtomLabel(id)}</option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Face</span>
+            <select
+              value={peepDef.face}
+              onChange={(e) => updatePeep({ ...peepDef, face: e.target.value })}
+            >
+              {PEEP_CATALOG.faces.map((id) => (
+                <option key={id} value={id}>{peepAtomLabel(id)}</option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Facial Hair</span>
+            <select
+              value={peepDef.facialHair}
+              onChange={(e) => updatePeep({ ...peepDef, facialHair: e.target.value })}
+            >
+              {PEEP_CATALOG.facialHair.map((id) => (
+                <option key={id} value={id}>{peepAtomLabel(id)}</option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Accessory</span>
+            <select
+              value={peepDef.accessory}
+              onChange={(e) => updatePeep({ ...peepDef, accessory: e.target.value })}
+            >
+              {PEEP_CATALOG.accessories.map((id) => (
+                <option key={id} value={id}>{peepAtomLabel(id)}</option>
+              ))}
+            </select>
+          </label>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+            <label className="field">
+              <span>Skin</span>
+              <input
+                type="color"
+                value={peepDef.colors.skin}
+                onChange={(e) =>
+                  updatePeep({ ...peepDef, colors: { ...peepDef.colors, skin: e.target.value } })
+                }
+              />
+            </label>
+            <label className="field">
+              <span>Clothing</span>
+              <input
+                type="color"
+                value={peepDef.colors.clothing}
+                onChange={(e) =>
+                  updatePeep({ ...peepDef, colors: { ...peepDef.colors, clothing: e.target.value } })
+                }
+              />
+            </label>
+            <label className="field">
+              <span>Ink</span>
+              <input
+                type="color"
+                value={peepDef.colors.ink}
+                onChange={(e) =>
+                  updatePeep({ ...peepDef, colors: { ...peepDef.colors, ink: e.target.value } })
+                }
+              />
+            </label>
+          </div>
+        </div>
+      )}
+
+      {char && (() => {
+        const bodyPlan = bodyPlanOfObject(char);
+        const isQuadruped = bodyPlan === "quadruped";
+        return (
         <>
           <label className="field">
             <span>Animation</span>
@@ -269,25 +662,49 @@ export function PropsPanel({
                 setCharAnimation(obj.id, e.target.value as CharacterAnimationName)
               }
             >
-              {isInteractionRoleAction(char.characterAnimation) && (
+              {!isQuadruped && isInteractionRoleAction(char.characterAnimation) && (
                 <option value={char.characterAnimation} disabled>
                   {ACTION_CATALOGUE.find((e) => e.name === char.characterAnimation)?.label ??
                     char.characterAnimation}{" "}
                   (two characters)
                 </option>
               )}
-              {CHARACTER_ANIMATION_GROUPS.map((g) => (
-                <optgroup key={g.id} label={g.label}>
-                  {CHARACTER_ANIMATIONS.filter((a) => a.group === g.id).map((a) => (
-                    <option key={a.name} value={a.name} title={a.hint}>
-                      {a.label}
-                      {a.loops ? " (loops)" : ""}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
+              {groupedActionCatalogue(bodyPlan)
+                .filter((g) => g.group !== "two-characters")
+                .map((g) => (
+                  <optgroup key={g.group} label={g.label}>
+                    {g.entries.map((a) => (
+                      <option key={a.name} value={a.name} title={a.hint}>
+                        {a.label}
+                        {a.loops ? " (loops)" : ""}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
             </select>
           </label>
+          {isQuadruped && (
+            <>
+              <label className="field">
+                <span>Expression</span>
+                <select
+                  value={animalExpressionOfObject(char)}
+                  onChange={(e) =>
+                    setAnimalExpression(obj.id, e.target.value as AnimalExpressionName)
+                  }
+                >
+                  {ANIMAL_EXPRESSION_NAMES.map((expr) => (
+                    <option key={expr} value={expr}>
+                      {expr.charAt(0).toUpperCase() + expr.slice(1)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="muted small">
+                Animal characters express dialogue with ear, tail, and eye acting (no lip sync).
+              </p>
+            </>
+          )}
           <div className="field">
             <span>Facing</span>
             <div className="seg">
@@ -303,8 +720,8 @@ export function PropsPanel({
               ))}
             </div>
           </div>
-          {(scene?.objects ?? []).some(
-            (o) => o.type === "character" && o.id !== obj.id,
+          {!isQuadruped && (scene?.objects ?? []).some(
+            (o) => o.type === "character" && o.id !== obj.id && bodyPlanOfObject(o) === "humanoid",
           ) && (
             <div className="field">
               <span>Two characters</span>
@@ -327,25 +744,27 @@ export function PropsPanel({
               </p>
             </div>
           )}
-          <div className="field-row">
-            {(
-              [
-                ["Skin", "skin", "#f1c27d"],
-                ["Hair", "hair", "#3b2a20"],
-                ["Shirt", "shirt", "#2b6cb0"],
-                ["Pants", "pants", "#2d3748"],
-              ] as const
-            ).map(([label, key, fallback]) => (
-              <label key={key} className="color-field">
-                <span>{label}</span>
-                <input
-                  type="color"
-                  value={/^#[0-9a-fA-F]{6}$/.test(colors[key] ?? "") ? (colors[key] as string) : fallback}
-                  onChange={(e) => setCharColors(obj.id, { [key]: e.target.value })}
-                />
-              </label>
-            ))}
-          </div>
+          {!isQuadruped && (
+            <div className="field-row">
+              {(
+                [
+                  ["Skin", "skin", "#f1c27d"],
+                  ["Hair", "hair", "#3b2a20"],
+                  ["Shirt", "shirt", "#2b6cb0"],
+                  ["Pants", "pants", "#2d3748"],
+                ] as const
+              ).map(([label, key, fallback]) => (
+                <label key={key} className="color-field">
+                  <span>{label}</span>
+                  <input
+                    type="color"
+                    value={/^#[0-9a-fA-F]{6}$/.test(colors[key] ?? "") ? (colors[key] as string) : fallback}
+                    onChange={(e) => setCharColors(obj.id, { [key]: e.target.value })}
+                  />
+                </label>
+              ))}
+            </div>
+          )}
 
           <div className="sub-title">Movement path</div>
           <button
@@ -399,18 +818,122 @@ export function PropsPanel({
             + Add line
           </button>
         </>
-      )}
+        );
+      })()}
 
       {obj.type === "text" && (
-        <label className="field">
-          <span>Content</span>
-          <textarea
-            rows={4}
-            defaultValue={(obj as { content?: string }).content ?? ""}
-            key={obj.id}
-            onBlur={(e) => updateObject(obj.id, { content: e.target.value } as never)}
-          />
-        </label>
+        <>
+          <label className="field">
+            <span>Content</span>
+            <textarea
+              rows={4}
+              defaultValue={(obj as { content?: string }).content ?? ""}
+              key={obj.id}
+              onBlur={(e) => updateObject(obj.id, { content: e.target.value } as never)}
+            />
+          </label>
+          <div className="panel-subtitle">Brand styling</div>
+          <label className="field">
+            <span>Style preset</span>
+            <select
+              aria-label="Text brand preset"
+              value={String((obj as { style?: { brandPreset?: string } }).style?.brandPreset ?? "body")}
+              onChange={(e) => {
+                const preset = e.target.value;
+                const presets: Record<string, { fontSize: number; fontWeight: string; color: string }> = {
+                  heading: { fontSize: 48, fontWeight: "700", color: "#111827" },
+                  subheading: { fontSize: 32, fontWeight: "600", color: "#1f2937" },
+                  body: { fontSize: 22, fontWeight: "400", color: "#111827" },
+                  caption: { fontSize: 16, fontWeight: "400", color: "#4b5563" },
+                  callout: { fontSize: 28, fontWeight: "700", color: "#2563eb" },
+                };
+                const chosen = presets[preset] ?? presets.body;
+                const curStyle = (obj as { style?: Record<string, unknown> }).style ?? {};
+                updateObject(obj.id, {
+                  style: { ...curStyle, ...chosen, brandPreset: preset },
+                } as never);
+              }}
+            >
+              <option value="heading">Heading</option>
+              <option value="subheading">Subheading</option>
+              <option value="body">Body</option>
+              <option value="caption">Caption</option>
+              <option value="callout">Callout</option>
+            </select>
+          </label>
+          <div className="field-row">
+            <label className="field">
+              <span>Size</span>
+              <input
+                type="number"
+                min={10}
+                max={160}
+                aria-label="Text font size"
+                value={Number((obj as { style?: { fontSize?: number } }).style?.fontSize ?? 22)}
+                onChange={(e) => {
+                  const curStyle = (obj as { style?: Record<string, unknown> }).style ?? {};
+                  updateObject(obj.id, {
+                    style: { ...curStyle, fontSize: Number(e.target.value) || 22 },
+                  } as never);
+                }}
+              />
+            </label>
+            <label className="field">
+              <span>Color</span>
+              <input
+                type="color"
+                aria-label="Text color"
+                value={
+                  /^#[0-9a-fA-F]{6}$/.test(String((obj as { style?: { color?: string } }).style?.color ?? ""))
+                    ? String((obj as { style?: { color?: string } }).style?.color)
+                    : "#111827"
+                }
+                onChange={(e) => {
+                  const curStyle = (obj as { style?: Record<string, unknown> }).style ?? {};
+                  updateObject(obj.id, {
+                    style: { ...curStyle, color: e.target.value },
+                  } as never);
+                }}
+              />
+            </label>
+          </div>
+          <div className="field-row">
+            <label className="field">
+              <span>Weight</span>
+              <select
+                aria-label="Text font weight"
+                value={String((obj as { style?: { fontWeight?: string } }).style?.fontWeight ?? "400")}
+                onChange={(e) => {
+                  const curStyle = (obj as { style?: Record<string, unknown> }).style ?? {};
+                  updateObject(obj.id, {
+                    style: { ...curStyle, fontWeight: e.target.value },
+                  } as never);
+                }}
+              >
+                <option value="400">Regular</option>
+                <option value="600">Semibold</option>
+                <option value="700">Bold</option>
+              </select>
+            </label>
+            <label className="field">
+              <span>Align</span>
+              <select
+                aria-label="Text alignment"
+                value={String((obj as { style?: { textAlign?: string } }).style?.textAlign ?? "left")}
+                onChange={(e) => {
+                  const curStyle = (obj as { style?: Record<string, unknown> }).style ?? {};
+                  updateObject(obj.id, {
+                    style: { ...curStyle, textAlign: e.target.value },
+                  } as never);
+                }}
+              >
+                <option value="left">Left</option>
+                <option value="center">Center</option>
+                <option value="right">Right</option>
+              </select>
+            </label>
+          </div>
+        </>
       )}
 
       {obj.type === "shape" && (
@@ -1206,3 +1729,295 @@ function KineticTextSection({
     </>
   );
 }
+
+function ObjectMotionEditor({
+  obj,
+  pathEdit,
+  setPathEdit,
+  onChange,
+}: {
+  obj: CourseObject;
+  pathEdit: boolean;
+  setPathEdit: (v: boolean) => void;
+  onChange: (motion: ObjectMotion | undefined) => void;
+}) {
+  const motion = objectMotionFor(obj);
+  const pos = obj.position ?? {};
+  const baseX = pos.x ?? 0;
+  const baseY = pos.y ?? 0;
+  const durationMs = Math.max(500, ((obj.timing?.duration ?? 3) * 1000));
+
+  const trackFor = (prop: "x" | "y" | "scale" | "opacity") =>
+    motion?.tracks?.find((t) => t.property === prop);
+
+  const xTrack = trackFor("x");
+  const yTrack = trackFor("y");
+  const scaleTrack = trackFor("scale");
+  const opacityTrack = trackFor("opacity");
+
+  const currentEasing =
+    (typeof xTrack?.keyframes[1]?.easing === "string" ? xTrack.keyframes[1].easing : undefined) ??
+    (typeof scaleTrack?.keyframes[1]?.easing === "string" ? scaleTrack.keyframes[1].easing : undefined) ??
+    (typeof opacityTrack?.keyframes[1]?.easing === "string" ? opacityTrack.keyframes[1].easing : undefined) ??
+    "ease-in-out";
+
+  const setTrackRange = (
+    prop: "x" | "y" | "scale" | "opacity",
+    startVal: number,
+    endVal: number,
+  ) => {
+    const nextTracks = upsertStartEndTrack(
+      motion?.tracks,
+      prop,
+      0,
+      startVal,
+      durationMs,
+      endVal,
+      currentEasing as (typeof MOTION_EASINGS)[number],
+    );
+    onChange({ ...motion, tracks: nextTracks });
+  };
+
+  const setEasing = (easing: (typeof MOTION_EASINGS)[number]) => {
+    const nextTracks = (motion?.tracks ?? []).map((t) => ({
+      ...t,
+      keyframes: t.keyframes.map((k) => ({ ...k, easing })),
+    }));
+    const nextPath = motion?.path
+      ? {
+          ...motion.path,
+          waypoints: motion.path.waypoints.map((w) => ({ ...w, easing })),
+        }
+      : undefined;
+    onChange({ ...motion, tracks: nextTracks, path: nextPath });
+  };
+
+  const waypoints = motion?.path?.waypoints ?? [];
+
+  return (
+    <>
+      <div className="sub-title">Motion</div>
+      <label className="field">
+        <span>Easing</span>
+        <select
+          aria-label="Motion easing"
+          value={currentEasing}
+          onChange={(e) => setEasing(e.target.value as (typeof MOTION_EASINGS)[number])}
+        >
+          {MOTION_EASINGS.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="field-row">
+        <label className="field-inline">
+          X
+          <input
+            type="number"
+            aria-label="Motion start X"
+            defaultValue={xTrack?.keyframes[0]?.value ?? baseX}
+            key={`mx0-${obj.id}-${xTrack?.keyframes[0]?.value ?? baseX}`}
+            onBlur={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) setTrackRange("x", v, xTrack?.keyframes[1]?.value ?? baseX);
+            }}
+          />
+          →
+          <input
+            type="number"
+            aria-label="Motion end X"
+            defaultValue={xTrack?.keyframes[1]?.value ?? baseX}
+            key={`mx1-${obj.id}-${xTrack?.keyframes[1]?.value ?? baseX}`}
+            onBlur={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) setTrackRange("x", xTrack?.keyframes[0]?.value ?? baseX, v);
+            }}
+          />
+        </label>
+      </div>
+      <div className="field-row">
+        <label className="field-inline">
+          Y
+          <input
+            type="number"
+            aria-label="Motion start Y"
+            defaultValue={yTrack?.keyframes[0]?.value ?? baseY}
+            key={`my0-${obj.id}-${yTrack?.keyframes[0]?.value ?? baseY}`}
+            onBlur={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) setTrackRange("y", v, yTrack?.keyframes[1]?.value ?? baseY);
+            }}
+          />
+          →
+          <input
+            type="number"
+            aria-label="Motion end Y"
+            defaultValue={yTrack?.keyframes[1]?.value ?? baseY}
+            key={`my1-${obj.id}-${yTrack?.keyframes[1]?.value ?? baseY}`}
+            onBlur={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) setTrackRange("y", yTrack?.keyframes[0]?.value ?? baseY, v);
+            }}
+          />
+        </label>
+      </div>
+      <div className="field-row">
+        <label className="field-inline">
+          Scale
+          <input
+            type="number"
+            step={0.1}
+            min={0.1}
+            aria-label="Motion start scale"
+            defaultValue={scaleTrack?.keyframes[0]?.value ?? 1}
+            key={`ms0-${obj.id}-${scaleTrack?.keyframes[0]?.value ?? 1}`}
+            onBlur={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) setTrackRange("scale", v, scaleTrack?.keyframes[1]?.value ?? 1);
+            }}
+          />
+          →
+          <input
+            type="number"
+            step={0.1}
+            min={0.1}
+            aria-label="Motion end scale"
+            defaultValue={scaleTrack?.keyframes[1]?.value ?? 1}
+            key={`ms1-${obj.id}-${scaleTrack?.keyframes[1]?.value ?? 1}`}
+            onBlur={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) setTrackRange("scale", scaleTrack?.keyframes[0]?.value ?? 1, v);
+            }}
+          />
+        </label>
+      </div>
+      <div className="field-row">
+        <label className="field-inline">
+          Opacity
+          <input
+            type="number"
+            step={0.1}
+            min={0}
+            max={1}
+            aria-label="Motion start opacity"
+            defaultValue={opacityTrack?.keyframes[0]?.value ?? 1}
+            key={`mo0-${obj.id}-${opacityTrack?.keyframes[0]?.value ?? 1}`}
+            onBlur={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) setTrackRange("opacity", v, opacityTrack?.keyframes[1]?.value ?? 1);
+            }}
+          />
+          →
+          <input
+            type="number"
+            step={0.1}
+            min={0}
+            max={1}
+            aria-label="Motion end opacity"
+            defaultValue={opacityTrack?.keyframes[1]?.value ?? 1}
+            key={`mo1-${obj.id}-${opacityTrack?.keyframes[1]?.value ?? 1}`}
+            onBlur={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) setTrackRange("opacity", opacityTrack?.keyframes[0]?.value ?? 1, v);
+            }}
+          />
+        </label>
+      </div>
+      {obj.type !== "character" && (
+        <>
+          <button
+            type="button"
+            className={pathEdit ? "active" : ""}
+            onClick={() => setPathEdit(!pathEdit)}
+          >
+            {pathEdit ? "📍 Path mode: ON — click stage" : "📍 Edit path on stage"}
+          </button>
+          {waypoints.length > 0 && (
+            <label className="chk">
+              <input
+                type="checkbox"
+                checked={motion?.path?.smooth ?? true}
+                onChange={(e) =>
+                  onChange({
+                    ...motion,
+                    path: { smooth: e.target.checked, waypoints },
+                  })
+                }
+              />
+              Smooth path
+            </label>
+          )}
+          {waypoints.map((w, i) => (
+            <div key={i} className="wp-row">
+              <span className="wp-num">{i + 1}</span>
+              <label>
+                X
+                <input
+                  type="number"
+                  defaultValue={w.x}
+                  key={`owx${i}${w.x}`}
+                  onBlur={(e) => {
+                    const v = parseFloat(e.target.value);
+                    if (Number.isNaN(v)) return;
+                    const next = waypoints.map((wp, idx) => (idx === i ? { ...wp, x: v } : wp));
+                    onChange({ ...motion, path: { smooth: motion?.path?.smooth ?? true, waypoints: next } });
+                  }}
+                />
+              </label>
+              <label>
+                Y
+                <input
+                  type="number"
+                  defaultValue={w.y}
+                  key={`owy${i}${w.y}`}
+                  onBlur={(e) => {
+                    const v = parseFloat(e.target.value);
+                    if (Number.isNaN(v)) return;
+                    const next = waypoints.map((wp, idx) => (idx === i ? { ...wp, y: v } : wp));
+                    onChange({ ...motion, path: { smooth: motion?.path?.smooth ?? true, waypoints: next } });
+                  }}
+                />
+              </label>
+              <label>
+                T
+                <input
+                  type="number"
+                  defaultValue={w.atMs}
+                  min={0}
+                  key={`owt${i}${w.atMs}`}
+                  onBlur={(e) => {
+                    const v = parseFloat(e.target.value);
+                    if (Number.isNaN(v)) return;
+                    const next = waypoints.map((wp, idx) => (idx === i ? { ...wp, atMs: v } : wp));
+                    onChange({ ...motion, path: { smooth: motion?.path?.smooth ?? true, waypoints: next } });
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                aria-label="Remove waypoint"
+                onClick={() => {
+                  const next = waypoints.filter((_, idx) => idx !== i);
+                  onChange({
+                    ...motion,
+                    path: next.length > 0 ? { smooth: motion?.path?.smooth ?? true, waypoints: next } : undefined,
+                  });
+                }}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+        </>
+      )}
+      {motion && (
+        <button type="button" onClick={() => onChange(undefined)}>
+          Clear motion
+        </button>
+      )}
+    </>
+  );
+}
+

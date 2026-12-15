@@ -46,6 +46,7 @@ export function TopBar() {
   const undo = useStudioStore((s) => s.undo);
   const redo = useStudioStore((s) => s.redo);
   const selectScene = useStudioStore((s) => s.selectScene);
+  const storageWarning = useStudioStore((s) => s.storageWarning);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -365,7 +366,10 @@ export function TopBar() {
         <button
           type="button"
           onClick={() => {
-            if (window.confirm("Start a new project? Unsaved work is kept in autosave.")) {
+            const prompt = storageWarning
+              ? "Start a new project? Browser storage is full, so your current changes are not safely saved and will be lost."
+              : "Start a new project? Unsaved work is kept in autosave.";
+            if (window.confirm(prompt)) {
               newProject();
             }
           }}
@@ -420,6 +424,7 @@ export function TopBar() {
             aria-labelledby="export-title"
           >
             <div className="panel-title" id="export-title">Export project</div>
+            <div className="export-dialog-body">
             <label className="field">
               Preset
               <select
@@ -557,7 +562,8 @@ export function TopBar() {
               </div>
             )}
             {status && <div className="export-status" role="status">{status}</div>}
-            <div className="export-actions">
+            </div>
+            <div className="export-actions export-footer">
               <button type="button" onClick={() => setDialogOpen(false)} disabled={busy}>
                 Close
               </button>

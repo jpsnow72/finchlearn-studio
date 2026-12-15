@@ -5,6 +5,11 @@
  * characters cannot drift between preview and render.
  */
 import { ACTIONS, sampleAction, type ActionName } from "./actions.js";
+import {
+  resolveCharacterDefWithPalette,
+  type BrandPaletteColors,
+  type CharacterPaletteReference,
+} from "./colorZones.js";
 import { STYLE_FAMILIES, type CharacterDef } from "./defs.js";
 import {
   BROW_PATHS,
@@ -24,6 +29,10 @@ export interface RiggedCharacterProps {
   mouthOverride?: MouthShapeId;
   tMs?: number;
   style?: React.CSSProperties;
+  /** Optional palette reference resolved at render time (#37). */
+  paletteRef?: CharacterPaletteReference;
+  /** Live palette colours for resolving paletteRef (#37). */
+  palette?: BrandPaletteColors;
 }
 
 const t = (tr: BoneTransform, x = 0, y = 0): string =>
@@ -76,13 +85,16 @@ function HairFront({ def }: { def: CharacterDef }) {
 }
 
 export function RiggedCharacter({
-  def,
+  def: rawDef,
   action = "idle",
   expression = "neutral",
   mouthOverride,
   tMs = 0,
   style,
+  paletteRef,
+  palette,
 }: RiggedCharacterProps) {
+  const def = resolveCharacterDefWithPalette(rawDef, paletteRef, palette);
   const family = STYLE_FAMILIES[def.family];
   const pose = sampleAction(ACTIONS[action] ?? ACTIONS.idle, tMs);
   const face = EXPRESSIONS[expression] ?? EXPRESSIONS.neutral;

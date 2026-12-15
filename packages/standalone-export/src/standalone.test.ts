@@ -3,6 +3,7 @@ import {
   buildPptx,
   buildScenePngZip,
   buildScormPackage,
+  buildXapiPackage,
   buildZip,
   crc32,
   dimensionsForAspect,
@@ -12,6 +13,8 @@ import {
   scenePngEntryName,
   scormManifest,
   slideSizeEmu,
+  xapiActivityId,
+  xapiManifest,
   type StandaloneProjectInput,
   type StandaloneVideoInput,
 } from "./index.js";
@@ -232,6 +235,54 @@ describe.each(["1.2", "2004"] as const)("scorm %s", (version) => {
     const input = videoProject();
     expect(buildScormPackage(input, version)).toEqual(buildScormPackage(input, version));
     expect(() => buildScormPackage({ ...input, videoBytes: new Uint8Array(0) }, version)).toThrow(/video is missing/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// xAPI (Tin Can)
+// ---------------------------------------------------------------------------
+
+describe("xapi", () => {
+  it("builds a package with tincan.xml, launch page, video, and poster", () => {
+    const input = videoProject();
+    const entries = readZip(buildXapiPackage(input));
+    const names = entries.map((e) => e.name);
+    expect(names).toContain("tincan.xml");
+    expect(names).toContain("index.html");
+    expect(names).toContain("media/video.mp4");
+    expect(names).toContain("media/scene-01-intro-goals.png");
+    const video = entries.find((e) => e.name === "media/video.mp4")!;
+    expect(video.data).toEqual(input.videoBytes);
+  });
+
+  it("tincan.xml is well-formed XML carrying the activity id and launch href", () => {
+    const input = videoProject();
+    const manifest = xapiManifest(input);
+    expectWellFormedXml(manifest);
+    const activityId = xapiActivityId(input);
+    expect(manifest).toContain(`id="${activityId}"`);
+    expect(manifest).toContain("<launch lang=\"en-US\">index.html</launch>");
+    expect(manifest).toContain("Onboarding &lt;Basics&gt;");
+  });
+
+  it("player implements Tin Can launch params and xAPI video-profile verbs", () => {
+    const entries = readZip(buildXapiPackage(videoProject()));
+    const player = decode(entries.find((e) => e.name === "index.html")!.data);
+    expect(player).toContain('params.get("endpoint")');
+    expect(player).toContain('params.get("actor")');
+    expect(player).toContain('params.get("registration")');
+    expect(player).toContain("http://adlnet.gov/expapi/verbs/initialized");
+    expect(player).toContain("https://w3id.org/xapi/video/verbs/played");
+    expect(player).toContain("https://w3id.org/xapi/video/verbs/paused");
+    expect(player).toContain("http://adlnet.gov/expapi/verbs/completed");
+    expect(player).toContain("0.95");
+  });
+
+  it("is deterministic and fails clearly without a video", () => {
+    const input = videoProject();
+    expect(xapiActivityId(input)).toBe(xapiActivityId(input));
+    expect(buildXapiPackage(input)).toEqual(buildXapiPackage(input));
+    expect(() => buildXapiPackage({ ...input, videoBytes: new Uint8Array(0) })).toThrow(/video is missing/);
   });
 });
 

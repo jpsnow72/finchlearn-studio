@@ -7,10 +7,16 @@
 import { sampleTrack, type KeyframeTrack } from "@finch-studio/motion";
 import {
   completePose,
+  type BodyPlan,
   type BoneId,
   type BoneTransform,
   type Pose,
 } from "./skeleton.js";
+import {
+  groupedQuadrupedActionCatalogue,
+  type QuadrupedActionCatalogueEntry,
+  type QuadrupedActionGroupId,
+} from "./quadrupedActions.js";
 
 export type ActionName =
   | "idle"
@@ -436,8 +442,35 @@ export const ACTION_CATALOGUE: ActionCatalogueEntry[] = ACTION_NAMES.map((name) 
   loops: ACTIONS[name].loop,
 }));
 
-/** Catalogue entries grouped in picker order. */
-export function groupedActionCatalogue(): { group: ActionGroupId; label: string; entries: ActionCatalogueEntry[] }[] {
+/** Catalogue entries grouped in picker order, filtered by bodyPlan (#360). */
+export function groupedActionCatalogue(): {
+  group: ActionGroupId;
+  label: string;
+  entries: ActionCatalogueEntry[];
+}[];
+export function groupedActionCatalogue(bodyPlan: "humanoid"): {
+  group: ActionGroupId;
+  label: string;
+  entries: ActionCatalogueEntry[];
+}[];
+export function groupedActionCatalogue(bodyPlan: "quadruped"): {
+  group: QuadrupedActionGroupId;
+  label: string;
+  entries: QuadrupedActionCatalogueEntry[];
+}[];
+export function groupedActionCatalogue(bodyPlan?: BodyPlan): {
+  group: ActionGroupId | QuadrupedActionGroupId;
+  label: string;
+  entries: (ActionCatalogueEntry | QuadrupedActionCatalogueEntry)[];
+}[];
+export function groupedActionCatalogue(bodyPlan: BodyPlan = "humanoid"): {
+  group: ActionGroupId | QuadrupedActionGroupId;
+  label: string;
+  entries: (ActionCatalogueEntry | QuadrupedActionCatalogueEntry)[];
+}[] {
+  if (bodyPlan === "quadruped") {
+    return groupedQuadrupedActionCatalogue();
+  }
   return ACTION_GROUP_ORDER.map((group) => ({
     group,
     label: ACTION_GROUP_LABELS[group],

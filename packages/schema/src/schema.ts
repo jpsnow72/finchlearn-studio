@@ -8,6 +8,7 @@
  */
 
 import type { AnimationPreset } from "@finch-studio/core";
+import type { SceneCamera } from "./camera.js";
 import {
   FOOTAGE_MAX_SPEED,
   FOOTAGE_MIN_SPEED,
@@ -355,6 +356,8 @@ export interface CharacterElement extends ElementBase {
   kind: "character";
   /** Character id in the rigged character system (design gated, issue #16). */
   characterRef: string;
+  /** Body plan discriminator (Studio #360). Absent defaults to "humanoid". */
+  bodyPlan?: "humanoid" | "quadruped";
   action?: string;
   expression?: string;
   dialogueLineId?: string;
@@ -435,6 +438,10 @@ export interface StudioScene {
   background?: AssetRef | { color: string };
   /** Whiteboard presentation style for this scene (issue #52). */
   whiteboard?: WhiteboardSceneStyle;
+  /** Per-scene camera movement: pan/zoom preset or custom start/end frame (issue #23). */
+  camera?: SceneCamera;
+  /** Depth scaling across the background plane as objects/characters move vertically (issue #40). */
+  depthScaling?: boolean;
   elements: SceneElement[];
   dialogue: DialogueLine[];
   markers?: CueMarker[];

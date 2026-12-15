@@ -126,7 +126,7 @@ input[type="range"] { accent-color: var(--accent); }
 /* Top bar */
 .topbar {
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  padding: 10px 16px;
+  padding: 12px 16px;
   background: var(--bg2);
   border-bottom: 1px solid var(--line);
 }
@@ -153,8 +153,16 @@ input[type="range"] { accent-color: var(--accent); }
 }
 .export-dialog {
   width: min(440px, 100%);
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  display: flex; flex-direction: column;
   background: var(--bg2); border: 1px solid var(--line);
   border-radius: var(--radius); padding: 16px;
+}
+.export-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 .export-dialog select { width: 100%; }
 .export-progress { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; }
@@ -164,7 +172,8 @@ input[type="range"] { accent-color: var(--accent); }
 .preflight-scene { margin-top: 8px; }
 .preflight-scene-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 13px; }
 .preflight-list { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
-.export-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.export-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.export-footer { flex-shrink: 0; border-top: 1px solid var(--line); padding-top: 12px; }
 
 /* Main layout */
 .studio-main {
@@ -265,7 +274,10 @@ input[type="range"] { accent-color: var(--accent); }
 .scene-name > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scene-name-input { width: 100%; padding: 2px 4px; }
 .scene-meta { font-size: 12px; color: var(--muted); }
-.scene-actions { display: flex; gap: 4px; padding: 0 8px 8px; }
+/* Scene action target spacing (#506): 8px gap keeps adjacent 36x36
+   reorder/duplicate/delete buttons on the 4px spacing scale and clear
+   of the spacing.tight (<8px) interactive target threshold. */
+.scene-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 8px 8px; }
 /* Scene action targets (#516, SC 2.5.8): the icon-only reorder,
    duplicate, and delete actions get at least 24x24 CSS px hit bounds;
    the strip layout allows 36px, so that is the floor here, with the
@@ -278,7 +290,13 @@ input[type="range"] { accent-color: var(--accent); }
 /* Props */
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; font-size: 13px; }
 .field-row { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
-.pos-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 8px; }
+/* Position/size grid (#120): minmax(0, 1fr) and min-width: 0 keep the
+   four X/Y/W/H number fields inside the 290px .studio-right column
+   instead of expanding to intrinsic input widths (~783px) and clipping
+   Y, W, and H past the right panel edge. */
+.pos-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+.pos-grid .field { min-width: 0; }
+.pos-grid input { width: 100%; min-width: 0; }
 .seg { display: flex; gap: 4px; }
 .seg button.active { background: var(--accent2); border-color: var(--accent2); color: #fff; }
 .color-field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
@@ -324,7 +342,7 @@ input[type="range"] { accent-color: var(--accent); }
 .timeline {
   width: 100%; max-width: 1280px;
   background: var(--bg2); border: 1px solid var(--line);
-  border-radius: var(--radius); padding: 10px 12px;
+  border-radius: var(--radius); padding: 12px;
 }
 .timeline-scenes { display: flex; gap: 4px; margin-bottom: 8px; overflow-x: auto; }
 .tl-scene {
@@ -347,8 +365,11 @@ input[type="range"] { accent-color: var(--accent); }
 }
 .tl-scene.active { background: var(--accent2); border-color: var(--accent2); color: #fff; }
 .timeline-toolbar { display: flex; flex-direction: column; gap: 8px; }
-.timeline-controls { display: flex; align-items: center; gap: 10px; }
-.timeline-controls input[type="range"] { flex: 1; }
+/* Wrap timeline transport controls (#120): just above the 1180px tablet
+   breakpoint the centre column narrows enough that the playhead field
+   overflowed into .studio-right and overlapped inspector effect cards. */
+.timeline-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.timeline-controls input[type="range"] { flex: 1 1 120px; min-width: 0; }
 .timeline-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .timeline-tools button, .timeline-lane-select, .timeline-zoom { font-size: 12px; }
 .timeline-lane-select, .timeline-zoom { display: flex; align-items: center; gap: 6px; }
@@ -399,7 +420,7 @@ input[type="range"] { accent-color: var(--accent); }
 .timeline-playhead-field input, .clip-boundary-field input { width: 76px; }
 .tl-scene:focus-visible, .scene-actions button:focus-visible, .timeline-clip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .timeline-marker-chip { position: absolute; top: 6px; z-index: 1; transform: translateX(-50%); max-width: 110px; min-height: 24px; overflow: hidden; padding: 2px 7px; border-color: var(--accent2); border-radius: 20px; background: var(--bg3); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-.cue-points { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
+.cue-points { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
 .cue-points-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cue-points-title { font-size: 12px; font-weight: 600; }
 .cue-type-select { display: flex; align-items: center; gap: 6px; font-size: 12px; }
@@ -496,7 +517,42 @@ body:has(.shell) { background: var(--studio-stage); }
 .shell-cta { padding: 12px 20px; border-radius: 8px; border: 1px solid var(--studio-primary); background: var(--studio-primary); color: var(--studio-on-primary); font-size: 15px; font-weight: 600; cursor: pointer; }
 .shell-cta.secondary { background: var(--studio-pill); color: var(--studio-pill-text); border-color: var(--studio-pill-line); }
 .shell-lane { margin-top: 36px; }
+.shell-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.shell-header h1 { margin: 0 0 4px; }
+.shell-account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.shell-signout {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg2);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
 .shell-lane h2 { font-size: 20px; margin: 0 0 12px; }
+.shell-lane-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.shell-lane-head h2 { margin: 0; }
+.shell-badge-soon {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
 .shell-cards { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x proximity; }
 /* Card text contrast (issues #159/#170/#177, updated #530): the card
    is now a frosted glass panel (#14171d), so card text binds to the
@@ -612,6 +668,9 @@ body:has(.shell) { background: var(--studio-stage); }
 .caption-cue-timing input { width: 100%; }
 .char-family { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 8px 0 4px; }
 .coachbar { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: var(--bg2); border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
+.storage-warning { padding: 8px 12px; background: var(--nle-ripple-bg); color: var(--nle-ripple-text); border-bottom: 1px solid var(--nle-ripple); font-size: 13px; }
+.storage-alert { margin: 8px 0 0; padding: 8px; border-radius: 6px; background: var(--nle-ripple-bg); color: var(--nle-ripple-text); border: 1px solid var(--nle-ripple); font-size: 12px; }
+.storage-alert-tag { display: inline-block; padding: 2px 6px; border-radius: 4px; background: var(--nle-ripple-bg); color: var(--nle-ripple-text); border: 1px solid var(--nle-ripple); font-size: 11px; }
 .narration-lines { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .narration-lines li { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; }
 /* #241: narration text wraps inside its row instead of clamping on one

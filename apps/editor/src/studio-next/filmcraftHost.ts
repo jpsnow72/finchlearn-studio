@@ -43,13 +43,13 @@ export const FILMCRAFT_HOST_ORIGIN_ALLOWLIST: readonly string[] = [
   "https://devstudio.finchlearn.com",
 ];
 
-/** Default location of the hosted FilmCraft WASM build. The build is
+/** Default location of the hosted FinchVideo WASM build. The build is
  * served from its own origin so the document can run cross-origin
  * isolated (COOP/COEP); the path is build config, not a secret. */
 export const DEFAULT_FILMCRAFT_FRAME_BASE =
   ((import.meta as unknown as { env?: Record<string, string | undefined> }).env
     ?.VITE_FILMCRAFT_FRAME_URL as string | undefined) ??
-  "https://filmcraft.finchlearn.com/";
+  "https://finchvideo.finchlearn.com/";
 
 /** Parse a bare http(s) origin, rejecting paths, userinfo and other
  * schemes exactly like the fork origin module does. */

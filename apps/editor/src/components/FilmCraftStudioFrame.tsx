@@ -12,6 +12,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MediaAsset } from "@finch-studio/media";
+import type { VideoProject } from "@finch-studio/core";
+import { buildFinishPayload, deliverFinish, type EmbedContext } from "../embed";
 import { FinchMediaSourceRail } from "./FinchMediaSourceRail";
 import {
   CraftHostIframeViewport,
@@ -20,7 +22,13 @@ import {
 import { InspectorPanel, PreviewStage, TimelineArea } from "./NlePanels";
 import { SimpleAdvancedModeSwitch } from "./SimpleAdvancedModeSwitch";
 import { FilmCraftAdvancedEditor } from "./FilmCraftAdvancedEditor";
+import { RecordPanel } from "./RecordPanel";
+import { FilmCraftTourOverlay } from "../studio-next/tour/FilmCraftTourOverlay";
+import { startTour } from "../studio-next/tour/controller";
+import { StudioNextCustomRiggingPanel } from "./StudioNextCustomRiggingPanel";
 import type { DemoManipulationOverlay } from "./FilmCraftAdvancedTimeline";
+import { isCustomRiggingEnabled } from "../studio-next/customRigging";
+import type { StudioNextFlagOverrides } from "../studio-next/featureFlags";
 import {
   DEFAULT_FILMCRAFT_FRAME_BASE,
   type FilmCraftBridge,
@@ -61,6 +69,10 @@ import {
   writeDualArtifacts,
   type DualArtifactWriter,
 } from "../studio-next/dualArtifacts";
+import {
+  buildFilmCraftStandalonePackage,
+  type StandaloneExportFormat,
+} from "../studio-next/standaloneExport";
 
 export interface FilmCraftStudioFrameProps {
   /** Shared library index client (server-true list and upload). */
@@ -76,6 +88,8 @@ export interface FilmCraftStudioFrameProps {
   initialMode?: "simple" | "advanced";
   /** Optional pre-seeded shared NLE state. */
   initialState?: NleState;
+  /** Optional existing course video/media asset to seed Simple mode (#567). */
+  initialAsset?: MediaAsset | null;
   /** Explicit theme override (defaults to dark, or ?theme=light). */
   theme?: "dark" | "light";
   /** Optional timeline manipulation showcase overlay for visual verification. */
@@ -83,6 +97,16 @@ export interface FilmCraftStudioFrameProps {
   /** Fired when an export lands in the shared library, so the host
    * can refresh its library views without a reload. */
   onExported?: ((assetId: string) => void) | undefined;
+  /** Admin switch: filmcraft-recording (default on). */
+  recordingEnabled?: boolean;
+  /** Signed embed context from FinchLearn (issue #542). */
+  embedContext?: EmbedContext | null;
+  /** Admin switch: filmcraft-embed (default on). */
+  embedEnabled?: boolean;
+  /** Admin switch: filmcraft-standalone-export (default on, issue #537). */
+  standaloneExportEnabled?: boolean;
+  /** Admin feature-flag overrides for studio-next parity features. */
+  featureFlags?: StudioNextFlagOverrides;
 }
 
 let exportSeq = 0;
@@ -115,9 +139,15 @@ export function FilmCraftStudioFrame({
   hostOrigin,
   initialMode,
   initialState,
+  initialAsset = null,
   theme,
   demoOverlay,
   onExported,
+  recordingEnabled = true,
+  embedContext = null,
+  embedEnabled = true,
+  standaloneExportEnabled = true,
+  featureFlags,
 }: FilmCraftStudioFrameProps) {
   const params = readSearchParams();
   const demoParam = params?.get("demo");
@@ -167,12 +197,35 @@ export function FilmCraftStudioFrame({
     if (isDemoAdvanced || isDemoResting || isDemoSimpleEntry) {
       return createNleHistory(createDemoAdvancedState());
     }
-    return createNleHistory({
+    const paramAssetId = params?.get("assetId");
+    const paramAssetUrl = params?.get("assetUrl");
+    const seededAsset: MediaAsset | null =
+      initialAsset ??
+      (paramAssetId && paramAssetUrl
+        ? {
+            id: paramAssetId,
+            name: params?.get("assetName") || "Course video",
+            kind:
+              params?.get("assetKind") === "audio"
+                ? "audio"
+                : params?.get("assetKind") === "image"
+                  ? "image"
+                  : "video",
+            remoteUrl: paramAssetUrl,
+            source: "user",
+            tags: [],
+            durationMs: 10_000,
+          }
+        : null);
+    const baseState: NleState = {
       ...emptyNleState(),
       captions: [
         { id: "cue-1", startMs: 0, endMs: 2500, text: "Welcome to the lesson." },
       ],
-    });
+    };
+    return createNleHistory(
+      seededAsset ? addClip(baseState, clipFromAsset(seededAsset, 0)) : baseState,
+    );
   });
 
   const nle = history.present;
@@ -189,6 +242,35 @@ export function FilmCraftStudioFrame({
   const [playing, setPlaying] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [note, setNote] = useState("");
+  const [showRecord, setShowRecord] = useState(false);
+  const [showStandaloneExport, setShowStandaloneExport] = useState(false);
+  const [showCustomRigging, setShowCustomRigging] = useState(false);
+  const customRiggingEnabled = isCustomRiggingEnabled(featureFlags);
+
+  const exportStandalone = useCallback(
+    (format: StandaloneExportFormat) => {
+      if (!standaloneExportEnabled) return;
+      try {
+        const result = buildFilmCraftStandalonePackage(format, { nle });
+        if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+          const blob = new Blob([result.bytes.slice().buffer], { type: result.mimeType });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = result.fileName;
+          a.click();
+          URL.revokeObjectURL(url);
+        }
+        setNote(`Standalone package ready: ${result.fileName}`);
+        setShowStandaloneExport(false);
+      } catch (err) {
+        setNote(
+          `Standalone export failed: ${err instanceof Error ? err.message : "try again."}`,
+        );
+      }
+    },
+    [nle, standaloneExportEnabled],
+  );
   const bridgeRef = useRef<FilmCraftBridge | null>(null);
   const resolvedHostOrigin =
     hostOrigin ?? (typeof window !== "undefined" ? window.location.origin : "");
@@ -291,6 +373,27 @@ export function FilmCraftStudioFrame({
     }
   }, [artifactWriter, nle, onExported, ownerId]);
 
+  const saveAndReturn = useCallback(() => {
+    if (!embedEnabled || !embedContext) return;
+    const minimalProject = {
+      id: embedContext.projectId ?? "studio-next",
+      name: nle.projectName || "FinchVideo",
+      scenes: [],
+      width: 1280,
+      height: 720,
+      fps: 30,
+      background: "#000000",
+    } as unknown as VideoProject;
+    const payload = buildFinishPayload({
+      context: embedContext,
+      project: minimalProject,
+      renderState: "rendering",
+      render: null,
+    });
+    deliverFinish(payload, embedContext);
+    setNote("Saved and returned to course.");
+  }, [embedEnabled, embedContext, nle.projectName]);
+
   const handleModeChange = useCallback((nextMode: "simple" | "advanced") => {
     setMode(nextMode);
     bridgeRef.current?.setMode(nextMode);
@@ -362,11 +465,119 @@ export function FilmCraftStudioFrame({
           forceTooltip={isDemoSimpleEntry}
         />
         <div className="filmcraft-frame-head-right">
+          {recordingEnabled && (
+            <button
+              type="button"
+              data-testid="filmcraft-record-btn"
+              onClick={() => setShowRecord((v) => !v)}
+            >
+              {showRecord ? "Close Record" : "Record"}
+            </button>
+          )}
           <button type="button" onClick={() => void exportToLibrary()}>
             Export to library
           </button>
+          {customRiggingEnabled && (
+            <button
+              type="button"
+              data-testid="filmcraft-custom-rigging-btn"
+              onClick={() => setShowCustomRigging((v) => !v)}
+            >
+              {showCustomRigging ? "Close Custom Rig" : "Custom Rig"}
+            </button>
+          )}
+          {standaloneExportEnabled && (
+            <button
+              type="button"
+              data-testid="filmcraft-standalone-export-btn"
+              onClick={() => setShowStandaloneExport((v) => !v)}
+            >
+              {showStandaloneExport ? "Close Standalone" : "Standalone Export"}
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid="filmcraft-tour-replay-btn"
+            aria-label="Workspace tour"
+            onClick={(event) => startTour(event.currentTarget)}
+          >
+            Tour
+          </button>
+          {embedEnabled && embedContext && (
+            <button
+              type="button"
+              data-testid="filmcraft-save-and-return-btn"
+              onClick={saveAndReturn}
+            >
+              Save and Return
+            </button>
+          )}
         </div>
       </header>
+      {customRiggingEnabled && showCustomRigging && (
+        <section
+          className="filmcraft-record-drawer"
+          data-testid="filmcraft-custom-rigging-drawer"
+          aria-label="Custom character rigging"
+        >
+          <StudioNextCustomRiggingPanel
+            onClose={() => setShowCustomRigging(false)}
+          />
+        </section>
+      )}
+      {standaloneExportEnabled && showStandaloneExport && (
+        <section
+          className="filmcraft-record-drawer"
+          data-testid="filmcraft-standalone-export-drawer"
+          aria-label="Standalone export packages"
+        >
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+            <span>Standalone package:</span>
+            <button
+              type="button"
+              data-testid="filmcraft-export-scorm-12"
+              onClick={() => exportStandalone("scorm-1.2")}
+            >
+              SCORM 1.2
+            </button>
+            <button
+              type="button"
+              data-testid="filmcraft-export-scorm-2004"
+              onClick={() => exportStandalone("scorm-2004")}
+            >
+              SCORM 2004
+            </button>
+            <button
+              type="button"
+              data-testid="filmcraft-export-pptx"
+              onClick={() => exportStandalone("pptx")}
+            >
+              PowerPoint (.pptx)
+            </button>
+            <button
+              type="button"
+              data-testid="filmcraft-export-png-zip"
+              onClick={() => exportStandalone("png-zip")}
+            >
+              PNG Scenes (.zip)
+            </button>
+          </div>
+        </section>
+      )}
+      {recordingEnabled && showRecord && (
+        <section
+          className="filmcraft-record-drawer"
+          data-testid="filmcraft-record-drawer"
+          aria-label="Screen and webcam recording"
+        >
+          <RecordPanel
+            onAssetRecorded={(asset) => {
+              insertAsset(asset);
+              setShowRecord(false);
+            }}
+          />
+        </section>
+      )}
       <div className="filmcraft-frame-main">
         <FinchMediaSourceRail
           items={libraryItems}
@@ -439,6 +650,7 @@ export function FilmCraftStudioFrame({
         onSeek={(ms) => updateEphemeralNle((current) => ({ ...current, playheadMs: ms }))}
       />
       <div aria-live="polite">{note && <p className="muted">{note}</p>}</div>
+      <FilmCraftTourOverlay />
     </main>
   );
 }

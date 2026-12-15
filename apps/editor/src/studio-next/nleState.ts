@@ -13,6 +13,7 @@
  * tests pin. Pure data and math; no React, no DOM.
  */
 import type { MediaAsset } from "@finch-studio/media";
+import type { PoseKeyframe, RiggedCharacterClipPayload } from "./customRigging";
 
 export type NleTrackId = "v3" | "v2" | "v1" | "a1" | "a2" | "cc1";
 
@@ -50,7 +51,7 @@ export interface NleClip {
   assetId: string;
   name: string;
   trackId: NleTrackId;
-  kind: "video" | "audio" | "image" | "nested";
+  kind: "video" | "audio" | "image" | "nested" | "rigged-character";
   /** Timeline placement. */
   startMs: number;
   durationMs: number;
@@ -74,6 +75,10 @@ export interface NleClip {
   nestedSequenceId?: string;
   /** Optional audio metadata subtitle (e.g. loudness readout). */
   audioNote?: string;
+  /** Optional rigged character payload (issue #532). */
+  riggedCharacter?: RiggedCharacterClipPayload;
+  /** Optional pose keyframes for rigged character clips (issue #532). */
+  poseKeyframes?: PoseKeyframe[];
 }
 
 export interface CaptionCue {

@@ -1,0 +1,1341 @@
+{
+  "pack": "Open Peeps full-body atoms (issue #578)",
+  "library": "Open Peeps",
+  "author": "Pablo Stanley",
+  "license": "CC0-1.0",
+  "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "source": "https://www.openpeeps.com/",
+  "delivery": "Gumroad Flat Assets (Separate Atoms)",
+  "evidenceFile": "LICENSE-EVIDENCE.md",
+  "licenseNote": "Every SVG atom in this pack is from Pablo Stanley's Open Peeps library (Gumroad Flat Assets, Multicolor delivery, 2026-12-12) and is dedicated to the public domain under CC0 1.0.",
+  "items": [
+    {
+      "id": "accessories/*-none",
+      "file": "accessories/*-none.svg",
+      "category": "accessories",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "accessories/eyepatch",
+      "file": "accessories/eyepatch.svg",
+      "category": "accessories",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "accessories/glasses-2",
+      "file": "accessories/glasses-2.svg",
+      "category": "accessories",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "accessories/glasses-3",
+      "file": "accessories/glasses-3.svg",
+      "category": "accessories",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "accessories/glasses-4",
+      "file": "accessories/glasses-4.svg",
+      "category": "accessories",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "accessories/glasses-5",
+      "file": "accessories/glasses-5.svg",
+      "category": "accessories",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "accessories/glasses",
+      "file": "accessories/glasses.svg",
+      "category": "accessories",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "accessories/sunglasses-2",
+      "file": "accessories/sunglasses-2.svg",
+      "category": "accessories",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "accessories/sunglasses",
+      "file": "accessories/sunglasses.svg",
+      "category": "accessories",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/blazer-black-tee",
+      "file": "body/blazer-black-tee.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/button-shirt-1",
+      "file": "body/button-shirt-1.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/button-shirt-2",
+      "file": "body/button-shirt-2.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/coffee",
+      "file": "body/coffee.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/device",
+      "file": "body/device.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/dress",
+      "file": "body/dress.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/explaining",
+      "file": "body/explaining.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/fur-jacket",
+      "file": "body/fur-jacket.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/gaming",
+      "file": "body/gaming.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/gym-shirt",
+      "file": "body/gym-shirt.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/hoodie",
+      "file": "body/hoodie.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/killer",
+      "file": "body/killer.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/macbook",
+      "file": "body/macbook.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/paper",
+      "file": "body/paper.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/pointing-up",
+      "file": "body/pointing-up.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/polka-dot-jacket",
+      "file": "body/polka-dot-jacket.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/polo-and-sweater",
+      "file": "body/polo-and-sweater.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/shirt-and-coat",
+      "file": "body/shirt-and-coat.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/sporty-tee",
+      "file": "body/sporty-tee.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/striped-pocket-tee",
+      "file": "body/striped-pocket-tee.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/striped-tee",
+      "file": "body/striped-tee.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/sweater-dots",
+      "file": "body/sweater-dots.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/sweater",
+      "file": "body/sweater.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/tee-1",
+      "file": "body/tee-1.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/tee-2",
+      "file": "body/tee-2.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/tee-arms-crossed",
+      "file": "body/tee-arms-crossed.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/tee-selena",
+      "file": "body/tee-selena.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/thunder-t-shirt",
+      "file": "body/thunder-t-shirt.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/turtleneck",
+      "file": "body/turtleneck.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "body/whatever",
+      "file": "body/whatever.svg",
+      "category": "body",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/angry-with-fang",
+      "file": "face/angry-with-fang.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/awe",
+      "file": "face/awe.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/blank",
+      "file": "face/blank.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/calm",
+      "file": "face/calm.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/cheeky",
+      "file": "face/cheeky.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/concerned-fear",
+      "file": "face/concerned-fear.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/concerned",
+      "file": "face/concerned.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/contempt",
+      "file": "face/contempt.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/cute",
+      "file": "face/cute.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/cyclops",
+      "file": "face/cyclops.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/driven",
+      "file": "face/driven.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/eating-happy",
+      "file": "face/eating-happy.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/explaining",
+      "file": "face/explaining.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/eyes-closed",
+      "file": "face/eyes-closed.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/fear",
+      "file": "face/fear.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/hectic",
+      "file": "face/hectic.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/loving-grin-1",
+      "file": "face/loving-grin-1.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/loving-grin-2",
+      "file": "face/loving-grin-2.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/monster",
+      "file": "face/monster.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/old",
+      "file": "face/old.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/rage",
+      "file": "face/rage.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/serious",
+      "file": "face/serious.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/smile-big",
+      "file": "face/smile-big.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/smile-lol",
+      "file": "face/smile-lol.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/smile-teeth-gap",
+      "file": "face/smile-teeth-gap.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/smile",
+      "file": "face/smile.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/solemn",
+      "file": "face/solemn.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/suspicious",
+      "file": "face/suspicious.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/tired",
+      "file": "face/tired.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "face/very-angry",
+      "file": "face/very-angry.svg",
+      "category": "face",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "facial-hair/*-none",
+      "file": "facial-hair/*-none.svg",
+      "category": "facial-hair",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "facial-hair/chin",
+      "file": "facial-hair/chin.svg",
+      "category": "facial-hair",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "facial-hair/full-2",
+      "file": "facial-hair/full-2.svg",
+      "category": "facial-hair",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "facial-hair/full-3",
+      "file": "facial-hair/full-3.svg",
+      "category": "facial-hair",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "facial-hair/full-4",
+      "file": "facial-hair/full-4.svg",
+      "category": "facial-hair",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "facial-hair/full",
+      "file": "facial-hair/full.svg",
+      "category": "facial-hair",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "facial-hair/goatee-1",
+      "file": "facial-hair/goatee-1.svg",
+      "category": "facial-hair",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "facial-hair/goatee-2",
+      "file": "facial-hair/goatee-2.svg",
+      "category": "facial-hair",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "facial-hair/moustache-1",
+      "file": "facial-hair/moustache-1.svg",
+      "category": "facial-hair",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "facial-hair/moustache-2",
+      "file": "facial-hair/moustache-2.svg",
+      "category": "facial-hair",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "facial-hair/moustache-3",
+      "file": "facial-hair/moustache-3.svg",
+      "category": "facial-hair",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "facial-hair/moustache-4",
+      "file": "facial-hair/moustache-4.svg",
+      "category": "facial-hair",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "facial-hair/moustache-5",
+      "file": "facial-hair/moustache-5.svg",
+      "category": "facial-hair",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "facial-hair/moustache-6",
+      "file": "facial-hair/moustache-6.svg",
+      "category": "facial-hair",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "facial-hair/moustache-7",
+      "file": "facial-hair/moustache-7.svg",
+      "category": "facial-hair",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "facial-hair/moustache-8",
+      "file": "facial-hair/moustache-8.svg",
+      "category": "facial-hair",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "facial-hair/moustache-9",
+      "file": "facial-hair/moustache-9.svg",
+      "category": "facial-hair",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/afro",
+      "file": "head/afro.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/bangs-2",
+      "file": "head/bangs-2.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/bangs",
+      "file": "head/bangs.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/bantu-knots",
+      "file": "head/bantu-knots.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/bear",
+      "file": "head/bear.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/bun-2",
+      "file": "head/bun-2.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/bun",
+      "file": "head/bun.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/buns",
+      "file": "head/buns.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/cornrows-2",
+      "file": "head/cornrows-2.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/cornrows",
+      "file": "head/cornrows.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/flat-top-long",
+      "file": "head/flat-top-long.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/flat-top",
+      "file": "head/flat-top.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/gray-bun",
+      "file": "head/gray-bun.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/gray-medium",
+      "file": "head/gray-medium.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/gray-short",
+      "file": "head/gray-short.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/hat-beanie",
+      "file": "head/hat-beanie.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/hat-hip",
+      "file": "head/hat-hip.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/hijab",
+      "file": "head/hijab.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/long-afro",
+      "file": "head/long-afro.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/long-bangs",
+      "file": "head/long-bangs.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/long-curly",
+      "file": "head/long-curly.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/long",
+      "file": "head/long.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/medium-1",
+      "file": "head/medium-1.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/medium-2",
+      "file": "head/medium-2.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/medium-3",
+      "file": "head/medium-3.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/medium-bangs-2",
+      "file": "head/medium-bangs-2.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/medium-bangs-3",
+      "file": "head/medium-bangs-3.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/medium-bangs",
+      "file": "head/medium-bangs.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/medium-straight",
+      "file": "head/medium-straight.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/mohawk-2",
+      "file": "head/mohawk-2.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/mohawk",
+      "file": "head/mohawk.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/no-hair-1",
+      "file": "head/no-hair-1.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/no-hair-2",
+      "file": "head/no-hair-2.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/no-hair-3",
+      "file": "head/no-hair-3.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/pomp",
+      "file": "head/pomp.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/shaved-1",
+      "file": "head/shaved-1.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/shaved-2",
+      "file": "head/shaved-2.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/shaved-3",
+      "file": "head/shaved-3.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/short-1",
+      "file": "head/short-1.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/short-2",
+      "file": "head/short-2.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/short-3",
+      "file": "head/short-3.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/short-4",
+      "file": "head/short-4.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/short-5",
+      "file": "head/short-5.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/turban",
+      "file": "head/turban.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/twists-2",
+      "file": "head/twists-2.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "head/twists",
+      "file": "head/twists.svg",
+      "category": "head",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/sitting/bike",
+      "file": "pose/sitting/bike.svg",
+      "category": "pose/sitting",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/sitting/closed-legs-1",
+      "file": "pose/sitting/closed-legs-1.svg",
+      "category": "pose/sitting",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/sitting/closed-legs-2",
+      "file": "pose/sitting/closed-legs-2.svg",
+      "category": "pose/sitting",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/sitting/crossed-legs",
+      "file": "pose/sitting/crossed-legs.svg",
+      "category": "pose/sitting",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/sitting/hands-back-1",
+      "file": "pose/sitting/hands-back-1.svg",
+      "category": "pose/sitting",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/sitting/hands-back-2",
+      "file": "pose/sitting/hands-back-2.svg",
+      "category": "pose/sitting",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/sitting/mid-1",
+      "file": "pose/sitting/mid-1.svg",
+      "category": "pose/sitting",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/sitting/mid-2",
+      "file": "pose/sitting/mid-2.svg",
+      "category": "pose/sitting",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/sitting/one-leg-up-1",
+      "file": "pose/sitting/one-leg-up-1.svg",
+      "category": "pose/sitting",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/sitting/one-leg-up-2",
+      "file": "pose/sitting/one-leg-up-2.svg",
+      "category": "pose/sitting",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/sitting/wheelchair",
+      "file": "pose/sitting/wheelchair.svg",
+      "category": "pose/sitting",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/blazer-1",
+      "file": "pose/standing/blazer-1.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/blazer-2",
+      "file": "pose/standing/blazer-2.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/blazer-3",
+      "file": "pose/standing/blazer-3.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/blazer-4",
+      "file": "pose/standing/blazer-4.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/crossed-arms-1",
+      "file": "pose/standing/crossed-arms-1.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/crossed-arms-2",
+      "file": "pose/standing/crossed-arms-2.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/easing-1",
+      "file": "pose/standing/easing-1.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/easing-2",
+      "file": "pose/standing/easing-2.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/pointing-finger-1",
+      "file": "pose/standing/pointing-finger-1.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/pointing-finger-2",
+      "file": "pose/standing/pointing-finger-2.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/polka-dots",
+      "file": "pose/standing/polka-dots.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/resting-1",
+      "file": "pose/standing/resting-1.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/resting-2",
+      "file": "pose/standing/resting-2.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/robot-dance-1",
+      "file": "pose/standing/robot-dance-1.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/robot-dance-2",
+      "file": "pose/standing/robot-dance-2.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/robot-dance-3",
+      "file": "pose/standing/robot-dance-3.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/shirt-1",
+      "file": "pose/standing/shirt-1.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/shirt-2",
+      "file": "pose/standing/shirt-2.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/shirt-3",
+      "file": "pose/standing/shirt-3.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/shirt-4",
+      "file": "pose/standing/shirt-4.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/walking-1",
+      "file": "pose/standing/walking-1.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/walking-2",
+      "file": "pose/standing/walking-2.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    },
+    {
+      "id": "pose/standing/walking-3",
+      "file": "pose/standing/walking-3.svg",
+      "category": "pose/standing",
+      "license": "CC0-1.0",
+      "source": "https://www.openpeeps.com/",
+      "author": "Pablo Stanley"
+    }
+  ]
+}

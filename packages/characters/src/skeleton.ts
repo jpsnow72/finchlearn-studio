@@ -22,13 +22,17 @@ export type BoneId =
   | "legUpperR"
   | "legLowerR";
 
-export interface Bone {
-  id: BoneId;
-  parent: BoneId | null;
+export type BodyPlan = "humanoid" | "quadruped";
+
+export interface SkeletonBone<T extends string = BoneId> {
+  id: T;
+  parent: T | null;
   /** Rest pose joint position in character space. */
   x: number;
   y: number;
 }
+
+export type Bone = SkeletonBone<BoneId>;
 
 export const BONES: Bone[] = [
   { id: "root", parent: null, x: 100, y: 238 },
@@ -81,9 +85,17 @@ export const IDENTITY_TRANSFORM: BoneTransform = { rotate: 0, dx: 0, dy: 0 };
 
 export type Pose = Partial<Record<BoneId, BoneTransform>>;
 
+/** Fill a partial pose out to every bone in `boneIds` with identity transforms. */
+export function completePoseFor<T extends string>(
+  boneIds: readonly T[],
+  pose: Partial<Record<T, BoneTransform>>,
+): Record<T, BoneTransform> {
+  const out = {} as Record<T, BoneTransform>;
+  for (const id of boneIds) out[id] = pose[id] ?? IDENTITY_TRANSFORM;
+  return out;
+}
+
 /** Fill a partial pose out to every bone with identity transforms. */
 export function completePose(pose: Pose): Record<BoneId, BoneTransform> {
-  const out = {} as Record<BoneId, BoneTransform>;
-  for (const id of BONE_IDS) out[id] = pose[id] ?? IDENTITY_TRANSFORM;
-  return out;
+  return completePoseFor(BONE_IDS, pose);
 }

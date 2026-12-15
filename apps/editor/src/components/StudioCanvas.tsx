@@ -5,6 +5,12 @@
  * Click selects; in path-edit mode, clicks drop waypoints for the selected
  * character (coordinates in scene pixels).
  */
+import {
+  cameraFrameToCssTransform,
+  depthScaleForY,
+  resolveSceneCamera,
+  type SceneCamera,
+} from "@finch-studio/schema";
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import type { CharacterObject } from "@finch-studio/core";
 import {
@@ -35,6 +41,12 @@ import {
   sampleDrawOnForObject,
   whiteboardSurfaceForScene,
 } from "../drawOn";
+import {
+  appendPathWaypoint,
+  objectMotionFor,
+  sampleObjectMotion,
+  withObjectMotion,
+} from "../objectMotion";
 
 /** The 16:9 stage size; other aspects use their own stage frame. */
 export const SCENE_W = 1280;
@@ -120,15 +132,23 @@ export function StudioCanvas({
   }, [stageW]);
 
   const onStageClick = (e: MouseEvent) => {
-    if (!pathEdit) return;
-    const sel = selected as CharacterObject | null;
-    if (!sel || sel.type !== "character") return;
+    if (!pathEdit || !selected) return;
     const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
     const x = Math.round((e.clientX - rect.left) / scale);
     const y = Math.round((e.clientY - rect.top) / scale);
-    const existing = sel.path ?? [];
-    const t = existing.length > 0 ? Math.max(...existing.map((w) => w.t)) + 2000 : 0;
-    addWaypoint(sel.id, { x, y, t });
+    if (selected.type === "character") {
+      const sel = selected as CharacterObject;
+      const existing = sel.path ?? [];
+      const t = existing.length > 0 ? Math.max(...existing.map((w) => w.t)) + 2000 : 0;
+      addWaypoint(sel.id, { x, y, t });
+      return;
+    }
+    const motion = objectMotionFor(selected) ?? {};
+    const nextPath = appendPathWaypoint(motion.path, { x, y });
+    const updated = withObjectMotion(selected, { ...motion, path: nextPath });
+    updateObject(selected.id, {
+      extensions: (updated as { extensions?: Record<string, unknown> }).extensions,
+    } as never);
   };
 
   if (!scene) return <div className="studio-canvas-empty">No scene</div>;
@@ -142,6 +162,16 @@ export function StudioCanvas({
   const animatedStageStyle =
     tMs === null ? stageStyle : mergeAnimatedStyle(stageStyle, timelineStyleFor(scene.animations, tMs));
 
+  const cameraProgress =
+    scene.durationMs > 0 && tMs !== null ? Math.max(0, Math.min(1, tMs / scene.durationMs)) : 0;
+  const cameraFrame = resolveSceneCamera(
+    (scene as { camera?: SceneCamera }).camera,
+    cameraProgress,
+    stageW,
+    stageH,
+  );
+  const cameraTransform = cameraFrameToCssTransform(cameraFrame);
+
   return (
     <div className="studio-canvas-wrap" ref={wrapRef}>
       <div
@@ -153,6 +183,16 @@ export function StudioCanvas({
           style={animatedStageStyle}
           onClick={onStageClick}
         >
+          <div
+            className="studio-stage-camera"
+            style={{
+              width: "100%",
+              height: "100%",
+              position: "relative",
+              transformOrigin: "50% 50%",
+              transform: cameraTransform,
+            }}
+          >
           <SceneTimeContext.Provider value={tMs}>
             {scene.objects
               .filter((o) => {
@@ -193,6 +233,20 @@ export function StudioCanvas({
                   objectStyle,
                   tMs === null ? {} : timelineStyleFor(effAnims, tMs),
                 );
+                const objMotion = tMs === null ? null : sampleObjectMotion(o, tMs);
+                if (objMotion) {
+                  if (objMotion.x !== undefined) style = { ...style, left: objMotion.x };
+                  if (objMotion.y !== undefined) style = { ...style, top: objMotion.y };
+                  if (objMotion.opacity !== undefined) style = { ...style, opacity: objMotion.opacity };
+                  if (objMotion.scale !== undefined) {
+                    style = {
+                      ...style,
+                      transform: style?.transform
+                        ? `${style.transform} scale(${objMotion.scale})`
+                        : `scale(${objMotion.scale})`,
+                    };
+                  }
+                }
                 // Baseline Reveal (issue #112): mask the part of the
                 // object still below its baseline while it rises. A
                 // draw-on wipe below takes precedence when both apply.
@@ -244,14 +298,32 @@ export function StudioCanvas({
                       beginTimelineEdit();
                     }}
                   >
-                    <StudioObjectRenderer
-                      object={o}
-                      drawOn={
-                        drawSample && drawTreatment
-                          ? { sample: drawSample, treatment: drawTreatment }
-                          : undefined
-                      }
-                    />
+                    {(() => {
+                      const depthScale = depthScaleForY(
+                        pos.y ?? 0,
+                        stageH,
+                        (scene as { depthScaling?: boolean }).depthScaling,
+                      );
+                      return (
+                        <div
+                          style={{
+                            width: "100%",
+                            height: "100%",
+                            transform: depthScale !== 1 ? `scale(${depthScale})` : undefined,
+                            transformOrigin: "50% 100%",
+                          }}
+                        >
+                          <StudioObjectRenderer
+                            object={o}
+                            drawOn={
+                              drawSample && drawTreatment
+                                ? { sample: drawSample, treatment: drawTreatment }
+                                : undefined
+                            }
+                          />
+                        </div>
+                      );
+                    })()}
                     {blockOverlay && (
                       <div className="studio-block-reveal" style={blockOverlay} />
                     )}
@@ -271,7 +343,17 @@ export function StudioCanvas({
                   title={`Waypoint ${i + 1} @ ${w.t}ms`}
                 />
               ))}
+            {pathEdit && selected && selected.type !== "character" &&
+              objectMotionFor(selected)?.path?.waypoints.map((w, i) => (
+                <div
+                  key={i}
+                  className="char-path-dot"
+                  style={{ left: w.x, top: w.y }}
+                  title={`Waypoint ${i + 1} @ ${w.atMs}ms`}
+                />
+              ))}
           </SceneTimeContext.Provider>
+          </div>
           {showGuides && (
             <>
               <div

@@ -38,10 +38,12 @@ describe("open mobile drawer targets (#558)", () => {
   });
 });
 
-describe("Add Text rail button (#562)", () => {
-  it("carries the full Add Text name in the rail, not only inside the flyout", () => {
-    expect(APP).toContain('aria-label="Add text to scene"');
-    expect(APP).toContain('<span className="rail-label">Add Text</span>');
+describe("Add Text rail button (#562, #584)", () => {
+  it("computes the Add Text accessible name from its visible content in the rail", () => {
+    expect(APP).toContain(
+      'title="Add text to scene">T<span className="rail-label">Add Text</span></button>',
+    );
+    expect(APP).not.toContain('aria-label="Add text to scene"');
   });
 });
 

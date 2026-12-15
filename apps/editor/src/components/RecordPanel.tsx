@@ -49,11 +49,14 @@ interface Take {
 export function RecordPanel({
   recorderFactory,
   createObjectUrl,
+  onAssetRecorded,
 }: {
   /** Test seam: inject a recorder built on mocked media APIs. */
   recorderFactory?: (onStateChange: (state: RecordingState) => void) => StudioRecorder;
   /** Test seam: jsdom has no URL.createObjectURL. */
   createObjectUrl?: (blob: Blob) => string;
+  /** Optional host override (e.g. studio-next) instead of adding to the Studio scene. */
+  onAssetRecorded?: (asset: MediaAsset) => void;
 } = {}) {
   const addObject = useStudioStore((s) => s.addObject);
   const [mode, setMode] = useState<RecordingMode>("screen");
@@ -81,7 +84,11 @@ export function RecordPanel({
       id: `usr-rec-${Date.now().toString(36)}-${takeCounter.current}`,
       url,
     });
-    addObject(makeStudioVideo(url, asset.name, asset.durationMs));
+    if (onAssetRecorded) {
+      onAssetRecorded(asset);
+    } else {
+      addObject(makeStudioVideo(url, asset.name, asset.durationMs));
+    }
     setTakes((prev) => [{ asset, url }, ...prev]);
     setNote(`Added "${asset.name}" to the scene. Trim it on the timeline like other footage.`);
   };

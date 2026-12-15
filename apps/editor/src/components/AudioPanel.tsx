@@ -15,7 +15,13 @@
  */
 import { useEffect, useState } from "react";
 import type { AudioObject, CourseObject, VideoObject } from "@finch-studio/core";
-import { DEFAULT_SILENCE_OPTIONS } from "@finch-studio/audio";
+import {
+  DEFAULT_SILENCE_OPTIONS,
+  gainToDb,
+  LOUDNESS_LABELS,
+  loudnessStatus,
+  normalizeGain,
+} from "@finch-studio/audio";
 import {
   analyzeClipSilence,
   audioRoleForObject,
@@ -232,6 +238,29 @@ export function AudioPanel({ tMs }: { tMs: number }) {
                 }
               />
             </label>
+            {meta.waveformPeaks && meta.waveformPeaks.length > 0 && (() => {
+              const peak = Math.max(...meta.waveformPeaks);
+              const status = loudnessStatus(peak);
+              return (
+                <div className="audio-kf-row">
+                  <span className="muted">Loudness: {LOUDNESS_LABELS[status]}</span>
+                  {status !== "good" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        addAudioVolumeKeyframe(
+                          clip.id,
+                          0,
+                          Math.max(-60, Math.min(6, Math.round(gainToDb(normalizeGain(peak))))),
+                        )
+                      }
+                    >
+                      Auto level
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
             <div className="audio-kf-row">
               <input
                 type="number"

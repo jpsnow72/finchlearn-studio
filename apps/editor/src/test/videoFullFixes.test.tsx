@@ -168,9 +168,13 @@ describe("editor at a narrow viewport (#558, #562, #563)", () => {
     );
     act(() => toggle?.click());
     const addText = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Add text to scene"]',
+      'button[title="Add text to scene"]',
     );
     expect(addText).not.toBeNull();
+    // Studio #584 (WCAG label-in-name / axe label-content-name-mismatch):
+    // accessible name computes from content and includes "Add Text".
+    expect(addText!.getAttribute("aria-label")).toBeNull();
+    expect(addText!.textContent).toContain("Add Text");
     expect(addText!.closest(".studio-flyout")).toBeNull();
     expect(addText!.closest(".studio-rail")).not.toBeNull();
     const before = useStudioStore.getState().project.scenes[0]?.objects.length ?? 0;

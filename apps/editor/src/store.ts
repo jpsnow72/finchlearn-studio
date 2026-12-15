@@ -5,7 +5,9 @@
  * All project mutations go through the store so scene and timeline edits
  * share one undo history.
  */
+import type { SceneCamera } from "@finch-studio/schema";
 import { create } from "zustand";
+import { defaultPeepDef, withPeepDef, type PeepDef } from "./peeps";
 import type {
   AudioObject,
   CharacterAnimationName,
@@ -69,15 +71,25 @@ import type { VideoObject } from "@finch-studio/core";
 import {
   characterForLegacyId,
   planInteraction,
+  type AnimalExpressionName,
   type CustomCharacterDef,
+  type CustomQuadrupedCharacterDef,
   type InteractionName,
+  type QuadrupedCharacterDef,
 } from "@finch-studio/characters";
 import {
   loadCustomCharacters,
-  saveCustomCharacters,
+  loadCustomCharactersDurable,
+  loadCustomQuadrupeds,
+  saveCustomCharactersDurable,
+  saveCustomQuadrupeds,
   upsertCustomCharacter,
+  upsertCustomQuadruped,
+  withAnimalExpression,
   withCustomCharacterDef,
+  withQuadrupedDef,
 } from "./customCharacters";
+import { durableKvAvailable, idbDelete, idbGet, idbPut } from "./localDb";
 import type { EmbedContext } from "./embed";
 import {
   applyTranscriptSentenceDeletion,
@@ -166,6 +178,49 @@ export function makeStudioCharacter(characterId: CharacterId): CharacterObject {
  */
 export function makeStudioCustomCharacter(def: CustomCharacterDef): CharacterObject {
   return withCustomCharacterDef(makeStudioCharacter("businesswoman"), def);
+}
+
+/**
+ * A placed quadruped character (Studio #360 Phase 1): carries
+ * bodyPlan: "quadruped" and the quadruped def under x-finch-studio so
+ * StudioObjectRenderer, videoExport, and PropsPanel route to the
+ * quadruped figure and quadruped action catalogue.
+ */
+export function makeStudioQuadruped(
+  def: QuadrupedCharacterDef | CustomQuadrupedCharacterDef,
+): CharacterObject {
+  const base: CharacterObject = {
+    id: newObjId("qp"),
+    type: "character",
+    name: def.name,
+    bodyPlan: "quadruped",
+    position: { x: 200 + objCounter * 40, y: 220, w: 160, h: 320 },
+    characterId: "businesswoman",
+    characterAnimation: "idle",
+    facing: "right",
+  };
+  return withQuadrupedDef(base, def);
+}
+
+export function makeStudioPeep(def?: Partial<PeepDef>): CourseObject {
+  const base: PeepDef = {
+    ...defaultPeepDef(),
+    ...def,
+    colors: {
+      ...defaultPeepDef().colors,
+      ...def?.colors,
+    },
+  };
+  return withPeepDef(
+    {
+      id: newObjId("peep"),
+      type: "image",
+      name: "Peep",
+      position: { x: 240 + objCounter * 20, y: 120, w: 180, h: 274 },
+      resource: "",
+    } as CourseObject,
+    base,
+  );
 }
 
 export function makeStudioImage(resource: string, name = "Image"): CourseObject {
@@ -344,6 +399,63 @@ export function makeStudioChart(
 }
 
 const STORAGE_KEY = "ocf.video-studio.project.v1";
+const STORAGE_TS_KEY = "ocf.video-studio.project.v1.ts";
+
+interface DurableProjectRecord {
+  project: VideoProject;
+  updatedAt: number;
+}
+
+const STORAGE_FULL_WARNING =
+  "Not safely saved: browser storage is full. Your latest changes are kept for this session only and may be lost if you close or reload this tab. Download project JSON to back up your work.";
+
+let lastStoreTs = 0;
+function nextStoreTs(): number {
+  const now = Date.now();
+  lastStoreTs = now > lastStoreTs ? now : lastStoreTs + 1;
+  return lastStoreTs;
+}
+
+function readLocalProjectTs(): number {
+  try {
+    const raw = localStorage.getItem(STORAGE_TS_KEY);
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isFinite(parsed) ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+let persistSeq = 0;
+let idbProjectLibrary: LibraryEntry[] | null = null;
+let hydratedStoredProject = false;
+let projectMutatedSinceBoot = false;
+let customCharactersMutatedSinceBoot = false;
+const removedCustomCharacterIds = new Set<string>();
+let hydrateInFlight: Promise<void> | null = null;
+let hydratedOnce = false;
+
+/** True when a stored project exists in localStorage or hydrated from IndexedDB. */
+export function hasStoredProject(): boolean {
+  if (hydratedStoredProject) return true;
+  try {
+    return Boolean(localStorage.getItem(STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+/** Reset durable hydration flags (for unit tests simulating a fresh page boot). */
+export function resetDurableStorageForTest(): void {
+  persistSeq = 0;
+  idbProjectLibrary = null;
+  hydratedStoredProject = false;
+  projectMutatedSinceBoot = false;
+  customCharactersMutatedSinceBoot = false;
+  removedCustomCharacterIds.clear();
+  hydrateInFlight = null;
+  hydratedOnce = false;
+}
 
 function loadStored(): VideoProject | null {
   try {
@@ -375,21 +487,78 @@ function loadStored(): VideoProject | null {
   return null;
 }
 
-function persist(project: VideoProject): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
-  } catch {
-    // storage full / unavailable — non-fatal
+function setStorageWarning(warning: string | null): void {
+  if (useStudioStore.getState().storageWarning !== warning) {
+    useStudioStore.setState({ storageWarning: warning });
   }
-  saveToLibrary(project);
+}
+
+function persist(project: VideoProject): Promise<boolean> {
+  projectMutatedSinceBoot = true;
+  const seq = ++persistSeq;
+  const updatedAt = nextStoreTs();
+  const updatedAtIso = new Date().toISOString();
+  let lsActiveOk = false;
+  let json = "";
+  try {
+    json = JSON.stringify(project);
+    localStorage.setItem(STORAGE_KEY, json);
+    try {
+      localStorage.setItem(STORAGE_TS_KEY, String(updatedAt));
+    } catch {
+      // Metadata timestamp is best-effort; primary write succeeded.
+    }
+    lsActiveOk = true;
+  } catch {
+    // localStorage full or unavailable — IndexedDB write below is the durable path.
+  }
+
+  const libPromise = saveToLibrary(project, updatedAtIso, json);
+
+  if (lsActiveOk) {
+    setStorageWarning(null);
+  } else if (!durableKvAvailable()) {
+    // No IndexedDB available either: surface the failure synchronously so
+    // the editor immediately warns that work is session-only.
+    setStorageWarning(STORAGE_FULL_WARNING);
+  }
+
+  if (!durableKvAvailable()) {
+    return libPromise.then(() => lsActiveOk);
+  }
+
+  return Promise.all([
+    idbPut(STORAGE_KEY, { project, updatedAt } satisfies DurableProjectRecord),
+    libPromise,
+  ]).then(([idbActiveOk]) => {
+    const persisted = lsActiveOk || idbActiveOk;
+    if (!lsActiveOk && idbActiveOk) {
+      hydratedStoredProject = true;
+      // Clear any stale smaller localStorage snapshot so reload hydrates
+      // the authoritative IndexedDB copy and origin quota is freed.
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(STORAGE_TS_KEY);
+      } catch {
+        // ignore
+      }
+    }
+    if (seq === persistSeq) {
+      setStorageWarning(persisted ? null : STORAGE_FULL_WARNING);
+    }
+    return persisted;
+  });
 }
 
 /**
- * Local project library (issue #62): full project JSON for every project
- * touched on this device, so the hub can reopen any of them, not just the
- * current one, and aspect duplicates survive signed out. Best effort:
- * oversized projects (heavy data URLs) stay cloud-only, the registry is
- * capped, and every write is failure-tolerant.
+ * Local project library (issues #62, #373): full project JSON for every
+ * project touched on this device, so the hub can reopen any of them, not
+ * just the current one, and aspect duplicates survive signed out.
+ * IndexedDB stores full projects without the 1.5 MB localStorage ceiling
+ * so projects containing rigged custom characters never lose scenes on
+ * reopen; localStorage holds a best-effort mirror and evicts stale copies
+ * of any project that outgrew localStorage so a stale 1-scene copy can
+ * never shadow the real project.
  */
 const LIBRARY_KEY = "finch-studio.project-library.v1";
 const LIBRARY_CAP = 12;
@@ -400,7 +569,7 @@ export interface LibraryEntry {
   updatedAt: string;
 }
 
-export function readProjectLibrary(): LibraryEntry[] {
+function readLocalStorageLibrary(): LibraryEntry[] {
   try {
     const raw = localStorage.getItem(LIBRARY_KEY);
     if (!raw) return [];
@@ -411,6 +580,33 @@ export function readProjectLibrary(): LibraryEntry[] {
   }
 }
 
+function mergeLibraryEntries(
+  primary: LibraryEntry[],
+  secondary: LibraryEntry[],
+): LibraryEntry[] {
+  const byId = new Map<string, LibraryEntry>();
+  for (const list of [secondary, primary]) {
+    for (const entry of list) {
+      if (!entry?.project?.id) continue;
+      const existing = byId.get(entry.project.id);
+      if (!existing || (entry.updatedAt ?? "") >= (existing.updatedAt ?? "")) {
+        byId.set(entry.project.id, entry);
+      }
+    }
+  }
+  return [...byId.values()]
+    .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))
+    .slice(0, LIBRARY_CAP);
+}
+
+export function readProjectLibrary(): LibraryEntry[] {
+  const lsEntries = readLocalStorageLibrary();
+  if (durableKvAvailable() && idbProjectLibrary !== null) {
+    return mergeLibraryEntries(idbProjectLibrary, lsEntries);
+  }
+  return lsEntries;
+}
+
 export function libraryProject(id: string): VideoProject | null {
   return readProjectLibrary().find((e) => e.project.id === id)?.project ?? null;
 }
@@ -419,32 +615,198 @@ export function libraryProject(id: string): VideoProject | null {
  * goes, and the autosave slot is cleared when it holds that project,
  * so a deleted project does not reappear on the next load. */
 export function removeProjectFromLibrary(id: string): void {
+  const kept = readProjectLibrary().filter((e) => e.project.id !== id);
+  if (durableKvAvailable()) {
+    idbProjectLibrary = kept;
+    void idbPut(LIBRARY_KEY, kept);
+    void idbGet<DurableProjectRecord | VideoProject>(STORAGE_KEY).then((rec) => {
+      const stored =
+        rec && typeof rec === "object" && "project" in rec
+          ? (rec as DurableProjectRecord).project
+          : (rec as VideoProject | undefined);
+      if (stored?.id === id) void idbDelete(STORAGE_KEY);
+    });
+  }
   try {
-    const entries = readProjectLibrary().filter((e) => e.project.id !== id);
-    localStorage.setItem(LIBRARY_KEY, JSON.stringify(entries));
+    const lsKept = readLocalStorageLibrary().filter((e) => e.project.id !== id);
+    localStorage.setItem(LIBRARY_KEY, JSON.stringify(lsKept));
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as { id?: string } | null;
-      if (parsed?.id === id) localStorage.removeItem(STORAGE_KEY);
+      if (parsed?.id === id) {
+        localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(STORAGE_TS_KEY);
+      }
     }
   } catch {
     // storage unavailable: non-fatal, the cloud row delete still runs
   }
 }
 
-function saveToLibrary(project: VideoProject): void {
+function saveToLibrary(
+  project: VideoProject,
+  updatedAt = new Date().toISOString(),
+  preSerialized?: string,
+): Promise<boolean> {
+  const rest = readProjectLibrary().filter((e) => e.project.id !== project.id);
+  const entries = [{ project, updatedAt }, ...rest].slice(0, LIBRARY_CAP);
+  if (durableKvAvailable()) {
+    idbProjectLibrary = entries;
+  }
+
+  let lsOk = false;
   try {
-    const json = JSON.stringify(project);
-    if (json.length > LIBRARY_MAX_BYTES) return;
-    const rest = readProjectLibrary().filter((e) => e.project.id !== project.id);
-    const entries = [
-      { project, updatedAt: new Date().toISOString() },
-      ...rest,
-    ].slice(0, LIBRARY_CAP);
-    localStorage.setItem(LIBRARY_KEY, JSON.stringify(entries));
+    const json = preSerialized || JSON.stringify(project);
+    const lsRest = readLocalStorageLibrary().filter((e) => e.project.id !== project.id);
+    if (json.length <= LIBRARY_MAX_BYTES) {
+      const lsEntries = [{ project, updatedAt }, ...lsRest].slice(0, LIBRARY_CAP);
+      try {
+        localStorage.setItem(LIBRARY_KEY, JSON.stringify(lsEntries));
+        lsOk = true;
+      } catch {
+        // localStorage full: evict any stale older copy of this project so
+        // reopening never resurrects an outdated single-scene version.
+        try {
+          localStorage.setItem(LIBRARY_KEY, JSON.stringify(lsRest));
+        } catch {
+          // ignore
+        }
+      }
+    } else {
+      // Project exceeds the localStorage per-entry ceiling (e.g. carries
+      // custom characters); remove any stale older localStorage copy while
+      // IndexedDB keeps the full project durably.
+      try {
+        localStorage.setItem(LIBRARY_KEY, JSON.stringify(lsRest));
+      } catch {
+        // ignore
+      }
+    }
   } catch {
     // storage full / unavailable — non-fatal
   }
+
+  if (!durableKvAvailable()) return Promise.resolve(lsOk);
+  return idbPut(LIBRARY_KEY, entries).then((idbOk) => lsOk || idbOk);
+}
+
+/**
+ * Hydrate active project, project library, and custom characters from
+ * IndexedDB on app boot (issue #373). Safe to call repeatedly; idempotent
+ * unless `force` is true (used in tests simulating a full reload).
+ */
+export function hydrateDurableStorage(options?: {
+  force?: boolean;
+  skipProject?: boolean;
+}): Promise<void> {
+  const force = options?.force === true;
+  if (!durableKvAvailable()) return Promise.resolve();
+  if (!force && hydratedOnce) return Promise.resolve();
+  if (!force && hydrateInFlight) return hydrateInFlight;
+
+  const task = (async () => {
+    const search =
+      typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+    const skipProject =
+      options?.skipProject === true ||
+      Boolean(search?.has("fresh")) ||
+      Boolean(search?.get("embed"));
+
+    const [idbChars, rawLib, rawProject] = await Promise.all([
+      loadCustomCharactersDurable(),
+      idbGet<LibraryEntry[]>(LIBRARY_KEY),
+      skipProject
+        ? Promise.resolve(undefined)
+        : idbGet<DurableProjectRecord | VideoProject>(STORAGE_KEY),
+    ]);
+
+    const patch: Partial<VideoStudioState> = {};
+
+    // 1. Custom characters
+    if (force || !customCharactersMutatedSinceBoot) {
+      patch.customCharacters = idbChars;
+    } else {
+      const current = useStudioStore.getState().customCharacters;
+      const existingIds = new Set(current.map((d) => d.id));
+      const extras = idbChars.filter(
+        (d) => !existingIds.has(d.id) && !removedCustomCharacterIds.has(d.id),
+      );
+      if (extras.length > 0) {
+        patch.customCharacters = [...current, ...extras];
+      }
+    }
+
+    // 2. Project library
+    const lsLib = readLocalStorageLibrary();
+    if (Array.isArray(rawLib)) {
+      const valid = rawLib.filter((e) => e?.project?.id && Array.isArray(e.project.scenes));
+      idbProjectLibrary = mergeLibraryEntries(valid, lsLib);
+    } else {
+      idbProjectLibrary = lsLib;
+      if (lsLib.length > 0) {
+        void idbPut(LIBRARY_KEY, lsLib);
+      }
+    }
+
+    // 3. Active project
+    if (!skipProject && (force || !projectMutatedSinceBoot)) {
+      const lsRaw = (() => {
+        try {
+          return localStorage.getItem(STORAGE_KEY);
+        } catch {
+          return null;
+        }
+      })();
+      const lsTs = readLocalProjectTs();
+      const idbProject =
+        rawProject && typeof rawProject === "object" && "project" in rawProject
+          ? (rawProject as DurableProjectRecord).project
+          : (rawProject as VideoProject | undefined);
+      const idbTs =
+        rawProject &&
+        typeof rawProject === "object" &&
+        "updatedAt" in rawProject &&
+        typeof (rawProject as DurableProjectRecord).updatedAt === "number"
+          ? (rawProject as DurableProjectRecord).updatedAt
+          : 0;
+
+      if (
+        idbProject &&
+        Array.isArray(idbProject.scenes) &&
+        idbProject.scenes.length > 0 &&
+        (idbTs >= lsTs || !lsRaw)
+      ) {
+        const hydrated = deriveProjectDurations(
+          withProjectAspect(idbProject) as CaptionProject,
+        );
+        hydratedStoredProject = true;
+        patch.project = hydrated;
+        patch.currentSceneId = hydrated.scenes[0]?.id ?? "";
+        patch.selectedObjectId = null;
+        patch.selectedObjectIds = [];
+        patch.selectedTimelineClipId = null;
+      } else if (rawProject === undefined && lsRaw) {
+        const lsStored = loadStored();
+        if (lsStored) {
+          void idbPut(STORAGE_KEY, {
+            project: lsStored,
+            updatedAt: lsTs || nextStoreTs(),
+          } satisfies DurableProjectRecord);
+        }
+      }
+    }
+
+    hydratedOnce = true;
+    useStudioStore.setState((s) => ({
+      ...patch,
+      storageRevision: s.storageRevision + 1,
+    }));
+  })().finally(() => {
+    hydrateInFlight = null;
+  });
+
+  hydrateInFlight = task;
+  return task;
 }
 
 interface TtsSettings {
@@ -475,10 +837,18 @@ interface VideoStudioState {
   /** Verified FinchLearn handoff context (issue #49); null standalone. */
   embedContext: EmbedContext | null;
   setEmbedContext: (context: EmbedContext | null) => void;
-  /** User rigged characters saved to the library (issue #74). */
+  /** User rigged characters saved to the library (issue #74, #373). */
   customCharacters: CustomCharacterDef[];
-  saveCustomCharacter: (def: CustomCharacterDef) => void;
-  removeCustomCharacter: (id: string) => void;
+  saveCustomCharacter: (def: CustomCharacterDef) => Promise<boolean>;
+  removeCustomCharacter: (id: string) => Promise<boolean>;
+  /** User rigged quadruped characters saved to the library (Studio #360). */
+  customQuadrupeds: CustomQuadrupedCharacterDef[];
+  saveCustomQuadruped: (def: CustomQuadrupedCharacterDef) => boolean;
+  removeCustomQuadruped: (id: string) => boolean;
+  /** Non-null when durable storage refused the latest save (issue #373). */
+  storageWarning: string | null;
+  /** Incremented after durable storage hydration so hub lists refresh. */
+  storageRevision: number;
 
   // project
   newProject: () => void;
@@ -500,6 +870,8 @@ interface VideoStudioState {
   setSceneBackground: (id: string, background: string | undefined) => void;
   setScenePresets: (id: string, presets: AnimationPreset[]) => void;
   setSceneWhiteboard: (id: string, whiteboard: WhiteboardSceneData | undefined) => void;
+  setSceneCamera: (id: string, camera: SceneCamera | undefined) => void;
+  setSceneDepthScaling: (id: string, depthScaling: boolean) => void;
   moveScene: (id: string, dir: -1 | 1) => void;
   moveSceneTo: (id: string, index: number) => void;
   selectScene: (id: string) => void;
@@ -550,6 +922,7 @@ interface VideoStudioState {
   clearMulticam: () => void;
   // characters
   setCharAnimation: (id: string, a: CharacterAnimationName) => void;
+  setAnimalExpression: (id: string, expression: AnimalExpressionName) => void;
   setCharFacing: (id: string, f: CharacterFacing) => void;
   applyInteraction: (initiatorId: string, name: InteractionName, orientationId: string) => void;
   setCharColors: (id: string, c: CharacterColors) => void;
@@ -787,15 +1160,37 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
     embedObjectId,
     embedContext: null,
     customCharacters: loadCustomCharacters(),
+    customQuadrupeds: loadCustomQuadrupeds(),
+    storageWarning: null,
+    storageRevision: 0,
+    saveCustomQuadruped: (def) => {
+      const next = upsertCustomQuadruped(get().customQuadrupeds, def);
+      set({ customQuadrupeds: next });
+      return saveCustomQuadrupeds(next);
+    },
+    removeCustomQuadruped: (id) => {
+      const next = get().customQuadrupeds.filter((d) => d.id !== id);
+      set({ customQuadrupeds: next });
+      return saveCustomQuadrupeds(next);
+    },
     saveCustomCharacter: (def) => {
+      customCharactersMutatedSinceBoot = true;
+      removedCustomCharacterIds.delete(def.id);
       const next = upsertCustomCharacter(get().customCharacters, def);
-      saveCustomCharacters(next);
       set({ customCharacters: next });
+      return saveCustomCharactersDurable(next).then((persisted) => {
+        if (!persisted) {
+          setStorageWarning(STORAGE_FULL_WARNING);
+        }
+        return persisted;
+      });
     },
     removeCustomCharacter: (id) => {
+      customCharactersMutatedSinceBoot = true;
+      removedCustomCharacterIds.add(id);
       const next = get().customCharacters.filter((d) => d.id !== id);
-      saveCustomCharacters(next);
       set({ customCharacters: next });
+      return saveCustomCharactersDurable(next);
     },
     setEmbedContext: (context) =>
       set({
@@ -806,6 +1201,7 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
 
     loadProject: (p) => {
       const project = deriveProjectDurations(withProjectAspect(p) as CaptionProject);
+      void persist(project);
       set({
         project,
         pastProjects: [],
@@ -921,10 +1317,8 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
       );
       clone.id = newObjId("vproj");
       clone.name = `${project.name} (${aspect})`;
-      saveToLibrary(project);
-      saveToLibrary(clone);
+      void saveToLibrary(project);
       get().loadProject(clone);
-      persist(clone);
     },
 
     addScene: () => {
@@ -1015,6 +1409,10 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
       ),
     setSceneWhiteboard: (id, whiteboard) =>
       commit(patchScene(get().project, id, (s) => withSceneWhiteboard(s, whiteboard))),
+    setSceneCamera: (id, camera) =>
+      commit(patchScene(get().project, id, (s) => ({ ...s, camera } as typeof s))),
+    setSceneDepthScaling: (id, depthScaling) =>
+      commit(patchScene(get().project, id, (s) => ({ ...s, depthScaling } as typeof s))),
     moveScene: (id, dir) => {
       const i = get().project.scenes.findIndex((scene) => scene.id === id);
       get().moveSceneTo(id, i + dir);
@@ -1630,6 +2028,15 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
         patchObject(project, currentSceneId, id, (o) => {
           const c = asCharacter(o);
           return c ? { ...c, characterAnimation: a } : o;
+        }),
+      );
+    },
+    setAnimalExpression: (id, expression) => {
+      const { project, currentSceneId } = get();
+      commit(
+        patchObject(project, currentSceneId, id, (o) => {
+          const c = asCharacter(o);
+          return c ? withAnimalExpression(c, expression) : o;
         }),
       );
     },
