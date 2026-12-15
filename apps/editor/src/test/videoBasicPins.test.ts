@@ -43,10 +43,10 @@ describe("narrow viewport rules (#552, #554)", () => {
   });
 });
 
-describe("rail Add Text button (#561, #584)", () => {
+describe("rail Add Text button (#561, #584, #587)", () => {
   it("adds a text object from the rail in one click and keeps visible label in accessible name", () => {
     expect(APP).toContain(
-      'onClick={() => addObject(makeStudioText())} title="Add text to scene">T<span className="rail-label">Add Text</span></button>',
+      'onClick={() => addObject(makeStudioText())} title="Add text to scene"><span aria-hidden="true">T</span><span className="rail-label">Add Text</span></button>',
     );
     expect(APP).not.toContain('aria-label="Add text to scene"');
   });
