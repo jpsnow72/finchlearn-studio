@@ -31,6 +31,7 @@ import {
   exportStandaloneScenePng,
   exportStandaloneScenePngZip,
   exportStandaloneScorm,
+  exportStandaloneXapi,
 } from "../standaloneExport";
 
 type CaptionOutput = "burn-in" | "srt" | "vtt" | "none";
@@ -157,7 +158,7 @@ export function TopBar() {
    * PNG scenes. Frames and video come from the same renderer as the
    * MP4 paths; packaging lives in @finch-studio/standalone-export. */
   const doStandalone = async (
-    kind: "scorm12" | "scorm2004" | "pptx" | "pngzip" | "pngscene",
+    kind: "scorm12" | "scorm2004" | "xapi" | "pptx" | "pngzip" | "pngscene",
     sceneIndex = 0,
   ) => {
     const preset = getExportPreset(presetId);
@@ -174,7 +175,14 @@ export function TopBar() {
               (fraction) => setProgress(Math.round(fraction * 100)),
               { captions: captionOutput === "burn-in" },
             )
-          : kind === "pptx"
+          : kind === "xapi"
+            ? await exportStandaloneXapi(
+                project,
+                dimensions,
+                (fraction) => setProgress(Math.round(fraction * 100)),
+                { captions: captionOutput === "burn-in" },
+              )
+            : kind === "pptx"
             ? await exportStandalonePptx(project, dimensions)
             : kind === "pngzip"
               ? await exportStandaloneScenePngZip(project, dimensions)
@@ -535,6 +543,9 @@ export function TopBar() {
               </button>
               <button type="button" onClick={() => doStandalone("scorm2004")} disabled={busy}>
                 SCORM 2004 (.zip)
+              </button>
+              <button type="button" onClick={() => doStandalone("xapi")} disabled={busy}>
+                xAPI (.zip)
               </button>
               <button type="button" onClick={() => doStandalone("pptx")} disabled={busy}>
                 PowerPoint (.pptx)

@@ -14,10 +14,12 @@ import {
   buildPptx,
   buildScenePngZip,
   buildScormPackage,
+  buildXapiPackage,
   pngZipFileName,
   pptxFileName,
   sceneFrameFileName,
   scormPackageFileName,
+  xapiPackageFileName,
   type ScormVersion,
   type StandaloneProjectInput,
 } from "@finch-studio/standalone-export";
@@ -91,6 +93,28 @@ export async function exportStandaloneScorm(
     blob: toBlob(bytes, "application/zip"),
     fileName: scormPackageFileName(project.name || "video", version),
     label: `SCORM ${version}`,
+  };
+}
+
+export async function exportStandaloneXapi(
+  project: VideoProject,
+  dimensions: ExportDimensions,
+  onProgress?: (fraction: number) => void,
+  options: { captions?: boolean } = {},
+): Promise<StandaloneResult> {
+  const input = await standaloneInput(project, dimensions);
+  const video = await exportMp4Project(project, onProgress, dimensions, options);
+  const videoBytes = new Uint8Array(await video.arrayBuffer());
+  const baseName = exportFileBaseName(project.name || "video");
+  const bytes = buildXapiPackage({
+    ...input,
+    videoFileName: `${baseName}.mp4`,
+    videoBytes,
+  });
+  return {
+    blob: toBlob(bytes, "application/zip"),
+    fileName: xapiPackageFileName(project.name || "video"),
+    label: "xAPI",
   };
 }
 
