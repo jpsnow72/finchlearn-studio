@@ -168,6 +168,8 @@ input[type="range"] { accent-color: var(--accent); }
 .export-progress { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; }
 .export-progress progress { width: 100%; accent-color: var(--accent); }
 .export-status { margin-top: 12px; font-size: 13px; }
+.export-cue-notice { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.export-cue-notice p { margin: 4px 0 0; }
 .preflight { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 4px; }
 .preflight-scene { margin-top: 8px; }
 .preflight-scene-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 13px; }

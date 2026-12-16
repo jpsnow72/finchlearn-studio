@@ -579,13 +579,6 @@ export function FrontPage({
         </div>
       </section>
       <section className="shell-lane">
-        <div className="shell-lane-head">
-          <h2>Templates</h2>
-          <span className="shell-badge-soon">Coming soon</span>
-        </div>
-        <p className="shell-empty">No templates yet. Saved scene groups and starter templates will appear here.</p>
-      </section>
-      <section className="shell-lane">
         <h2>Recent Exports</h2>
         {exportsList.length === 0 ? (
           <p className="shell-empty">Finished videos you save to your media library will show up here.</p>

@@ -8,6 +8,7 @@ import {
   projectHasDescriptionTrack,
 } from "../videoExport";
 import { runPreflight } from "../accessibility";
+import { projectInteractiveCues } from "../cuePoints";
 import type { DescriptionExportMode } from "@finch-studio/audio";
 import { projectTimeline } from "@finch-studio/animation";
 import { uploadExportToCloud } from "../cloud";
@@ -74,6 +75,10 @@ export function TopBar() {
   // Section 508 pre-flight (issue #63): recomputed each time the export
   // dialog is shown, so the findings list reflects the current project.
   const preflight = dialogOpen ? runPreflight(project) : null;
+  // Issue #596: flat export files cannot carry interactive cues, so the
+  // dialog says so when the project has any instead of dropping them
+  // silently. The cues stay in the project and in course use.
+  const interactiveCues = dialogOpen ? projectInteractiveCues(project) : null;
   const hasDescriptionTrack = projectHasDescriptionTrack(project);
 
   /** Secondary AD export: the description track as its own audio file
@@ -472,6 +477,24 @@ export function TopBar() {
                   <option value="secondary">Separate audio file and VTT track</option>
                 </select>
               </label>
+            )}
+            {interactiveCues && interactiveCues.total > 0 && (
+              <div className="export-cue-notice" role="note">
+                <div className="sub-title">Interactive cues are not in flat files</div>
+                <p className="small">
+                  This project has {interactiveCues.total} interactive cue
+                  {interactiveCues.total === 1 ? "" : "s"}:{" "}
+                  {interactiveCues.knowledgeChecks} knowledge check
+                  {interactiveCues.knowledgeChecks === 1 ? "" : "s"} and{" "}
+                  {interactiveCues.branchPoints} branch point
+                  {interactiveCues.branchPoints === 1 ? "" : "s"}. Video, GIF,
+                  audio, and caption files cannot carry them, and the
+                  standalone SCORM, PowerPoint, and PNG exports below cannot
+                  either, so this export will play without them. Your cues
+                  stay saved in this project, and they are kept when the
+                  video is used in a FinchLearn course.
+                </p>
+              </div>
             )}
             {preflight && (
               <div className="preflight">

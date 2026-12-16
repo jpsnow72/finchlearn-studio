@@ -230,8 +230,8 @@ export function App() {
       {coach && (
         <div className="coachbar">
           <strong>Quick start:</strong>
-          <span>1. Click Maya on the stage and edit her line in Dialogue</span>
-          <span>2. Change her action in Properties</span>
+          <span>1. Click Maya on the stage</span>
+          <span>2. In the Properties panel on the right, edit her line under Dialogue and change her action</span>
           <span>3. Press Export and pick MP4 fast export</span>
           <button
             type="button"
