@@ -46,6 +46,7 @@ import {
   moveClip,
   setClipVolume,
   splitClipAt,
+  timelineDurationMs,
   trackEndMs,
   trimClip,
   type NleState,
@@ -240,6 +241,33 @@ export function FilmCraftStudioFrame({
   }, []);
 
   const [playing, setPlaying] = useState(false);
+  const [exportLog, setExportLog] = useState<{ id: string; text: string }[]>([]);
+
+  // Program playback ticker (issue #588): while playing, advance the
+  // playhead on the shared NLE state, clamped at the end of the
+  // timeline. Before this effect the Simple mode Play button only
+  // flipped its own label and the playhead never moved. Mirrors the
+  // Advanced editor program ticker.
+  useEffect(() => {
+    if (!playing) return;
+    const id = window.setInterval(() => {
+      updateEphemeralNle((current) => {
+        const end = timelineDurationMs(current);
+        return {
+          ...current,
+          playheadMs: Math.min(current.playheadMs + 100, end),
+        };
+      });
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [playing, updateEphemeralNle]);
+
+  // Playback stops when the playhead reaches the end of the timeline.
+  useEffect(() => {
+    if (!playing) return;
+    const end = timelineDurationMs(nle);
+    if (end === 0 || nle.playheadMs >= end) setPlaying(false);
+  }, [playing, nle]);
   const [dirty, setDirty] = useState(false);
   const [note, setNote] = useState("");
   const [showRecord, setShowRecord] = useState(false);
@@ -262,6 +290,13 @@ export function FilmCraftStudioFrame({
           URL.revokeObjectURL(url);
         }
         setNote(`Standalone package ready: ${result.fileName}`);
+        setExportLog((current) => [
+          {
+            id: `standalone-${result.fileName}`,
+            text: `Standalone package downloaded: ${result.fileName}.`,
+          },
+          ...current,
+        ]);
         setShowStandaloneExport(false);
       } catch (err) {
         setNote(
@@ -367,6 +402,15 @@ export function FilmCraftStudioFrame({
       });
       setDirty(false);
       setNote("Export saved to the shared library. It is pickable from the course editor.");
+      setExportLog((current) => [
+        {
+          id: assetId,
+          text: hasCaptions
+            ? `Export saved to the shared library (${assetId}). Captions included.`
+            : `Export saved to the shared library (${assetId}). No captions in this sequence.`,
+        },
+        ...current,
+      ]);
       onExported?.(assetId);
     } catch (err) {
       setNote(`Export failed: ${err instanceof Error ? err.message : "try again."}`);
@@ -514,6 +558,10 @@ export function FilmCraftStudioFrame({
           )}
         </div>
       </header>
+      <p className="filmcraft-narrow-note" data-testid="filmcraft-narrow-note">
+        FinchVideo editing works best on a wider screen. On this narrow screen the
+        panels stack and the timeline scrolls sideways instead of overlapping.
+      </p>
       {customRiggingEnabled && showCustomRigging && (
         <section
           className="filmcraft-record-drawer"
@@ -650,6 +698,20 @@ export function FilmCraftStudioFrame({
         onSeek={(ms) => updateEphemeralNle((current) => ({ ...current, playheadMs: ms }))}
       />
       <div aria-live="polite">{note && <p className="muted">{note}</p>}</div>
+      {exportLog.length > 0 && (
+        <section
+          className="filmcraft-export-history"
+          data-testid="filmcraft-export-history"
+          aria-label="Completed exports"
+        >
+          <h2>Completed exports</h2>
+          <ul>
+            {exportLog.map((entry) => (
+              <li key={entry.id}>{entry.text}</li>
+            ))}
+          </ul>
+        </section>
+      )}
       <FilmCraftTourOverlay />
     </main>
   );

@@ -326,6 +326,34 @@ export function TimelineArea({
         }}
       >
         <div style={{ width: widthPx }}>
+          <div
+            className="nle-ruler"
+            data-testid="timeline-ruler"
+            title="Click to move the playhead"
+            onClick={(event) => {
+              if (suppressSeek.current) {
+                suppressSeek.current = false;
+                return;
+              }
+              const rect = event.currentTarget.getBoundingClientRect();
+              const xPx = Math.max(0, event.clientX - rect.left - 70);
+              onSeek((xPx / state.pxPerSecond) * 1000);
+            }}
+          >
+            <span className="timeline-lane-name">Ruler</span>
+            {Array.from(
+              { length: Math.floor(duration / 5000) + 1 },
+              (_, i) => i * 5000,
+            ).map((tickMs) => (
+              <span
+                key={tickMs}
+                className="nle-ruler-tick"
+                style={{ left: 70 + (tickMs / 1000) * state.pxPerSecond }}
+              >
+                {formatTime(tickMs)}
+              </span>
+            ))}
+          </div>
           {NLE_TRACKS.map((track) => (
             <div
               key={track.id}
@@ -347,6 +375,7 @@ export function TimelineArea({
                   ? state.captions.map((cue) => (
                       <span
                         key={cue.id}
+                        title={cue.text}
                         className="timeline-clip nle-caption-clip"
                         style={{
                           left: (cue.startMs / 1000) * state.pxPerSecond,
@@ -370,6 +399,7 @@ export function TimelineArea({
                             className={`timeline-clip${clip.id === state.selectedClipId ? " selected" : ""}`}
                             style={{ left: geometry.leftPx, width: geometry.widthPx }}
                             aria-label={`Clip ${clip.name}, starts ${formatTime(clip.startMs)}, duration ${formatTime(clip.durationMs)}`}
+                            title={clip.name}
                             aria-pressed={clip.id === state.selectedClipId}
                             onPointerDown={(event) => beginClipDrag(event, clip)}
                             onClick={(event) => {
@@ -377,7 +407,7 @@ export function TimelineArea({
                               onSelectClip(clip.id);
                             }}
                           >
-                            {clip.name}
+                            <span className="nle-clip-label">{clip.name}</span>
                           </button>
                         );
                       })}

@@ -137,7 +137,9 @@ export function FinchMediaSourceRail({
                   }}
                   onDoubleClick={() => onInsertAsset(asset)}
                 >
-                  <span className="finch-media-card-name">{asset.name}</span>
+                  <span className="finch-media-card-name" title={asset.name}>
+                    {asset.name}
+                  </span>
                   <span className="muted finch-media-card-kind">
                     {asset.kind}
                     {asset.credit ? ` · ${asset.credit}` : ""}

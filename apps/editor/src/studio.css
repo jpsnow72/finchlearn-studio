@@ -56,7 +56,7 @@
 .finch-media-browser { width: 230px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
 .finch-media-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .finch-media-card { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg3); padding: 8px; cursor: grab; }
-.finch-media-card-name { font-size: 13px; }
+.finch-media-card-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .finch-media-card-kind { font-size: 11px; }
 .finch-media-drop-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--overlay); border-radius: var(--radius); padding: 12px; text-align: center; }
 .filmcraft-frame-center { flex: 1 1 420px; display: flex; flex-direction: column; gap: 10px; min-width: 320px; }
@@ -72,9 +72,28 @@
 .nle-timeline-tools { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .nle-timeline-scroll { position: relative; }
 .nle-caption-clip { justify-content: center; font-size: 10px; }
+.nle-ruler { position: relative; height: 18px; cursor: pointer; }
+.nle-ruler-tick { position: absolute; bottom: 2px; transform: translateX(-50%); font-size: 10px; color: var(--muted); white-space: nowrap; }
+.nle-clip-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; pointer-events: none; }
+.filmcraft-narrow-note { display: none; }
+.filmcraft-export-history { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg2); padding: 10px; }
+.filmcraft-export-history h2 { font-size: 13px; margin: 0 0 6px; }
+.filmcraft-export-history ul { margin: 0; padding-left: 18px; }
 @media (max-width: 900px) {
   .finch-media-browser { width: 180px; }
   .nle-inspector { flex: 1 1 100%; width: auto; }
+}
+
+/* Narrow screens (issue #592): stack the studio-next workspace instead
+   of letting the desktop row overlap or clip, and say so plainly. The
+   timeline keeps its own horizontal scroll inside its panel. */
+@media (max-width: 720px) {
+  .filmcraft-narrow-note { display: block; }
+  .filmcraft-frame-main { flex-direction: column; }
+  .finch-media-rail { flex-direction: column; }
+  .finch-media-browser { width: auto; }
+  .filmcraft-frame-center { min-width: 0; flex: 1 1 auto; }
+  .nle-inspector { flex: 1 1 auto; width: auto; }
 }
 
 html, body, #root { height: 100%; }

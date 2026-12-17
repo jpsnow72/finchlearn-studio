@@ -104,6 +104,8 @@ export function CraftHostIframeViewport({
     <div
       className="craft-host-viewport"
       data-testid="craft-host-viewport"
+      role="region"
+      aria-label="FinchVideo editor frame"
       data-status={status}
       onKeyDown={(event) => {
         // F6 focus escape: move focus out of the hosted frame to the
@@ -126,6 +128,10 @@ export function CraftHostIframeViewport({
       {status === "failed" && (
         <p role="alert">FinchVideo failed to start: {error}</p>
       )}
+      <p className="muted craft-host-keys">
+        Keyboard: click the frame to focus it, then Space plays or pauses.
+        Press F6 to move focus back to the Studio page.
+      </p>
       <iframe
         ref={iframeRef}
         title={title}
