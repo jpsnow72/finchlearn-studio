@@ -732,6 +732,7 @@ export function Root() {
   if (studioNext) {
     return (
       <FilmCraftStudioFrame
+        persistKey="finch-studio.studio-next.project.v1"
         embedContext={resolution?.kind === "handoff" ? resolution.context : null}
       />
     );

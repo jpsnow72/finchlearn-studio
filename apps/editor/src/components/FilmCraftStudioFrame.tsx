@@ -23,6 +23,7 @@ import { InspectorPanel, PreviewStage, TimelineArea } from "./NlePanels";
 import { SimpleAdvancedModeSwitch } from "./SimpleAdvancedModeSwitch";
 import { FilmCraftAdvancedEditor } from "./FilmCraftAdvancedEditor";
 import { RecordPanel } from "./RecordPanel";
+import { NleContextMenu, type NleContextMenuState } from "./NleContextMenu";
 import { FilmCraftTourOverlay } from "../studio-next/tour/FilmCraftTourOverlay";
 import { startTour } from "../studio-next/tour/controller";
 import { StudioNextCustomRiggingPanel } from "./StudioNextCustomRiggingPanel";
@@ -39,14 +40,19 @@ import {
   type SharedLibrarySource,
 } from "../studio-next/sharedLibrary";
 import {
+  addCaptionCueAt,
   addClip,
   captionsToVtt,
+  clampPlayheadMs,
   clipFromAsset,
+  deleteClipSimple,
+  duplicateClipSimple,
   emptyNleState,
   moveClip,
+  sequenceDurationMs,
   setClipVolume,
   splitClipAt,
-  timelineDurationMs,
+  toggleMuteClipSimple,
   trackEndMs,
   trimClip,
   type NleState,
@@ -74,6 +80,20 @@ import {
   buildFilmCraftStandalonePackage,
   type StandaloneExportFormat,
 } from "../studio-next/standaloneExport";
+import {
+  dimensionsForAspect,
+  readBlobBytes,
+  renderNleSceneFramesPng,
+  renderNleTimelineToMp4,
+  validateMp4Bytes,
+} from "../studio-next/nleVideoExport";
+import {
+  loadStudioNextProject,
+  probeLocalMediaFile,
+  rehydrateLocalAssetUrls,
+  saveStudioNextProject,
+  storeLocalMediaBlob,
+} from "../studio-next/projectPersistence";
 
 export interface FilmCraftStudioFrameProps {
   /** Shared library index client (server-true list and upload). */
@@ -82,6 +102,10 @@ export interface FilmCraftStudioFrameProps {
   localLibraryItems?: MediaAsset[];
   /** Dual-artifact writer bound to the media Worker upload path. */
   artifactWriter?: DualArtifactWriter | null;
+  /** Optional MP4 renderer seam (defaults to real WebCodecs/H.264 renderer). */
+  renderMp4?: ((nle: NleState, assets: readonly MediaAsset[]) => Promise<Blob>) | null;
+  /** Optional localStorage persistence key for live /studio-next sessions. */
+  persistKey?: string | null;
   ownerId?: string;
   frameBase?: string;
   hostOrigin?: string;
@@ -98,6 +122,8 @@ export interface FilmCraftStudioFrameProps {
   /** Fired when an export lands in the shared library, so the host
    * can refresh its library views without a reload. */
   onExported?: ((assetId: string) => void) | undefined;
+  /** Fired when a browser MP4 or standalone download is triggered. */
+  onMp4Downloaded?: ((blob: Blob, fileName: string) => void) | undefined;
   /** Admin switch: filmcraft-recording (default on). */
   recordingEnabled?: boolean;
   /** Signed embed context from FinchLearn (issue #542). */
@@ -111,6 +137,16 @@ export interface FilmCraftStudioFrameProps {
 }
 
 let exportSeq = 0;
+let localUploadSeq = 0;
+
+function slugifyFileName(name: string): string {
+  const cleaned = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return cleaned || "finchvideo-export";
+}
 
 function readSearchParams(): URLSearchParams | null {
   if (typeof window === "undefined") return null;
@@ -135,6 +171,8 @@ export function FilmCraftStudioFrame({
   libraryClient = null,
   localLibraryItems = [],
   artifactWriter = null,
+  renderMp4 = null,
+  persistKey = null,
   ownerId = "local-user",
   frameBase = DEFAULT_FILMCRAFT_FRAME_BASE,
   hostOrigin,
@@ -144,6 +182,7 @@ export function FilmCraftStudioFrame({
   theme,
   demoOverlay,
   onExported,
+  onMp4Downloaded,
   recordingEnabled = true,
   embedContext = null,
   embedEnabled = true,
@@ -155,12 +194,21 @@ export function FilmCraftStudioFrame({
   const isDemoAdvanced = demoParam === "advanced" || demoParam === "advanced-states";
   const isDemoResting = demoParam === "advanced-resting";
   const isDemoSimpleEntry = demoParam === "simple-entry";
+  const isDemoSession = isDemoAdvanced || isDemoResting || isDemoSimpleEntry;
+
+  const activePersistKey =
+    persistKey && !isDemoSession && !initialState && !initialAsset ? persistKey : null;
+  const restoredRef = useRef(
+    activePersistKey ? loadStudioNextProject(activePersistKey) : null,
+  );
 
   const resolvedInitialMode: "simple" | "advanced" =
     initialMode ??
     (params?.get("mode") === "advanced" || isDemoAdvanced || isDemoResting
       ? "advanced"
-      : "simple");
+      : params?.get("mode") === "simple"
+        ? "simple"
+        : restoredRef.current?.mode ?? "simple");
 
   const resolvedTheme: "dark" | "light" =
     theme ??
@@ -184,19 +232,24 @@ export function FilmCraftStudioFrame({
   const seededLocalItems =
     localLibraryItems.length > 0
       ? localLibraryItems
-      : isDemoAdvanced || isDemoResting || isDemoSimpleEntry
+      : isDemoSession
         ? DEMO_ADVANCED_ASSETS
-        : localLibraryItems;
+        : restoredRef.current?.localAssets ?? localLibraryItems;
 
   const [mode, setMode] = useState<"simple" | "advanced">(resolvedInitialMode);
   const [libraryItems, setLibraryItems] = useState<MediaAsset[]>(seededLocalItems);
   const [listingSource, setListingSource] = useState<"server" | "local">("local");
   const [source, setSource] = useState<SharedLibrarySource>("user");
+  const [contextMenu, setContextMenu] = useState<NleContextMenuState | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   const [history, setHistory] = useState<NleHistoryState>(() => {
     if (initialState) return createNleHistory(initialState);
-    if (isDemoAdvanced || isDemoResting || isDemoSimpleEntry) {
+    if (isDemoSession) {
       return createNleHistory(createDemoAdvancedState());
+    }
+    if (restoredRef.current) {
+      return createNleHistory(restoredRef.current.nleState);
     }
     const paramAssetId = params?.get("assetId");
     const paramAssetUrl = params?.get("assetUrl");
@@ -218,11 +271,13 @@ export function FilmCraftStudioFrame({
             durationMs: 10_000,
           }
         : null);
+    const shouldSeedStarterCaption = Boolean(seededAsset) || localLibraryItems.length > 0;
     const baseState: NleState = {
       ...emptyNleState(),
-      captions: [
-        { id: "cue-1", startMs: 0, endMs: 2500, text: "Welcome to the lesson." },
-      ],
+      projectName: "Untitled video",
+      captions: shouldSeedStarterCaption
+        ? [{ id: "cue-1", startMs: 0, endMs: 2500, text: "Welcome to the lesson." }]
+        : [],
     };
     return createNleHistory(
       seededAsset ? addClip(baseState, clipFromAsset(seededAsset, 0)) : baseState,
@@ -245,14 +300,12 @@ export function FilmCraftStudioFrame({
 
   // Program playback ticker (issue #588): while playing, advance the
   // playhead on the shared NLE state, clamped at the end of the
-  // timeline. Before this effect the Simple mode Play button only
-  // flipped its own label and the playhead never moved. Mirrors the
-  // Advanced editor program ticker.
+  // sequence.
   useEffect(() => {
     if (!playing) return;
     const id = window.setInterval(() => {
       updateEphemeralNle((current) => {
-        const end = timelineDurationMs(current);
+        const end = sequenceDurationMs(current);
         return {
           ...current,
           playheadMs: Math.min(current.playheadMs + 100, end),
@@ -265,9 +318,10 @@ export function FilmCraftStudioFrame({
   // Playback stops when the playhead reaches the end of the timeline.
   useEffect(() => {
     if (!playing) return;
-    const end = timelineDurationMs(nle);
+    const end = sequenceDurationMs(nle);
     if (end === 0 || nle.playheadMs >= end) setPlaying(false);
   }, [playing, nle]);
+
   const [dirty, setDirty] = useState(false);
   const [note, setNote] = useState("");
   const [showRecord, setShowRecord] = useState(false);
@@ -275,20 +329,140 @@ export function FilmCraftStudioFrame({
   const [showCustomRigging, setShowCustomRigging] = useState(false);
   const customRiggingEnabled = isCustomRiggingEnabled(featureFlags);
 
+  // Auto-persist shared NLE project state and mode when persistKey is active.
+  useEffect(() => {
+    if (!activePersistKey) return;
+    saveStudioNextProject(activePersistKey, {
+      nleState: nle,
+      mode,
+      localAssets: libraryItems.filter((item) => item.source === "user"),
+    });
+  }, [activePersistKey, libraryItems, mode, nle]);
+
+  const renderValidatedMp4 = useCallback(async (): Promise<Blob> => {
+    if (sequenceDurationMs(nle) <= 0) {
+      throw new Error("Add at least one clip to the timeline before exporting.");
+    }
+    if (!renderMp4) {
+      return await renderNleTimelineToMp4(nle, { assets: libraryItems });
+    }
+    const blob = await renderMp4(nle, libraryItems);
+    const bytes = await readBlobBytes(blob);
+    const validation = validateMp4Bytes(bytes);
+    if (!validation.valid) {
+      throw new Error(validation.reason ?? "Exported file is not a valid MP4.");
+    }
+    return new Blob([new Uint8Array(bytes)], { type: "video/mp4" });
+  }, [libraryItems, nle, renderMp4]);
+
+  const triggerBrowserDownload = useCallback(
+    (blob: Blob, fileName: string) => {
+      onMp4Downloaded?.(blob, fileName);
+      const isJsdom =
+        typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent ?? "");
+      if (
+        !isJsdom &&
+        typeof URL !== "undefined" &&
+        typeof URL.createObjectURL === "function"
+      ) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fileName;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    },
+    [onMp4Downloaded],
+  );
+
+  const downloadMp4 = useCallback(async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const mp4Blob = await renderValidatedMp4();
+      const fileName = `${slugifyFileName(nle.projectName || "Untitled video")}.mp4`;
+      triggerBrowserDownload(mp4Blob, fileName);
+      const hasCaptions = nle.captions.length > 0;
+      setDirty(false);
+      setNote(`Rendered MP4 downloaded to your device (${fileName}).`);
+      setExportLog((current) => [
+        {
+          id: `mp4-${Date.now()}-${fileName}`,
+          text: hasCaptions
+            ? `Rendered MP4 downloaded (${fileName}, ${Math.round(mp4Blob.size / 1024)} KB). Captions burned in.`
+            : `Rendered MP4 downloaded (${fileName}, ${Math.round(mp4Blob.size / 1024)} KB). No captions in this sequence.`,
+        },
+        ...current,
+      ]);
+    } catch (err) {
+      setNote(`MP4 export failed: ${err instanceof Error ? err.message : "try again."}`);
+    } finally {
+      setExporting(false);
+    }
+  }, [exporting, nle.captions.length, nle.projectName, renderValidatedMp4, triggerBrowserDownload]);
+
+  const saveProject = useCallback(() => {
+    if (activePersistKey) {
+      const ok = saveStudioNextProject(activePersistKey, {
+        nleState: nle,
+        mode,
+        localAssets: libraryItems.filter((item) => item.source === "user"),
+      });
+      if (ok) {
+        setDirty(false);
+        setNote("Project saved on this device. Edits will restore when you reload.");
+        return;
+      }
+    }
+    setDirty(false);
+    setNote("Project changes saved in the active workspace.");
+  }, [activePersistKey, libraryItems, mode, nle]);
+
   const exportStandalone = useCallback(
     (format: StandaloneExportFormat) => {
       if (!standaloneExportEnabled) return;
+      if (format === "scorm-1.2" || format === "scorm-2004") {
+        void (async () => {
+          setExporting(true);
+          try {
+            const mp4Blob = await renderValidatedMp4();
+            const videoBytes = await readBlobBytes(mp4Blob);
+            const sceneFrames = await renderNleSceneFramesPng(nle, libraryItems);
+            const result = buildFilmCraftStandalonePackage(format, {
+              nle,
+              sceneFrames,
+              videoBytes,
+            });
+            triggerBrowserDownload(
+              new Blob([result.bytes.slice().buffer], { type: result.mimeType }),
+              result.fileName,
+            );
+            setNote(`Standalone package ready: ${result.fileName}`);
+            setExportLog((current) => [
+              {
+                id: `standalone-${Date.now()}-${result.fileName}`,
+                text: `Standalone package downloaded: ${result.fileName}.`,
+              },
+              ...current,
+            ]);
+            setShowStandaloneExport(false);
+          } catch (err) {
+            setNote(
+              `Standalone export failed: ${err instanceof Error ? err.message : "try again."}`,
+            );
+          } finally {
+            setExporting(false);
+          }
+        })();
+        return;
+      }
       try {
         const result = buildFilmCraftStandalonePackage(format, { nle });
-        if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
-          const blob = new Blob([result.bytes.slice().buffer], { type: result.mimeType });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = result.fileName;
-          a.click();
-          URL.revokeObjectURL(url);
-        }
+        triggerBrowserDownload(
+          new Blob([result.bytes.slice().buffer], { type: result.mimeType }),
+          result.fileName,
+        );
         setNote(`Standalone package ready: ${result.fileName}`);
         setExportLog((current) => [
           {
@@ -304,19 +478,25 @@ export function FilmCraftStudioFrame({
         );
       }
     },
-    [nle, standaloneExportEnabled],
+    [libraryItems, nle, renderValidatedMp4, standaloneExportEnabled, triggerBrowserDownload],
   );
+
   const bridgeRef = useRef<FilmCraftBridge | null>(null);
   const resolvedHostOrigin =
     hostOrigin ?? (typeof window !== "undefined" ? window.location.origin : "");
 
   useEffect(() => {
     let live = true;
-    void listSharedLibrary(libraryClient, seededLocalItems).then((listing) => {
+    void (async () => {
+      const listing = await listSharedLibrary(libraryClient, seededLocalItems);
       if (!live) return;
-      setLibraryItems(listing.items);
+      const hydrated = activePersistKey
+        ? await rehydrateLocalAssetUrls(listing.items)
+        : listing.items;
+      if (!live) return;
+      setLibraryItems(hydrated);
       setListingSource(listing.source);
-    });
+    })();
     return () => {
       live = false;
     };
@@ -338,24 +518,83 @@ export function FilmCraftStudioFrame({
     [commitNle],
   );
 
+  const insertAssetAtPlayhead = useCallback(
+    (asset: MediaAsset) => {
+      commitNle((current) => {
+        const clip = clipFromAsset(asset, current.playheadMs);
+        return addClip(current, clip);
+      });
+      bridgeRef.current?.insertAsset(insertForAsset(asset));
+    },
+    [commitNle],
+  );
+
   const uploadFiles = useCallback(
     async (files: File[]): Promise<MediaAsset[]> => {
-      if (!libraryClient) {
-        setNote("Sign in to upload to the shared library.");
-        throw new Error("sign in to upload to the shared library.");
-      }
+      if (files.length === 0) return [];
       const added: MediaAsset[] = [];
-      for (const file of files) {
-        const asset = await libraryClient.upload(file);
-        added.push(asset);
-        setLibraryItems((current) => [
-          asset,
-          ...current.filter((item) => item.id !== asset.id),
-        ]);
+
+      if (libraryClient) {
+        for (const file of files) {
+          const asset = await libraryClient.upload(file);
+          added.push(asset);
+          setLibraryItems((current) => [
+            asset,
+            ...current.filter((item) => item.id !== asset.id),
+          ]);
+        }
+      } else {
+        for (const file of files) {
+          localUploadSeq += 1;
+          const assetId = `local-upload-${Date.now()}-${localUploadSeq}`;
+          const probed = await probeLocalMediaFile(file);
+          if (activePersistKey) {
+            await storeLocalMediaBlob(assetId, file);
+          }
+          const asset: MediaAsset = {
+            id: assetId,
+            source: "user",
+            kind: probed.kind,
+            name: file.name || `Uploaded ${probed.kind}`,
+            durationMs: probed.durationMs,
+            width: probed.width,
+            height: probed.height,
+            remoteUrl: probed.objectUrl || undefined,
+            tags: ["uploaded", probed.kind],
+          };
+          added.push(asset);
+          setLibraryItems((current) => [
+            asset,
+            ...current.filter((item) => item.id !== asset.id),
+          ]);
+        }
       }
+
+      if (added.length > 0) {
+        commitNle((current) => {
+          if (current.clips.length > 0) return current;
+          let next = current;
+          for (const asset of added) {
+            const targetTrack = asset.kind === "audio" ? "a1" : "v1";
+            const clip = clipFromAsset(asset, trackEndMs(next, targetTrack));
+            next = addClip(next, clip);
+            if (!next.projectName || next.projectName === "Untitled video") {
+              const baseTitle = asset.name.replace(/\.[^.]+$/, "").trim();
+              if (baseTitle) next = { ...next, projectName: baseTitle };
+            }
+          }
+          return next;
+        });
+        setNote(
+          libraryClient
+            ? `Uploaded ${added.length} file${added.length === 1 ? "" : "s"} to Course Media.`
+            : `Loaded ${added[0].name} on this device and placed it on the timeline.`,
+        );
+      }
+
       return added;
     },
-    [libraryClient],
+    [activePersistKey, commitNle, libraryClient],
   );
 
   const handleBridgeSave = useCallback(
@@ -373,27 +612,32 @@ export function FilmCraftStudioFrame({
 
   const exportToLibrary = useCallback(async () => {
     if (!artifactWriter) {
-      setNote("Export is not connected in this build. Sign in to export to the shared library.");
+      setNote(
+        "Export to shared library is not connected in this build. Sign in to publish to Course Media, or click Download MP4 to save a rendered video to your device.",
+      );
       return;
     }
-    exportSeq += 1;
-    const assetId = `filmcraft-export-${exportSeq}`;
-    const serialized = serializeNleProject(nle);
-    const durationMs = serialized.durationMs;
-    const hasCaptions = nle.captions.length > 0;
-    const metadata = buildProducedAssetMetadata({
-      ownerId,
-      assetId,
-      name: serialized.projectName || "FinchVideo export",
-      deliveryExt: "mp4",
-      sourceExt: "fcproj",
-      hasCaptions,
-      durationMs,
-    });
+    if (exporting) return;
+    setExporting(true);
     try {
+      const deliveryBlob = await renderValidatedMp4();
+      exportSeq += 1;
+      const assetId = `filmcraft-export-${exportSeq}`;
+      const serialized = serializeNleProject(nle);
+      const durationMs = serialized.durationMs;
+      const hasCaptions = nle.captions.length > 0;
+      const metadata = buildProducedAssetMetadata({
+        ownerId,
+        assetId,
+        name: serialized.projectName || "FinchVideo export",
+        deliveryExt: "mp4",
+        sourceExt: "fcproj",
+        hasCaptions,
+        durationMs,
+      });
       await writeDualArtifacts(artifactWriter, {
         metadata,
-        delivery: new Blob([`filmcraft delivery ${assetId}`], { type: "video/mp4" }),
+        delivery: deliveryBlob,
         deliveryContentType: "video/mp4",
         source: new Blob([JSON.stringify(serialized)], {
           type: "application/octet-stream",
@@ -414,34 +658,113 @@ export function FilmCraftStudioFrame({
       onExported?.(assetId);
     } catch (err) {
       setNote(`Export failed: ${err instanceof Error ? err.message : "try again."}`);
+    } finally {
+      setExporting(false);
     }
-  }, [artifactWriter, nle, onExported, ownerId]);
+  }, [artifactWriter, exporting, nle, onExported, ownerId, renderValidatedMp4]);
 
   const saveAndReturn = useCallback(() => {
     if (!embedEnabled || !embedContext) return;
+    const dims = dimensionsForAspect(nle.aspect ?? "16:9");
+    const seqDur = sequenceDurationMs(nle);
     const minimalProject = {
       id: embedContext.projectId ?? "studio-next",
-      name: nle.projectName || "FinchVideo",
-      scenes: [],
-      width: 1280,
-      height: 720,
-      fps: 30,
-      background: "#000000",
+      name: nle.projectName || "Untitled video",
+      scenes:
+        seqDur > 0
+          ? [
+              {
+                id: "scene-1",
+                name: nle.projectName || "Main Sequence",
+                durationMs: seqDur,
+                background: "#0f172a",
+                objects: [],
+              },
+            ]
+          : [],
+      width: dims.width,
+      height: dims.height,
+      fps: 24,
+      background: "#0f172a",
     } as unknown as VideoProject;
-    const payload = buildFinishPayload({
+    const renderingPayload = buildFinishPayload({
       context: embedContext,
       project: minimalProject,
       renderState: "rendering",
       render: null,
     });
-    deliverFinish(payload, embedContext);
-    setNote("Saved and returned to course.");
-  }, [embedEnabled, embedContext, nle.projectName]);
+    deliverFinish(renderingPayload, embedContext);
+
+    if (!artifactWriter) {
+      setNote(
+        "Course return handshake sent, but shared MP4 upload is not connected in this build. Sign in to attach a rendered MP4 to the course block, or use Download MP4 to save locally.",
+      );
+      return;
+    }
+    if (seqDur <= 0) {
+      setNote("Add at least one clip to the timeline before rendering a course video.");
+      return;
+    }
+
+    void (async () => {
+      setExporting(true);
+      try {
+        const deliveryBlob = await renderValidatedMp4();
+        exportSeq += 1;
+        const assetId = `filmcraft-course-${exportSeq}`;
+        const serialized = serializeNleProject(nle);
+        const hasCaptions = nle.captions.length > 0;
+        const metadata = buildProducedAssetMetadata({
+          ownerId,
+          assetId,
+          name: serialized.projectName || "Untitled video",
+          deliveryExt: "mp4",
+          sourceExt: "fcproj",
+          hasCaptions,
+          durationMs: serialized.durationMs,
+        });
+        await writeDualArtifacts(artifactWriter, {
+          metadata,
+          delivery: deliveryBlob,
+          deliveryContentType: "video/mp4",
+          source: new Blob([JSON.stringify(serialized)], {
+            type: "application/octet-stream",
+          }),
+          captionsVtt: hasCaptions ? captionsToVtt(nle.captions) : undefined,
+        });
+        const readyPayload = buildFinishPayload({
+          context: embedContext,
+          project: minimalProject,
+          renderState: "ready",
+          render: {
+            exportId: assetId,
+            assetId,
+            objectKey: metadata.artifacts.delivery,
+            mp4Url: `/api/media/${metadata.artifacts.delivery}`,
+            posterUrl: null,
+            durationMs: serialized.durationMs,
+          },
+        });
+        deliverFinish(readyPayload, embedContext);
+        setDirty(false);
+        setNote("Rendered MP4 saved and returned to your course.");
+      } catch (err) {
+        setNote(
+          `Save and Return failed: ${err instanceof Error ? err.message : "try again."}`,
+        );
+      } finally {
+        setExporting(false);
+      }
+    })();
+  }, [artifactWriter, embedContext, embedEnabled, nle, ownerId, renderValidatedMp4]);
 
   const handleModeChange = useCallback((nextMode: "simple" | "advanced") => {
+    setContextMenu(null);
     setMode(nextMode);
     bridgeRef.current?.setMode(nextMode);
   }, []);
+
+  const projectTitle = nle.projectName ?? "Untitled video";
 
   if (mode === "advanced") {
     return (
@@ -474,6 +797,10 @@ export function FilmCraftStudioFrame({
         }}
         onBackToSimple={() => handleModeChange("simple")}
         onExport={() => void exportToLibrary()}
+        onDownloadMp4={() => void downloadMp4()}
+        onSaveProject={saveProject}
+        onSaveAndReturn={embedEnabled && embedContext ? saveAndReturn : undefined}
+        exporting={exporting}
         theme={resolvedTheme}
         demoOverlay={resolvedDemoOverlay}
       />
@@ -481,18 +808,37 @@ export function FilmCraftStudioFrame({
   }
 
   const advancedPreserved = hasAdvancedEdits(nle);
+  const saveDestinationHint =
+    embedEnabled && embedContext
+      ? "Where your video goes: Download MP4 saves a rendered MP4 file to this device. Save and Return sends the rendered video back to your course block."
+      : artifactWriter
+        ? "Where your video goes: Download MP4 saves a rendered MP4 file to this device. Export to library publishes to your shared Course Media library."
+        : "Where your video goes: Download MP4 saves a rendered MP4 file to this device. Sign in to enable Export to library for your shared Course Media library.";
+
+  const selectedOrFirstClip =
+    nle.clips.find((c) => c.id === nle.selectedClipId) ?? nle.clips[0] ?? null;
 
   return (
     <main
       className="filmcraft-studio-frame"
       data-theme={resolvedTheme}
       data-testid="filmcraft-studio-frame"
-      aria-label="FinchVideo studio-next workspace"
+      aria-label="FinchVideo workspace"
     >
       <header className="filmcraft-frame-head">
         <div className="filmcraft-frame-head-left">
           <h1>FinchVideo</h1>
-          <span className="muted">studio-next</span>
+          <input
+            type="text"
+            className="filmcraft-project-title-input"
+            aria-label="Project title"
+            data-testid="simple-project-title-input"
+            value={projectTitle}
+            placeholder="Untitled video"
+            onChange={(event) =>
+              commitNle((current) => ({ ...current, projectName: event.target.value }))
+            }
+          />
           {dirty && <span className="filmcraft-dirty">Unsaved changes</span>}
           {advancedPreserved && (
             <span
@@ -518,7 +864,27 @@ export function FilmCraftStudioFrame({
               {showRecord ? "Close Record" : "Record"}
             </button>
           )}
-          <button type="button" onClick={() => void exportToLibrary()}>
+          <button
+            type="button"
+            data-testid="filmcraft-save-project-btn"
+            onClick={saveProject}
+          >
+            Save project
+          </button>
+          <button
+            type="button"
+            data-testid="filmcraft-download-mp4-btn"
+            disabled={exporting}
+            onClick={() => void downloadMp4()}
+          >
+            {exporting ? "Rendering MP4..." : "Download MP4"}
+          </button>
+          <button
+            type="button"
+            data-testid="filmcraft-export-library-btn"
+            disabled={exporting}
+            onClick={() => void exportToLibrary()}
+          >
             Export to library
           </button>
           {customRiggingEnabled && (
@@ -551,6 +917,7 @@ export function FilmCraftStudioFrame({
             <button
               type="button"
               data-testid="filmcraft-save-and-return-btn"
+              disabled={exporting}
               onClick={saveAndReturn}
             >
               Save and Return
@@ -632,10 +999,12 @@ export function FilmCraftStudioFrame({
           activeSource={source}
           onSourceChange={setSource}
           onInsertAsset={insertAsset}
+          onInsertAssetAtPlayhead={insertAssetAtPlayhead}
           onUploadFiles={async (files) => {
             await uploadFiles(files);
           }}
           listingSource={listingSource}
+          onOpenContextMenu={setContextMenu}
         />
         <div className="filmcraft-frame-center">
           <CraftHostIframeViewport
@@ -650,15 +1019,58 @@ export function FilmCraftStudioFrame({
           />
           <PreviewStage
             state={nle}
+            libraryItems={libraryItems}
             playing={playing}
-            onTogglePlay={() => setPlaying((value) => !value)}
-            onSeek={(ms) => updateEphemeralNle((current) => ({ ...current, playheadMs: ms }))}
+            onTogglePlay={() => {
+              const end = sequenceDurationMs(nle);
+              if (!playing && end > 0 && nle.playheadMs >= end) {
+                updateEphemeralNle((cur) => ({ ...cur, playheadMs: 0 }));
+              }
+              setPlaying((value) => !value);
+            }}
+            onSeek={(ms) =>
+              updateEphemeralNle((current) => ({
+                ...current,
+                playheadMs: clampPlayheadMs(current, ms),
+              }))
+            }
+            onUploadFiles={async (files) => {
+              await uploadFiles(files);
+            }}
+            onAddCaptionAtPlayhead={() =>
+              commitNle((current) => addCaptionCueAt(current, current.playheadMs))
+            }
+            onSplitFirstEdit={
+              nle.clips.length === 1 && selectedOrFirstClip && selectedOrFirstClip.durationMs >= 400
+                ? () =>
+                    commitNle((current) => {
+                      const target =
+                        current.clips.find((c) => c.id === current.selectedClipId) ??
+                        current.clips[0];
+                      if (!target) return current;
+                      const cutAt =
+                        current.playheadMs > target.startMs &&
+                        current.playheadMs < target.startMs + target.durationMs
+                          ? current.playheadMs
+                          : target.startMs + Math.round(target.durationMs / 2);
+                      return {
+                        ...splitClipAt(current, target.id, cutAt),
+                        playheadMs: cutAt,
+                      };
+                    })
+                : undefined
+            }
+            saveDestinationHint={saveDestinationHint}
+            onOpenContextMenu={setContextMenu}
           />
         </div>
         <InspectorPanel
           state={nle}
           onTrim={(clipId, edge, toMs) =>
-            commitNle((current) => trimClip(current, clipId, edge, toMs))
+            commitNle((current) => {
+              const trimmed = trimClip(current, clipId, edge, toMs);
+              return { ...trimmed, playheadMs: clampPlayheadMs(trimmed, trimmed.playheadMs) };
+            })
           }
           onVolume={(clipId, volume) =>
             commitNle((current) => setClipVolume(current, clipId, volume))
@@ -670,6 +1082,9 @@ export function FilmCraftStudioFrame({
                 cue.id === cueId ? { ...cue, text } : cue,
               ),
             }))
+          }
+          onAddCaptionAtPlayhead={() =>
+            commitNle((current) => addCaptionCueAt(current, current.playheadMs))
           }
         />
       </div>
@@ -689,15 +1104,38 @@ export function FilmCraftStudioFrame({
               : current,
           )
         }
+        onSplitClipAt={(clipId, atMs) =>
+          commitNle((current) => splitClipAt(current, clipId, atMs))
+        }
+        onDeleteClip={(clipId) =>
+          commitNle((current) => deleteClipSimple(current, clipId))
+        }
+        onDuplicateClip={(clipId) =>
+          commitNle((current) => duplicateClipSimple(current, clipId))
+        }
+        onToggleMuteClip={(clipId) =>
+          commitNle((current) => toggleMuteClipSimple(current, clipId))
+        }
         onMoveClip={(clipId, toStartMs) =>
           commitNle((current) => moveClip(current, clipId, toStartMs))
         }
         onTrimClip={(clipId, edge, toMs) =>
-          commitNle((current) => trimClip(current, clipId, edge, toMs))
+          commitNle((current) => {
+            const trimmed = trimClip(current, clipId, edge, toMs);
+            return { ...trimmed, playheadMs: clampPlayheadMs(trimmed, trimmed.playheadMs) };
+          })
         }
-        onSeek={(ms) => updateEphemeralNle((current) => ({ ...current, playheadMs: ms }))}
+        onSeek={(ms) =>
+          updateEphemeralNle((current) => ({
+            ...current,
+            playheadMs: clampPlayheadMs(current, ms),
+          }))
+        }
+        onOpenContextMenu={setContextMenu}
       />
-      <div aria-live="polite">{note && <p className="muted">{note}</p>}</div>
+      <div aria-live="polite" data-testid="studio-next-note">
+        {note && <p className="muted">{note}</p>}
+      </div>
       {exportLog.length > 0 && (
         <section
           className="filmcraft-export-history"
@@ -712,6 +1150,11 @@ export function FilmCraftStudioFrame({
           </ul>
         </section>
       )}
+      <NleContextMenu
+        menu={contextMenu}
+        onClose={() => setContextMenu(null)}
+        theme={resolvedTheme}
+      />
       <FilmCraftTourOverlay />
     </main>
   );

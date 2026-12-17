@@ -1,13 +1,12 @@
 /**
- * FilmCraftAdvancedEditor (issue #527): the full FilmCraft Advanced NLE
- * surface reached by "Open in Advanced", implemented to Figma frame 19-2
- * (FinchLearn-Studio file, page "Studio-Next (FilmCraft NLE)").
+ * FilmCraftAdvancedEditor (issues #527 and #597): the full FinchVideo Advanced
+ * NLE surface reached by "Open in Advanced".
  *
- * Layers over the real FilmCraft WASM host bridge (filmcraftHost.ts,
- * open-course-format #2066) and shares ONE live NLE project state and
- * ONE shared media library with the Simple FilmCraftStudioFrame (#526).
- * Switching back to Simple keeps every edit intact with no export,
- * download, or conversion step.
+ * Layers over the real FinchVideo WASM host bridge (filmcraftHost.ts) and
+ * shares ONE live NLE project state and ONE shared media library with the
+ * Simple FilmCraftStudioFrame (#526). Switching between Simple and Advanced
+ * keeps every edit intact with zero loss, and persisted projects survive
+ * reloads and export real MP4 bytes.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MediaAsset } from "@finch-studio/media";
@@ -23,6 +22,10 @@ import {
   type DemoManipulationOverlay,
 } from "./FilmCraftAdvancedTimeline";
 import {
+  NleContextMenu,
+  type NleContextMenuState,
+} from "./NleContextMenu";
+import {
   buildFilmCraftFrameUrl,
   connectFilmCraftBridge,
   parseBareOrigin,
@@ -32,8 +35,11 @@ import {
 import type { SharedLibrarySource } from "../studio-next/sharedLibrary";
 import {
   addTimelineMarker,
+  addTitleOverlayClip,
   applyTrimMode,
   createNestedSequence,
+  deleteActiveClip,
+  duplicateActiveClip,
   exitNestedSequence,
   getActiveClips,
   getEffectiveSelectedIds,
@@ -41,9 +47,11 @@ import {
   isSnappingOn,
   moveClipAdvanced,
   openNestedSequence,
+  rippleDeleteActiveClip,
   splitClipWithLinks,
   threePointInsert,
   threePointOverwrite,
+  toggleMuteActiveClip,
   toggleTrackHidden,
   toggleTrackSyncLock,
   updateClipProps,
@@ -51,11 +59,14 @@ import {
   type NleTrimMode,
 } from "../studio-next/nleAdvanced";
 import {
+  addCaptionCueAt,
   addClip,
+  clampPlayheadMs,
   clipFromAsset,
-  nextClipId,
-  timelineDurationMs,
+  deleteCaptionCue,
+  sequenceDurationMs,
   trackEndMs,
+  updateCaptionCue,
   type NleAspect,
   type NleState,
   type NleTrackId,
@@ -85,12 +96,32 @@ export interface FilmCraftAdvancedEditorProps {
   onBridgeReady?: (bridge: FilmCraftBridge | null) => void;
   onBackToSimple: () => void;
   onExport: () => void;
+  onDownloadMp4?: (() => void) | undefined;
+  onSaveProject?: (() => void) | undefined;
+  onSaveAndReturn?: (() => void) | undefined;
+  exporting?: boolean;
   onBackToHub?: () => void;
   theme?: "dark" | "light";
   demoOverlay?: DemoManipulationOverlay | null;
 }
 
 const ASPECTS: NleAspect[] = ["16:9", "9:16", "1:1"];
+
+function defaultSourceWindow(asset: MediaAsset | null): {
+  playheadMs: number;
+  inMs: number;
+  outMs: number;
+} {
+  if (!asset) {
+    return { playheadMs: 0, inMs: 0, outMs: 0 };
+  }
+  const total = Math.max(1000, asset.durationMs ?? 12000);
+  return {
+    playheadMs: Math.min(2000, Math.round(total * 0.25)),
+    inMs: Math.min(1000, Math.round(total * 0.1)),
+    outMs: Math.min(total, Math.max(800, Math.round(total * 0.75))),
+  };
+}
 
 export function FilmCraftAdvancedEditor({
   state,
@@ -115,30 +146,34 @@ export function FilmCraftAdvancedEditor({
   onBridgeReady,
   onBackToSimple,
   onExport,
+  onDownloadMp4,
+  onSaveProject,
+  onSaveAndReturn,
+  exporting = false,
   onBackToHub,
   theme = "dark",
   demoOverlay = null,
 }: FilmCraftAdvancedEditorProps) {
+  const initialSource =
+    libraryItems.find((a) => a.name === "Lab_Demo_4K.mp4") ?? libraryItems[0] ?? null;
+  const initialWindow = defaultSourceWindow(initialSource);
+
   const [toolMode, setToolMode] = useState<NleToolMode>(
     demoOverlay?.rippleTrimDeltaMs !== undefined ? "ripple" : "select",
   );
   const [trimMode, setTrimMode] = useState<NleTrimMode>("ripple");
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(
-    libraryItems[0]?.id ?? null,
+    initialSource?.id ?? null,
   );
-  const [sourceAsset, setSourceAsset] = useState<MediaAsset | null>(
-    libraryItems.find((a) => a.name === "Lab_Demo_4K.mp4") ?? libraryItems[0] ?? null,
-  );
-  const [sourcePlayheadMs, setSourcePlayheadMs] = useState(5120);
-  const [sourceInMs, setSourceInMs] = useState(2000);
-  const [sourceOutMs, setSourceOutMs] = useState(11400);
+  const [sourceAsset, setSourceAsset] = useState<MediaAsset | null>(initialSource);
+  const [sourcePlayheadMs, setSourcePlayheadMs] = useState(initialWindow.playheadMs);
+  const [sourceInMs, setSourceInMs] = useState(initialWindow.inMs);
+  const [sourceOutMs, setSourceOutMs] = useState(initialWindow.outMs);
   const [sourcePlaying, setSourcePlaying] = useState(false);
   const [programPlaying, setProgramPlaying] = useState(false);
   const [reviewCopied, setReviewCopied] = useState(false);
+  const [contextMenu, setContextMenu] = useState<NleContextMenuState | null>(null);
 
-  // Responsive decisions recorded on #527 (open-course-format #2057 Q1 & Q3):
-  // <= 1280px collapses media browser drawer (icon rail stays visible);
-  // <= 1024px defaults PreviewStage to single Program monitor with 1-click toggle.
   const [browserCollapsed, setBrowserCollapsed] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth <= 1280 : false,
   );
@@ -198,28 +233,46 @@ export function FilmCraftAdvancedEditor({
 
   useEffect(() => {
     if (!sourceAsset && libraryItems.length > 0) {
-      setSourceAsset(libraryItems[0]);
-      setSelectedAssetId(libraryItems[0].id);
+      const first = libraryItems[0];
+      const win = defaultSourceWindow(first);
+      setSourceAsset(first);
+      setSelectedAssetId(first.id);
+      setSourcePlayheadMs(win.playheadMs);
+      setSourceInMs(win.inMs);
+      setSourceOutMs(win.outMs);
     }
   }, [libraryItems, sourceAsset]);
 
   // Program playback ticker when playing.
   useEffect(() => {
     if (!programPlaying) return;
+    const end = sequenceDurationMs(state);
+    if (end <= 0) {
+      setProgramPlaying(false);
+      return;
+    }
     const id = window.setInterval(() => {
       onEphemeralState((current) => {
-        const end = Math.max(1000, timelineDurationMs(current));
+        const seqEnd = sequenceDurationMs(current);
+        if (seqEnd <= 0) {
+          setProgramPlaying(false);
+          return { ...current, playheadMs: 0 };
+        }
         const next = current.playheadMs + 100;
-        return { ...current, playheadMs: next >= end ? 0 : next };
+        if (next >= seqEnd) {
+          setProgramPlaying(false);
+          return { ...current, playheadMs: seqEnd };
+        }
+        return { ...current, playheadMs: next };
       });
     }, 100);
     return () => window.clearInterval(id);
-  }, [programPlaying, onEphemeralState]);
+  }, [programPlaying, onEphemeralState, state]);
 
   // Source monitor playback ticker.
   useEffect(() => {
     if (!sourcePlaying || !sourceAsset) return;
-    const total = Math.max(1000, sourceAsset.durationMs ?? 18000);
+    const total = Math.max(1000, sourceAsset.durationMs ?? 12000);
     const id = window.setInterval(() => {
       setSourcePlayheadMs((prev) => (prev + 100 >= total ? 0 : prev + 100));
     }, 100);
@@ -227,12 +280,12 @@ export function FilmCraftAdvancedEditor({
   }, [sourcePlaying, sourceAsset]);
 
   const handleSelectAsset = useCallback((asset: MediaAsset) => {
+    const win = defaultSourceWindow(asset);
     setSelectedAssetId(asset.id);
     setSourceAsset(asset);
-    const total = Math.max(1000, asset.durationMs ?? 12000);
-    setSourcePlayheadMs(Math.min(2000, Math.round(total * 0.25)));
-    setSourceInMs(Math.min(1000, Math.round(total * 0.1)));
-    setSourceOutMs(Math.min(total, Math.max(1500, Math.round(total * 0.75))));
+    setSourcePlayheadMs(win.playheadMs);
+    setSourceInMs(win.inMs);
+    setSourceOutMs(win.outMs);
   }, []);
 
   const handleInsertAsset = useCallback(
@@ -240,6 +293,21 @@ export function FilmCraftAdvancedEditor({
       onCommitState((current) => {
         const targetTrack: NleTrackId = asset.kind === "audio" ? "a1" : "v1";
         const clip = clipFromAsset(asset, trackEndMs(current, targetTrack));
+        return addClip(current, clip);
+      });
+      bridgeRef.current?.insertAsset(insertForAsset(asset));
+    },
+    [onCommitState],
+  );
+
+  const handleInsertAssetAtPlayhead = useCallback(
+    (asset: MediaAsset) => {
+      onCommitState((current) => {
+        const targetTrack: NleTrackId = asset.kind === "audio" ? "a1" : "v1";
+        const clip = {
+          ...clipFromAsset(asset, current.playheadMs),
+          trackId: targetTrack,
+        };
         return addClip(current, clip);
       });
       bridgeRef.current?.insertAsset(insertForAsset(asset));
@@ -278,7 +346,10 @@ export function FilmCraftAdvancedEditor({
 
   const handleTrimClip = useCallback(
     (clipId: string, edge: "start" | "end", toMs: number) => {
-      onCommitState((current) => applyTrimMode(current, trimMode, clipId, edge, toMs));
+      onCommitState((current) => {
+        const next = applyTrimMode(current, trimMode, clipId, edge, toMs);
+        return { ...next, playheadMs: clampPlayheadMs(next, next.playheadMs) };
+      });
       bridgeRef.current?.sendCommand("trim", { mode: trimMode, clipId, edge, toMs });
     },
     [onCommitState, trimMode],
@@ -346,30 +417,52 @@ export function FilmCraftAdvancedEditor({
     bridgeRef.current?.sendCommand("add-marker", { timeMs: state.playheadMs });
   }, [onCommitState, state.playheadMs]);
 
+  const handleAddCaptionAtPlayhead = useCallback(() => {
+    onCommitState((current) =>
+      addCaptionCueAt(current, current.playheadMs, "New caption cue."),
+    );
+  }, [onCommitState]);
+
+  const handleToggleProgramPlay = useCallback(() => {
+    const end = sequenceDurationMs(state);
+    if (end <= 0) return;
+    if (!programPlaying && state.playheadMs >= end) {
+      onEphemeralState((cur) => ({ ...cur, playheadMs: 0 }));
+    }
+    setProgramPlaying((prev) => !prev);
+  }, [onEphemeralState, programPlaying, state]);
+
   const handleStepCut = useCallback(
     (direction: -1 | 1) => {
       onEphemeralState((current) => {
+        const end = sequenceDurationMs(current);
         const points = new Set<number>([0]);
         for (const clip of getActiveClips(current)) {
           points.add(clip.startMs);
           points.add(clip.startMs + clip.durationMs);
         }
         for (const marker of current.markers ?? []) {
-          points.add(marker.timeMs);
+          if (marker.timeMs <= end) points.add(marker.timeMs);
         }
         const sorted = [...points].sort((a, b) => a - b);
         if (direction < 0) {
           const prev = [...sorted].reverse().find((t) => t < current.playheadMs);
-          return { ...current, playheadMs: prev ?? 0 };
+          return { ...current, playheadMs: clampPlayheadMs(current, prev ?? 0) };
         }
         const next = sorted.find((t) => t > current.playheadMs);
-        return { ...current, playheadMs: next ?? sorted[sorted.length - 1] ?? current.playheadMs };
+        return {
+          ...current,
+          playheadMs: clampPlayheadMs(
+            current,
+            next ?? sorted[sorted.length - 1] ?? current.playheadMs,
+          ),
+        };
       });
     },
     [onEphemeralState],
   );
 
-  // Focus escape (F6): jump focus cleanly between CraftHostIframeViewport and FinchMediaSourceRail.
+  // Focus escape (F6): jump focus cleanly between Editor Viewport and Media Rail.
   const handleFocusEscape = useCallback(() => {
     const active = document.activeElement;
     const railEl = railRef.current;
@@ -478,8 +571,11 @@ export function FilmCraftAdvancedEditor({
           break;
         case "k":
         case " ":
+          if (target?.tagName === "BUTTON" || target?.getAttribute("role") === "menuitem") {
+            return;
+          }
           event.preventDefault();
-          setProgramPlaying((p) => !p);
+          handleToggleProgramPlay();
           break;
         case "j":
           event.preventDefault();
@@ -498,6 +594,7 @@ export function FilmCraftAdvancedEditor({
       handleStepCut,
       handleThreePointInsert,
       handleThreePointOverwrite,
+      handleToggleProgramPlay,
       onEphemeralState,
       onRedo,
       onUndo,
@@ -509,16 +606,23 @@ export function FilmCraftAdvancedEditor({
     ],
   );
 
-  const section508Passed = state.captions.length > 0;
-  const projectTitle = state.projectName ?? "Q4 Onboarding Explainer";
+  const hasMediaClips = getActiveClips(state).length > 0;
+  const captionsSynced = hasMediaClips && state.captions.length > 0;
+  const projectTitle = state.projectName ?? "Untitled video";
   const aspect = state.aspect ?? "16:9";
 
   const bridgePillText =
     bridgeStatus === "blocked"
-      ? "postMessage Bridge: Blocked"
+      ? "Origin Blocked"
       : bridgeStatus === "failed"
-        ? "postMessage Bridge: Failed"
-        : "postMessage Bridge: Connected";
+        ? "Engine Error"
+        : "Ready";
+
+  const captionCheckText = !hasMediaClips
+    ? "508 Preflight: Add Media"
+    : captionsSynced
+      ? "508 Preflight: Captions Synced"
+      : "508 Preflight: Needs Captions";
 
   return (
     <main
@@ -528,7 +632,7 @@ export function FilmCraftAdvancedEditor({
       aria-label="FinchVideo Advanced NLE workspace"
       onKeyDown={handleWorkspaceKeyDown}
     >
-      {/* Top StudioHeader matching Figma 19:4 */}
+      {/* Top StudioHeader */}
       <header className="fc-adv-header" data-testid="advanced-studio-header">
         <div className="fc-header-left">
           <button
@@ -538,13 +642,24 @@ export function FilmCraftAdvancedEditor({
           >
             &lt; Hub
           </button>
-          <h1 className="fc-project-title">{projectTitle}</h1>
+          <h1 className="sr-only">FinchVideo Advanced: {projectTitle || "Untitled video"}</h1>
+          <input
+            type="text"
+            className="fc-project-title-input"
+            aria-label="Project title"
+            data-testid="advanced-project-title-input"
+            value={projectTitle}
+            placeholder="Untitled video"
+            onChange={(event) =>
+              onCommitState((cur) => ({ ...cur, projectName: event.target.value }))
+            }
+          />
           <span className="fc-adv-badge">
             <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
               <rect x="1.5" y="2.5" width="10" height="8" rx="1.4" stroke="currentColor" strokeWidth="1.2" />
               <path d="M4 2.5V10.5M9 2.5V10.5" stroke="currentColor" strokeWidth="1.1" />
             </svg>
-            <span>FinchVideo Advanced NLE</span>
+            <span>FinchVideo Advanced</span>
           </span>
 
           <div className="fc-aspect-seg" role="group" aria-label="Stage aspect ratio">
@@ -615,17 +730,38 @@ export function FilmCraftAdvancedEditor({
           </span>
 
           <span
-            className={`fc-508-pill${section508Passed ? " is-passed" : " is-warn"}`}
+            className={`fc-508-pill${captionsSynced ? " is-passed" : " is-warn"}`}
             data-testid="section-508-pill"
           >
             <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
               <circle cx="6.5" cy="6.5" r="5" stroke="currentColor" strokeWidth="1.2" />
               <path d="M4.2 6.6L5.8 8.2L9 5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-            <span>
-              Section 508 Check: {section508Passed ? "Passed" : "Needs Captions"}
-            </span>
+            <span>{captionCheckText}</span>
           </span>
+
+          {onSaveProject && (
+            <button
+              type="button"
+              className="fc-share-btn"
+              data-testid="advanced-save-project-btn"
+              onClick={onSaveProject}
+            >
+              Save project
+            </button>
+          )}
+
+          {onDownloadMp4 && (
+            <button
+              type="button"
+              className="fc-share-btn"
+              data-testid="advanced-download-mp4-btn"
+              disabled={exporting}
+              onClick={onDownloadMp4}
+            >
+              {exporting ? "Rendering MP4..." : "Download MP4"}
+            </button>
+          )}
 
           <button
             type="button"
@@ -638,10 +774,23 @@ export function FilmCraftAdvancedEditor({
             {reviewCopied ? "Review Link Ready" : "Share Review Link"}
           </button>
 
+          {onSaveAndReturn && (
+            <button
+              type="button"
+              className="fc-share-btn"
+              data-testid="filmcraft-save-and-return-btn"
+              disabled={exporting}
+              onClick={onSaveAndReturn}
+            >
+              Save and Return
+            </button>
+          )}
+
           <button
             type="button"
             className="fc-save-export-btn"
             data-testid="advanced-save-export-btn"
+            disabled={exporting}
             onClick={onExport}
           >
             <span>Save &amp; Export</span>
@@ -658,7 +807,7 @@ export function FilmCraftAdvancedEditor({
         </div>
       </header>
 
-      {/* Main StudioWorkspaceRow matching Figma 19:47 */}
+      {/* Main StudioWorkspaceRow */}
       <div className="fc-workspace-row">
         <FilmCraftAdvancedMediaRail
           items={libraryItems}
@@ -667,6 +816,7 @@ export function FilmCraftAdvancedEditor({
           selectedAssetId={selectedAssetId}
           onSelectAsset={handleSelectAsset}
           onInsertAsset={handleInsertAsset}
+          onInsertAssetAtPlayhead={handleInsertAssetAtPlayhead}
           onUploadFiles={async (files) => {
             await onUploadFiles(files);
           }}
@@ -674,9 +824,49 @@ export function FilmCraftAdvancedEditor({
           browserCollapsed={browserCollapsed}
           onToggleBrowser={() => setBrowserCollapsed((c) => !c)}
           railRef={railRef}
+          state={state}
+          onSeek={(ms) =>
+            onEphemeralState((cur) => ({
+              ...cur,
+              playheadMs: clampPlayheadMs(cur, ms),
+            }))
+          }
+          onSelectClip={(clipId) =>
+            onEphemeralState((cur) => ({ ...cur, selectedClipId: clipId }))
+          }
+          onAddMarker={handleAddMarker}
+          onNestSelected={handleNestSelected}
+          onOpenNestedSequence={(seqId) =>
+            onEphemeralState((cur) => openNestedSequence(cur, seqId))
+          }
+          onExitNestedSequence={() =>
+            onCommitState((cur) => exitNestedSequence(cur))
+          }
+          onAddTitleOverlay={(text, durationMs, syncCaption) =>
+            onCommitState((cur) =>
+              addTitleOverlayClip(cur, text, durationMs, syncCaption),
+            )
+          }
+          onAddCaptionAtPlayhead={handleAddCaptionAtPlayhead}
+          onCaptionText={(cueId, text) =>
+            onCommitState((cur) => updateCaptionCue(cur, cueId, { text }))
+          }
+          onDeleteCaption={(cueId) =>
+            onCommitState((cur) => deleteCaptionCue(cur, cueId))
+          }
+          onUpdateClip={(clipId, patch) =>
+            onCommitState((cur) => updateClipProps(cur, clipId, patch))
+          }
+          onToggleAutoDuck={() =>
+            onCommitState((cur) => ({
+              ...cur,
+              autoDuckMusic: !(cur.autoDuckMusic ?? true),
+            }))
+          }
+          onOpenContextMenu={setContextMenu}
         />
 
-        {/* CraftHostIframeViewport container matching Figma 19:170 */}
+        {/* Advanced Editor Viewport */}
         <div
           ref={viewportRef}
           className="fc-adv-viewport"
@@ -689,9 +879,7 @@ export function FilmCraftAdvancedEditor({
                 className={`fc-bridge-dot${bridgeStatus === "blocked" || bridgeStatus === "failed" ? " is-error" : ""}`}
                 aria-hidden="true"
               />
-              <span className="fc-bridge-title">
-                CraftHostIframeViewport · FinchVideo WASM NLE Runtime
-              </span>
+              <span className="fc-bridge-title">FinchVideo Advanced Workspace</span>
               <span
                 className={`fc-bridge-pill${bridgeStatus === "blocked" || bridgeStatus === "failed" ? " is-error" : ""}`}
               >
@@ -704,7 +892,7 @@ export function FilmCraftAdvancedEditor({
               className="fc-bridge-f6-btn"
               onClick={handleFocusEscape}
             >
-              WebCodecs · COOP/COEP Isolated · F6: Jump Focus to Rail
+              Press F6 to switch focus between Rail and Editor
             </button>
           </div>
 
@@ -714,12 +902,10 @@ export function FilmCraftAdvancedEditor({
             </div>
           )}
 
-          {/* Real cross-origin isolated FilmCraft WASM iframe (hidden runtime engine host
-              when policy passes; preserves #2066 origin allowlist and postMessage bridge). */}
           {bridgeStatus !== "blocked" && frameUrl && (
             <iframe
               ref={iframeRef}
-              title="FinchVideo WASM NLE Runtime"
+              title="FinchVideo editor runtime"
               src={frameUrl}
               className="fc-wasm-bridge-frame"
               data-testid="craft-host-frame"
@@ -733,6 +919,7 @@ export function FilmCraftAdvancedEditor({
           <div className="fc-monitors-inspector-row">
             <FilmCraftAdvancedMonitors
               state={state}
+              libraryItems={libraryItems}
               sourceAsset={sourceAsset}
               sourcePlayheadMs={sourcePlayheadMs}
               sourceInMs={sourceInMs}
@@ -751,10 +938,13 @@ export function FilmCraftAdvancedEditor({
               }
               onThreePointInsert={handleThreePointInsert}
               onThreePointOverwrite={handleThreePointOverwrite}
-              onProgramTogglePlay={() => setProgramPlaying((p) => !p)}
+              onProgramTogglePlay={handleToggleProgramPlay}
               onStepPrevCut={() => handleStepCut(-1)}
               onStepNextCut={() => handleStepCut(1)}
               onExitNestedSequence={() => onCommitState((cur) => exitNestedSequence(cur))}
+              onAddMarker={handleAddMarker}
+              onAddCaptionAtPlayhead={handleAddCaptionAtPlayhead}
+              onOpenContextMenu={setContextMenu}
             />
 
             <FilmCraftAdvancedInspector
@@ -775,25 +965,9 @@ export function FilmCraftAdvancedEditor({
                 }))
               }
               onCaptionText={(cueId, text) =>
-                onCommitState((cur) => ({
-                  ...cur,
-                  captions: cur.captions.map((c) => (c.id === cueId ? { ...c, text } : c)),
-                }))
+                onCommitState((cur) => updateCaptionCue(cur, cueId, { text }))
               }
-              onAddCaptionAtPlayhead={() =>
-                onCommitState((cur) => ({
-                  ...cur,
-                  captions: [
-                    ...cur.captions,
-                    {
-                      id: nextClipId("cue"),
-                      startMs: cur.playheadMs,
-                      endMs: cur.playheadMs + 3000,
-                      text: "New caption cue.",
-                    },
-                  ],
-                }))
-              }
+              onAddCaptionAtPlayhead={handleAddCaptionAtPlayhead}
               onNestSelected={handleNestSelected}
               onOpenNestedSequence={(seqId) =>
                 onEphemeralState((cur) => openNestedSequence(cur, seqId))
@@ -817,13 +991,31 @@ export function FilmCraftAdvancedEditor({
               onEphemeralState((cur) => ({ ...cur, selectedClipId: clipId }))
             }
             onSeek={(ms) =>
-              onEphemeralState((cur) => ({ ...cur, playheadMs: Math.max(0, Math.round(ms)) }))
+              onEphemeralState((cur) => ({
+                ...cur,
+                playheadMs: clampPlayheadMs(cur, ms),
+              }))
             }
             onMoveClip={(clipId, toStartMs, toTrackId) =>
               onCommitState((cur) => moveClipAdvanced(cur, clipId, toStartMs, toTrackId))
             }
             onTrimClip={handleTrimClip}
             onSplitAt={handleSplitAt}
+            onDeleteClip={(clipId) =>
+              onCommitState((cur) => deleteActiveClip(cur, clipId))
+            }
+            onRippleDeleteClip={(clipId) =>
+              onCommitState((cur) => rippleDeleteActiveClip(cur, clipId))
+            }
+            onDuplicateClip={(clipId) =>
+              onCommitState((cur) => duplicateActiveClip(cur, clipId))
+            }
+            onToggleMuteClip={(clipId) =>
+              onCommitState((cur) => toggleMuteActiveClip(cur, clipId))
+            }
+            onNestClip={(clipId) =>
+              onCommitState((cur) => createNestedSequence(cur, [clipId]))
+            }
             onAddMarker={handleAddMarker}
             onToggleSnapping={() =>
               onEphemeralState((cur) => ({ ...cur, snapping: !isSnappingOn(cur) }))
@@ -853,14 +1045,21 @@ export function FilmCraftAdvancedEditor({
             onFitZoom={() =>
               onEphemeralState((cur) => ({ ...cur, pxPerSecond: 25 }))
             }
+            onOpenContextMenu={setContextMenu}
             demoOverlay={demoOverlay}
           />
 
-          <div className="fc-status-live" aria-live="polite">
+          <div className="fc-status-live" aria-live="polite" data-testid="studio-next-note">
             {note && <span>{note}</span>}
           </div>
         </div>
       </div>
+
+      <NleContextMenu
+        menu={contextMenu}
+        onClose={() => setContextMenu(null)}
+        theme={theme}
+      />
     </main>
   );
 }

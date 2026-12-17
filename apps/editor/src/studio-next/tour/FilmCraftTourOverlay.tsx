@@ -53,10 +53,10 @@ export function FilmCraftTourOverlay({ userId }: FilmCraftTourOverlayProps) {
         data-testid="filmcraft-tour-offer"
         role="dialog"
         aria-modal="true"
-        aria-label="FilmCraft workspace tour"
+        aria-label="FinchVideo workspace tour"
       >
         <div className="filmcraft-tour-card">
-          <h3>Take a quick tour of FilmCraft?</h3>
+          <h2>Take a quick tour of FinchVideo?</h2>
           <p>
             Learn how to pick or upload media, build your timeline, add captions, preview, and
             save to the shared library in 6 quick steps.
@@ -107,7 +107,7 @@ export function FilmCraftTourOverlay({ userId }: FilmCraftTourOverlayProps) {
         <div className="filmcraft-tour-progress">
           Step {stepIndex + 1} of {FILMCRAFT_TOUR_STEPS.length}
         </div>
-        <h3>{step.title}</h3>
+        <h2>{step.title}</h2>
         <p>{step.body}</p>
         <div className="filmcraft-tour-actions">
           {!isFirst && (

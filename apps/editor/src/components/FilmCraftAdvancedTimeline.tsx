@@ -1,19 +1,15 @@
 /**
- * FilmCraftAdvancedTimeline (issue #527): the full NLE Multi-Track Timeline
- * matching Figma node 19:335 (TimelineToolbar, TimelineRulerAndMarkers,
- * TimelineManipulationStates, and ManipulationStatesLegend).
+ * FilmCraftAdvancedTimeline (issues #527 and #597): the full NLE Multi-Track
+ * Timeline (TimelineToolbar, TimelineRulerAndMarkers, TimelineManipulationStates,
+ * and ManipulationStatesLegend).
  *
  * Interactive timeline manipulation states:
  * - Multi-track clip drag with Ghost Origin dashed placeholder, drag delta
  *   arrow, elevated mid-drag clip (2px #2563EB), and Magnetic Snap Guide
- * - Active Ripple / Roll / Slip / Slide / Rate Stretch trim handles (amber
- *   #FBBF24 grip bars + live delta callout pill)
- * - Razor / Add Edit cut line (coral #F87171 across V1+A1 + scissors callout)
- * - Magnetic Snap Guide line (cyan #38BDF8 + ruler SNAP pill + guide callout)
- * - Linked Selection (V1+A1 badges on track headers and linked clips)
- * - Per-track Sync Locks and visibility toggles across 3 Video + 2 Audio tracks
- * - Nested sequence compound clips (double-click or click Open to step inside)
- * - Direct drag-drop from SharedMediaBrowser or OS files onto any track lane
+ * - Active Ripple / Roll / Slip / Slide / Rate Stretch trim handles
+ * - Razor / Add Edit cut line
+ * - Honest sequence duration readout + playhead clamping on click and drag
+ * - Right-click and keyboard (Shift+F10 / ContextMenu) clip context menu
  */
 import { useMemo, useRef, useState } from "react";
 import type { MediaAsset } from "@finch-studio/media";
@@ -38,11 +34,17 @@ import {
 } from "../studio-next/nleAdvanced";
 import {
   ADVANCED_NLE_TRACKS,
-  timelineDurationMs,
+  sequenceDurationMs,
   type NleClip,
   type NleState,
   type NleTrackId,
 } from "../studio-next/nleState";
+import {
+  anchorPositionFromElement,
+  isKeyboardContextMenuEvent,
+  type NleContextMenuItem,
+  type NleContextMenuState,
+} from "./NleContextMenu";
 
 export interface DemoManipulationOverlay {
   /** Show the Figma 19-2 mid-drag ghost + delta arrow on V2. */
@@ -69,6 +71,11 @@ export interface FilmCraftAdvancedTimelineProps {
   onMoveClip: (clipId: string, toStartMs: number, toTrackId?: NleTrackId) => void;
   onTrimClip: (clipId: string, edge: "start" | "end", toMs: number) => void;
   onSplitAt: (clipId: string, atMs: number) => void;
+  onDeleteClip?: ((clipId: string) => void) | undefined;
+  onRippleDeleteClip?: ((clipId: string) => void) | undefined;
+  onDuplicateClip?: ((clipId: string) => void) | undefined;
+  onToggleMuteClip?: ((clipId: string) => void) | undefined;
+  onNestClip?: ((clipId: string) => void) | undefined;
   onAddMarker: () => void;
   onToggleSnapping: () => void;
   onToggleLinkedSelection: () => void;
@@ -79,6 +86,7 @@ export interface FilmCraftAdvancedTimelineProps {
   onOpenNestedSequence: (sequenceId: string) => void;
   onExitNestedSequence: () => void;
   onFitZoom: () => void;
+  onOpenContextMenu?: ((menu: NleContextMenuState) => void) | undefined;
   demoOverlay?: DemoManipulationOverlay | null;
 }
 
@@ -129,6 +137,11 @@ export function FilmCraftAdvancedTimeline({
   onMoveClip,
   onTrimClip,
   onSplitAt,
+  onDeleteClip,
+  onRippleDeleteClip,
+  onDuplicateClip,
+  onToggleMuteClip,
+  onNestClip,
   onAddMarker,
   onToggleSnapping,
   onToggleLinkedSelection,
@@ -139,36 +152,47 @@ export function FilmCraftAdvancedTimeline({
   onOpenNestedSequence,
   onExitNestedSequence,
   onFitZoom,
+  onOpenContextMenu,
   demoOverlay = null,
 }: FilmCraftAdvancedTimelineProps) {
   const [drag, setDrag] = useState<ActiveDragState | null>(null);
   const [trimDrag, setTrimDrag] = useState<ActiveTrimState | null>(null);
   const laneScrollRef = useRef<HTMLDivElement | null>(null);
+  const rulerScrubRef = useRef<HTMLDivElement | null>(null);
 
   const activeNested = getActiveNestedSequence(state);
   const activeClips = getActiveClips(state);
-  const totalDurationMs = activeNested
+  const seqDurationMs = activeNested
+    ? activeNested.durationMs
+    : sequenceDurationMs(state);
+  const gridDurationMs = activeNested
     ? Math.max(15000, activeNested.durationMs + 5000)
-    : Math.max(45000, timelineDurationMs(state));
+    : Math.max(45000, seqDurationMs);
+
+  const clampSeekMs = (candidateMs: number) =>
+    Math.min(seqDurationMs, Math.max(0, Math.round(candidateMs)));
+
+  const clampedPlayheadMs = clampSeekMs(state.playheadMs);
+
   const pxPerSec = Math.max(10, state.pxPerSecond);
   const msToPx = (ms: number) => (ms / 1000) * pxPerSec;
   const pxToMs = (px: number) => Math.max(0, Math.round((px / pxPerSec) * 1000));
 
-  const timelineTrackWidth = Math.max(960, Math.ceil(msToPx(totalDurationMs)) + 60);
+  const timelineTrackWidth = Math.max(960, Math.ceil(msToPx(gridDurationMs)) + 60);
   const selectedIds = useMemo(() => new Set(getEffectiveSelectedIds(state)), [state]);
   const snappingOn = isSnappingOn(state);
   const linkedOn = isLinkedSelectionOn(state);
   const syncLocksActive = ADVANCED_NLE_TRACKS.some((t) => isTrackSyncLocked(state, t.id));
 
   const tickMarks = useMemo(() => {
-    const totalSecs = Math.ceil(totalDurationMs / 1000);
+    const totalSecs = Math.ceil(gridDurationMs / 1000);
     const step = totalSecs > 90 ? 10 : 5;
     const ticks: number[] = [];
     for (let s = 0; s <= totalSecs; s += step) {
       ticks.push(s * 1000);
     }
     return ticks;
-  }, [totalDurationMs]);
+  }, [gridDurationMs]);
 
   const activeSnapGuideMs =
     drag?.snapTarget?.timeMs ?? trimDrag?.snapTarget?.timeMs ?? demoOverlay?.snapGuideMs ?? null;
@@ -179,9 +203,100 @@ export function FilmCraftAdvancedTimeline({
     null;
 
   const showRazorLine = toolMode === "razor" || demoOverlay?.showRazorCallout === true;
-  const playheadPx = msToPx(state.playheadMs);
+  const playheadPx = msToPx(clampedPlayheadMs);
+
+  const seekFromRulerClientX = (clientX: number, rulerEl: HTMLElement | null) => {
+    if (!rulerEl) return;
+    const rect = rulerEl.getBoundingClientRect();
+    const raw = pxToMs(clientX - rect.left);
+    const { snappedMs } = snapTimeMs(state, raw);
+    onSeek(clampSeekMs(snappedMs));
+  };
+
+  const beginRulerScrub = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    const rulerEl = event.currentTarget;
+    seekFromRulerClientX(event.clientX, rulerEl);
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      seekFromRulerClientX(moveEvent.clientX, rulerScrubRef.current ?? rulerEl);
+    };
+    const handleUp = () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+    };
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+  };
+
+  const buildClipMenuItems = (clip: NleClip): NleContextMenuItem[] => {
+    const canSplitAtPlayhead =
+      clampedPlayheadMs > clip.startMs &&
+      clampedPlayheadMs < clip.startMs + clip.durationMs;
+    const items: NleContextMenuItem[] = [
+      {
+        id: "select-clip",
+        label: "Select clip",
+        onSelect: () => onSelectClip(clip.id),
+      },
+      {
+        id: "split-clip",
+        label: "Split at playhead",
+        shortcut: "C",
+        disabled: !canSplitAtPlayhead,
+        onSelect: () => onSplitAt(clip.id, clampedPlayheadMs),
+      },
+    ];
+    if (onDuplicateClip) {
+      items.push({
+        id: "duplicate-clip",
+        label: "Duplicate clip",
+        onSelect: () => onDuplicateClip(clip.id),
+      });
+    }
+    if (onToggleMuteClip) {
+      items.push({
+        id: "mute-clip",
+        label: clip.volume === 0 ? "Unmute clip" : "Mute clip",
+        onSelect: () => onToggleMuteClip(clip.id),
+      });
+    }
+    if (clip.nestedSequenceId) {
+      const seqId = clip.nestedSequenceId;
+      items.push({
+        id: "open-nested",
+        label: "Open nested sequence",
+        onSelect: () => onOpenNestedSequence(seqId),
+      });
+    } else if (!activeNested && onNestClip) {
+      items.push({
+        id: "nest-clip",
+        label: "Nest clip",
+        onSelect: () => onNestClip(clip.id),
+      });
+    }
+    if (onRippleDeleteClip) {
+      items.push({
+        id: "ripple-delete-clip",
+        label: "Ripple delete clip",
+        danger: true,
+        onSelect: () => onRippleDeleteClip(clip.id),
+      });
+    }
+    if (onDeleteClip) {
+      items.push({
+        id: "delete-clip",
+        label: "Delete clip",
+        shortcut: "Del",
+        danger: true,
+        onSelect: () => onDeleteClip(clip.id),
+      });
+    }
+    return items;
+  };
 
   const beginClipDrag = (event: React.PointerEvent, clip: NleClip) => {
+    if (event.button !== 0) return;
     if (toolMode === "razor") {
       event.stopPropagation();
       const lane = event.currentTarget.parentElement;
@@ -190,7 +305,7 @@ export function FilmCraftAdvancedTimeline({
         const atMs = pxToMs(event.clientX - rect.left);
         onSplitAt(clip.id, atMs);
       } else {
-        onSplitAt(clip.id, state.playheadMs);
+        onSplitAt(clip.id, clampedPlayheadMs);
       }
       return;
     }
@@ -200,14 +315,14 @@ export function FilmCraftAdvancedTimeline({
     const originStart = clip.startMs;
     const originTrack = clip.trackId;
     let latestStart = originStart;
-    let latestTrack = originTrack;
+    const latestTrack = originTrack;
     let moved = false;
 
     const handleMove = (moveEvent: PointerEvent) => {
       const dx = moveEvent.clientX - startX;
       if (!moved && Math.abs(dx) < 4) return;
       moved = true;
-      const rawMs = Math.max(0, originStart + pxToMs(dx));
+      const rawMs = Math.max(0, originStart + Math.round((dx / pxPerSec) * 1000));
       const { snappedMs, snapTarget } = snapTimeMs(state, rawMs, {
         excludeClipIds: [clip.id],
       });
@@ -241,6 +356,7 @@ export function FilmCraftAdvancedTimeline({
     clip: NleClip,
     edge: "start" | "end",
   ) => {
+    if (event.button !== 0) return;
     event.stopPropagation();
     onSelectClip(clip.id);
     const startX = event.clientX;
@@ -249,7 +365,7 @@ export function FilmCraftAdvancedTimeline({
 
     const handleMove = (moveEvent: PointerEvent) => {
       const dx = moveEvent.clientX - startX;
-      const rawMs = Math.max(0, originEdgeMs + pxToMs(dx));
+      const rawMs = Math.max(0, originEdgeMs + Math.round((dx / pxPerSec) * 1000));
       const { snappedMs, snapTarget } = snapTimeMs(state, rawMs, {
         excludeClipIds: [clip.id],
       });
@@ -298,7 +414,9 @@ export function FilmCraftAdvancedTimeline({
           <span className="fc-timeline-heading">
             {activeNested ? `Nested: ${activeNested.name}` : "NLE Multi-Track Timeline"}
           </span>
-          <span className="fc-mono-meta">{formatTimecodeCs(totalDurationMs)}</span>
+          <span className="fc-mono-meta" data-testid="advanced-sequence-duration">
+            {formatTimecodeCs(seqDurationMs)}
+          </span>
 
           {activeNested && (
             <button
@@ -337,7 +455,7 @@ export function FilmCraftAdvancedTimeline({
             data-testid="tool-razor-btn"
             onClick={() => {
               if (toolMode === "razor" && state.selectedClipId) {
-                onSplitAt(state.selectedClipId, state.playheadMs);
+                onSplitAt(state.selectedClipId, clampedPlayheadMs);
               } else {
                 onToolModeChange("razor");
               }
@@ -401,26 +519,32 @@ export function FilmCraftAdvancedTimeline({
             <div className="fc-tracks-locks-head">TRACKS &amp; LOCKS</div>
             <div className="fc-ruler-track">
               <div
+                ref={rulerScrubRef}
                 className="fc-ruler-scrub-hit"
+                data-testid="advanced-timeline-ruler"
                 role="slider"
                 tabIndex={0}
                 aria-label="Timeline playhead ruler"
                 aria-valuemin={0}
-                aria-valuemax={totalDurationMs}
-                aria-valuenow={state.playheadMs}
+                aria-valuemax={seqDurationMs}
+                aria-valuenow={clampedPlayheadMs}
+                onPointerDown={beginRulerScrub}
                 onClick={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  const raw = pxToMs(event.clientX - rect.left);
-                  const { snappedMs } = snapTimeMs(state, raw);
-                  onSeek(snappedMs);
+                  seekFromRulerClientX(event.clientX, event.currentTarget);
                 }}
                 onKeyDown={(event) => {
                   if (event.key === "ArrowRight") {
                     event.preventDefault();
-                    onSeek(Math.min(totalDurationMs, state.playheadMs + 500));
+                    onSeek(clampSeekMs(clampedPlayheadMs + 500));
                   } else if (event.key === "ArrowLeft") {
                     event.preventDefault();
-                    onSeek(Math.max(0, state.playheadMs - 500));
+                    onSeek(clampSeekMs(clampedPlayheadMs - 500));
+                  } else if (event.key === "Home") {
+                    event.preventDefault();
+                    onSeek(0);
+                  } else if (event.key === "End") {
+                    event.preventDefault();
+                    onSeek(seqDurationMs);
                   }
                 }}
               />
@@ -449,7 +573,7 @@ export function FilmCraftAdvancedTimeline({
                     data-testid={`marker-${marker.id}`}
                     onClick={(event) => {
                       event.stopPropagation();
-                      onSeek(marker.timeMs);
+                      onSeek(clampSeekMs(marker.timeMs));
                     }}
                   >
                     {isSnappedMarker
@@ -464,7 +588,7 @@ export function FilmCraftAdvancedTimeline({
                 style={{ left: playheadPx }}
                 data-testid="timeline-playhead-badge"
               >
-                {formatTimecodeCs(state.playheadMs)}
+                {formatTimecodeCs(clampedPlayheadMs)}
               </div>
             </div>
           </div>
@@ -551,10 +675,11 @@ export function FilmCraftAdvancedTimeline({
                   <div
                     className="fc-track-lane"
                     onClick={(event) => {
+                      if (event.target !== event.currentTarget) return;
                       const rect = event.currentTarget.getBoundingClientRect();
                       const raw = pxToMs(event.clientX - rect.left);
                       const { snappedMs } = snapTimeMs(state, raw);
-                      onSeek(snappedMs);
+                      onSeek(clampSeekMs(snappedMs));
                     }}
                     onDragOver={(event) => {
                       if (
@@ -599,6 +724,7 @@ export function FilmCraftAdvancedTimeline({
                             key={cue.id}
                             className="fc-clip fc-clip-v3"
                             style={{ left, width }}
+                            title={cue.text}
                             data-testid={`caption-clip-${cue.id}`}
                           >
                             <div className="fc-clip-title">VTT: {cue.text}</div>
@@ -682,12 +808,29 @@ export function FilmCraftAdvancedTimeline({
                           <div
                             role="button"
                             tabIndex={0}
+                            title={clip.name}
                             data-testid={`timeline-clip-${clip.id}`}
-                            aria-label={`${clip.name}, track ${track.id.toUpperCase()}, starts ${formatTimecodeTenths(renderStartMs)}, duration ${(renderDurationMs / 1000).toFixed(1)}s`}
                             aria-pressed={selected}
                             className={`fc-clip fc-clip-${track.id}${clip.kind === "nested" ? " is-nested" : ""}${selected ? " is-selected" : ""}${isRippleActive ? " is-ripple-active" : ""}${isDragging ? " is-mid-drag" : ""}`}
                             style={{ left, width }}
                             onPointerDown={(event) => beginClipDrag(event, clip)}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onSelectClip(clip.id);
+                            }}
+                            onContextMenu={(event) => {
+                              if (!onOpenContextMenu) return;
+                              event.preventDefault();
+                              event.stopPropagation();
+                              onSelectClip(clip.id);
+                              onOpenContextMenu({
+                                x: event.clientX,
+                                y: event.clientY,
+                                title: clip.name,
+                                items: buildClipMenuItems(clip),
+                                returnFocusEl: event.currentTarget,
+                              });
+                            }}
                             onDoubleClick={(event) => {
                               event.stopPropagation();
                               if (clip.nestedSequenceId) {
@@ -695,6 +838,19 @@ export function FilmCraftAdvancedTimeline({
                               }
                             }}
                             onKeyDown={(event) => {
+                              if (isKeyboardContextMenuEvent(event) && onOpenContextMenu) {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                onSelectClip(clip.id);
+                                const pos = anchorPositionFromElement(event.currentTarget);
+                                onOpenContextMenu({
+                                  ...pos,
+                                  title: clip.name,
+                                  items: buildClipMenuItems(clip),
+                                  returnFocusEl: event.currentTarget,
+                                });
+                                return;
+                              }
                               if (event.key === "Enter") {
                                 event.preventDefault();
                                 if (clip.nestedSequenceId) {
@@ -702,12 +858,24 @@ export function FilmCraftAdvancedTimeline({
                                 } else {
                                   onSelectClip(clip.id);
                                 }
+                              } else if (event.key === "ArrowRight" && event.shiftKey) {
+                                event.preventDefault();
+                                onTrimClip(clip.id, "end", clip.startMs + clip.durationMs + 500);
+                              } else if (event.key === "ArrowLeft" && event.shiftKey) {
+                                event.preventDefault();
+                                onTrimClip(clip.id, "end", clip.startMs + clip.durationMs - 500);
                               } else if (event.key === "ArrowRight") {
                                 event.preventDefault();
                                 onMoveClip(clip.id, clip.startMs + 500);
                               } else if (event.key === "ArrowLeft") {
                                 event.preventDefault();
                                 onMoveClip(clip.id, Math.max(0, clip.startMs - 500));
+                              } else if (
+                                (event.key === "Delete" || event.key === "Backspace") &&
+                                onDeleteClip
+                              ) {
+                                event.preventDefault();
+                                onDeleteClip(clip.id);
                               }
                             }}
                           >
@@ -737,10 +905,13 @@ export function FilmCraftAdvancedTimeline({
                                   }`
                                 : isRippleActive
                                   ? `${trimMode === "ripple" ? "Ripple" : trimMode} Trim Active`
-                                  : clip.audioNote
-                                    ? clip.audioNote
-                                    : `${formatTimecodeTenths(clip.startMs)} - ${formatTimecodeTenths(clip.startMs + clip.durationMs)}`}
+                                  : clip.volume === 0
+                                    ? "Muted"
+                                    : clip.audioNote
+                                      ? clip.audioNote
+                                      : `${formatTimecodeTenths(clip.startMs)} - ${formatTimecodeTenths(clip.startMs + clip.durationMs)}`}
                             </div>
+                            <span className="sr-only"> ({track.id.toUpperCase()})</span>
 
                             {isAudio && (
                               <div className="fc-waveform-bars" aria-hidden="true">
@@ -751,52 +922,20 @@ export function FilmCraftAdvancedTimeline({
                             )}
                           </div>
 
-                          {/* Interactive Start & End Trim Handles (siblings, not nested inside role="button") */}
+                          {/* Pointer trim handles (keyboard trim via Shift+Arrows on clip or Inspector Trim tab) */}
                           <div
-                            role="slider"
-                            tabIndex={0}
-                            aria-label={`Trim ${clip.name} start edge (${trimMode})`}
-                            aria-valuemin={0}
-                            aria-valuemax={clip.startMs + clip.durationMs - 100}
-                            aria-valuenow={clip.startMs}
+                            aria-hidden="true"
                             className={`fc-trim-handle fc-trim-handle-start${isDragging ? " is-mid-drag-handle" : ""}`}
                             style={{ left }}
                             onPointerDown={(event) => beginTrimDrag(event, clip, "start")}
-                            onKeyDown={(event) => {
-                              if (event.key === "ArrowRight") {
-                                event.preventDefault();
-                                event.stopPropagation();
-                                onTrimClip(clip.id, "start", clip.startMs + 500);
-                              } else if (event.key === "ArrowLeft") {
-                                event.preventDefault();
-                                event.stopPropagation();
-                                onTrimClip(clip.id, "start", Math.max(0, clip.startMs - 500));
-                              }
-                            }}
                           />
 
                           <div
-                            role="slider"
-                            tabIndex={0}
+                            aria-hidden="true"
                             data-testid={`trim-handle-end-${clip.id}`}
-                            aria-label={`Trim ${clip.name} end edge (${trimMode})`}
-                            aria-valuemin={clip.startMs + 100}
-                            aria-valuemax={totalDurationMs}
-                            aria-valuenow={clip.startMs + clip.durationMs}
                             className={`fc-trim-handle fc-trim-handle-end${isRippleActive ? " is-active-ripple" : ""}${isDragging ? " is-mid-drag-handle" : ""}`}
                             style={{ left: left + width - (isRippleActive ? 14 : 10) }}
                             onPointerDown={(event) => beginTrimDrag(event, clip, "end")}
-                            onKeyDown={(event) => {
-                              if (event.key === "ArrowRight") {
-                                event.preventDefault();
-                                event.stopPropagation();
-                                onTrimClip(clip.id, "end", clip.startMs + clip.durationMs + 500);
-                              } else if (event.key === "ArrowLeft") {
-                                event.preventDefault();
-                                event.stopPropagation();
-                                onTrimClip(clip.id, "end", clip.startMs + clip.durationMs - 500);
-                              }
-                            }}
                           >
                             {isRippleActive && (
                               <span className="fc-trim-grip" aria-hidden="true">
@@ -880,7 +1019,7 @@ export function FilmCraftAdvancedTimeline({
         </div>
       </div>
 
-      {/* Bottom Manipulation States Legend matching Figma 19:838 */}
+      {/* Bottom Manipulation States Legend */}
       <div className="fc-manipulation-legend" data-testid="manipulation-states-legend">
         <div className="fc-legend-items">
           <span className="fc-legend-item">
@@ -897,7 +1036,7 @@ export function FilmCraftAdvancedTimeline({
           </span>
           <span className="fc-legend-item">
             <i className="fc-dot fc-dot-snap" aria-hidden="true" />
-            Magnetic Snap Guide ({formatTimecodeCs(activeSnapGuideMs ?? 22000)})
+            Magnetic Snap Guide ({formatTimecodeCs(activeSnapGuideMs ?? clampedPlayheadMs)})
           </span>
           <span className="fc-legend-item">
             <i className="fc-dot fc-dot-linked" aria-hidden="true" />
