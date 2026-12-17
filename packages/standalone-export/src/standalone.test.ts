@@ -278,6 +278,180 @@ describe("xapi", () => {
     expect(player).toContain("0.95");
   });
 
+  // Execute the generated player page script against stub window,
+  // document, fetch, and console, so the statement actor shape and the
+  // error surfacing are tested as the LRS would see them, not just as
+  // strings present in the page.
+  type PlayerRun = {
+    statements: Array<Record<string, unknown>>;
+    errors: string[];
+    status: { hidden: boolean; textContent: string };
+    fire: (event: string) => void;
+  };
+  function runPlayer(
+    actor: unknown,
+    respond: () => Promise<unknown> = async () => ({
+      ok: true,
+      status: 204,
+      text: async () => "",
+    }),
+  ): PlayerRun {
+    const entries = readZip(buildXapiPackage(videoProject()));
+    const player = decode(entries.find((e) => e.name === "index.html")!.data);
+    const script = player.split("<script>")[1].split("</script>")[0];
+    const listeners = new Map<string, () => void>();
+    const video = {
+      ended: false,
+      duration: 100,
+      currentTime: 0,
+      addEventListener: (event: string, handler: () => void) => {
+        listeners.set(event, handler);
+      },
+    };
+    const status = { hidden: true, textContent: "" };
+    const statements: Array<Record<string, unknown>> = [];
+    const errors: string[] = [];
+    const fetchStub = (_url: string, init: { body: string }) => {
+      statements.push(JSON.parse(init.body) as Record<string, unknown>);
+      return respond();
+    };
+    const qs = new URLSearchParams({
+      endpoint: "https://lrs.example/xapi/",
+      auth: "Basic dGVzdDp0ZXN0",
+      actor: JSON.stringify(actor),
+      registration: "5389a4bc-e382-48bf-aae9-73bef90dacdd",
+    });
+    const run = new Function("window", "document", "fetch", "console", script) as (
+      windowArg: unknown,
+      documentArg: unknown,
+      fetchArg: unknown,
+      consoleArg: unknown,
+    ) => void;
+    run(
+      { location: { search: `?${qs.toString()}` } },
+      { getElementById: (id: string) => (id === "lesson" ? video : status) },
+      fetchStub,
+      {
+        error: (...args: unknown[]) => {
+          errors.push(args.map(String).join(" "));
+        },
+      },
+    );
+    return { statements, errors, status, fire: (event) => listeners.get(event)?.() };
+  }
+  const flushPlayer = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  it("normalizes the SCORM Cloud legacy TinCan actor into a valid Agent (issue #583)", async () => {
+    // Verbatim shape captured in the OCF repo test
+    // xapi-scormcloud-legacy-launch.test.tsx (2026-10-19 launch): name is
+    // an array, account is an array, and the account keys are the legacy
+    // accountServiceHomePage and accountName.
+    const run = runPlayer({
+      name: ["Sweep Runner"],
+      account: [
+        {
+          accountServiceHomePage: "http://cloud.scorm.com",
+          accountName: "6EEC7ZJTV6|sweeprunner@example.com",
+        },
+      ],
+      objectType: "Agent",
+    });
+    run.fire("play");
+    run.fire("ended");
+    await flushPlayer();
+    expect(run.statements.length).toBeGreaterThan(0);
+    for (const stmt of run.statements) {
+      expect(stmt.actor).toEqual({
+        name: "Sweep Runner",
+        account: {
+          homePage: "http://cloud.scorm.com",
+          name: "6EEC7ZJTV6|sweeprunner@example.com",
+        },
+        objectType: "Agent",
+      });
+    }
+    const verbs = run.statements.map((stmt) => (stmt.verb as { id: string }).id);
+    expect(verbs.some((verb) => verb.endsWith("/initialized"))).toBe(true);
+    expect(verbs.some((verb) => verb.endsWith("/completed"))).toBe(true);
+    expect(run.errors).toEqual([]);
+    expect(run.status.hidden).toBe(true);
+  });
+
+  it("unwraps mbox arrays and single-object legacy account keys", async () => {
+    const mboxRun = runPlayer({ name: ["Ada"], mbox: ["mailto:ada@example.com"] });
+    mboxRun.fire("play");
+    await flushPlayer();
+    expect(mboxRun.statements[0].actor).toEqual({
+      name: "Ada",
+      mbox: "mailto:ada@example.com",
+    });
+    const accountRun = runPlayer({
+      name: "Ada",
+      account: { accountServiceHomePage: "https://example.com", accountName: "ada" },
+    });
+    accountRun.fire("play");
+    await flushPlayer();
+    expect(accountRun.statements[0].actor).toEqual({
+      name: "Ada",
+      account: { homePage: "https://example.com", name: "ada" },
+    });
+  });
+
+  it("passes an already valid actor through unchanged", async () => {
+    const actor = {
+      objectType: "Agent",
+      name: "Ada Lovelace",
+      account: { homePage: "https://example.com", name: "ada" },
+    };
+    const run = runPlayer(actor);
+    run.fire("play");
+    await flushPlayer();
+    expect(run.statements.length).toBeGreaterThan(0);
+    for (const stmt of run.statements) expect(stmt.actor).toEqual(actor);
+    expect(run.errors).toEqual([]);
+    expect(run.status.hidden).toBe(true);
+  });
+
+  it("surfaces a non-2xx LRS response instead of swallowing it (issue #583)", async () => {
+    const run = runPlayer(
+      { name: "Ada", mbox: "mailto:ada@example.com" },
+      async () => ({ ok: false, status: 400, text: async () => "invalid actor" }),
+    );
+    run.fire("play");
+    await flushPlayer();
+    expect(run.errors.join("\n")).toContain("HTTP 400");
+    expect(run.errors.join("\n")).toContain("invalid actor");
+    expect(run.status.hidden).toBe(false);
+    expect(run.status.textContent).toContain("Progress reporting failed");
+    expect(run.status.textContent).toContain("HTTP 400");
+  });
+
+  it("surfaces a network failure instead of swallowing it", async () => {
+    const run = runPlayer(
+      { name: "Ada", mbox: "mailto:ada@example.com" },
+      async () => {
+        throw new Error("network down");
+      },
+    );
+    run.fire("play");
+    await flushPlayer();
+    expect(run.errors.join("\n")).toContain("could not reach the LRS");
+    expect(run.errors.join("\n")).toContain("network down");
+    expect(run.status.hidden).toBe(false);
+    expect(run.status.textContent).toContain("Progress reporting failed");
+  });
+
+  it("surfaces a missing or invalid launch actor and sends nothing", async () => {
+    const run = runPlayer({ name: [], account: [] });
+    run.fire("play");
+    await flushPlayer();
+    expect(run.statements).toEqual([]);
+    expect(run.errors.join("\n")).toContain("launch actor is missing or invalid");
+    expect(run.status.hidden).toBe(false);
+  });
+
   it("is deterministic and fails clearly without a video", () => {
     const input = videoProject();
     expect(xapiActivityId(input)).toBe(xapiActivityId(input));

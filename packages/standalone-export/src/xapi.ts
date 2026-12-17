@@ -15,6 +15,16 @@
  *     unreliable ended events), with `result: { completion: true, success: true }`.
  * - When no LRS `endpoint` is present, the page simply plays as a plain
  *   video page with no external calls.
+ * - The launch actor is normalized before use (issue #583): SCORM Cloud
+ *   sends the legacy TinCan serialization (name and account as arrays,
+ *   account keys accountServiceHomePage and accountName), which a valid
+ *   xAPI 1.0.3 Agent cannot carry, so the player unwraps the arrays and
+ *   maps the legacy account keys to homePage and name. An already valid
+ *   actor passes through unchanged.
+ * - LRS failures are surfaced, never swallowed: a non-2xx response, a
+ *   network failure, or a missing or invalid launch actor is logged to
+ *   the console and shown in the player status banner. The video keeps
+ *   playing either way.
  *
  * Package contents are deterministic: fixed activity identifier derived
  * from the project name, no timestamps, no random values, so two builds
@@ -75,10 +85,13 @@ function playerPage(input: StandaloneVideoInput): string {
   html, body { margin: 0; padding: 0; background: #111; height: 100%; }
   body { display: flex; align-items: center; justify-content: center; }
   video { width: 100%; height: 100%; max-height: 100vh; background: #000; }
+  #xapi-status { position: fixed; left: 16px; right: 16px; bottom: 16px; background: #7f1d1d; color: #fff; padding: 12px 16px; border-radius: 8px; font: 14px/1.4 system-ui, sans-serif; }
+  #xapi-status[hidden] { display: none; }
 </style>
 </head>
 <body>
 <video id="lesson" controls playsinline preload="auto" poster="${xapiPosterPath(input)}" src="${XAPI_VIDEO_PATH}"></video>
+<div id="xapi-status" role="alert" hidden></div>
 <script>
 "use strict";
 // xAPI video-profile reporting: initialized, played, paused, completed
@@ -88,14 +101,78 @@ var endpoint = params.get("endpoint");
 var auth = params.get("auth");
 var registration = params.get("registration");
 var activityId = params.get("activity_id") || ${activityId};
+// SCORM Cloud sends the legacy TinCan actor serialization: name and
+// mbox as arrays, account as an array keyed accountServiceHomePage and
+// accountName. A valid xAPI 1.0.3 Agent needs plain strings and an
+// account object keyed homePage and name, so normalize before sending.
+// An already valid actor passes through unchanged.
+function firstNonEmptyString(value) {
+  if (typeof value === "string") return value || null;
+  if (Array.isArray(value)) {
+    for (var i = 0; i < value.length; i++) {
+      if (typeof value[i] === "string" && value[i]) return value[i];
+    }
+  }
+  return null;
+}
+function normalizeActor(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  var normalized = {};
+  Object.keys(raw).forEach(function (key) { normalized[key] = raw[key]; });
+  var name = firstNonEmptyString(raw.name);
+  if (name) normalized.name = name; else delete normalized.name;
+  ["mbox", "openid", "mbox_sha1sum"].forEach(function (field) {
+    var value = firstNonEmptyString(raw[field]);
+    if (value) normalized[field] = value; else delete normalized[field];
+  });
+  var candidate = Array.isArray(raw.account)
+    ? raw.account.filter(function (entry) {
+        return entry && typeof entry === "object" && !Array.isArray(entry);
+      })[0]
+    : raw.account;
+  var account = null;
+  if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+    var homePage = firstNonEmptyString(candidate.homePage) ||
+      firstNonEmptyString(candidate.accountServiceHomePage);
+    var accountName = firstNonEmptyString(candidate.name) ||
+      firstNonEmptyString(candidate.accountName);
+    if (homePage && accountName) account = { homePage: homePage, name: accountName };
+  }
+  if (account) normalized.account = account; else delete normalized.account;
+  var hasMember = Array.isArray(raw.member) && raw.member.length > 0;
+  if (!normalized.name && !normalized.mbox && !normalized.openid &&
+      !normalized.mbox_sha1sum && !normalized.account && !hasMember) return null;
+  return normalized;
+}
 var actor = null;
 try {
   var rawActor = params.get("actor");
-  if (rawActor) actor = JSON.parse(rawActor);
+  if (rawActor) actor = normalizeActor(JSON.parse(rawActor));
 } catch (e) { actor = null; }
 
+// Reporting failures are surfaced in the console and in a visible
+// banner, never swallowed. The video keeps playing either way.
+function reportReportingError(message, detail) {
+  if (typeof console !== "undefined" && console.error) {
+    console.error("[xAPI] " + message + (detail ? " " + detail : ""));
+  }
+  try {
+    var status = document.getElementById("xapi-status");
+    if (status) {
+      status.textContent = message;
+      status.hidden = false;
+    }
+  } catch (e) { /* The console already carries the error. */ }
+}
+if (endpoint && !actor) {
+  reportReportingError(
+    "Progress reporting is unavailable: the launch actor is missing or invalid."
+  );
+}
+
 function sendStatement(verbId, verbDisplay, result) {
-  if (!endpoint || !actor) return;
+  if (!endpoint) return;
+  if (!actor) return; // Already surfaced at launch above.
   var base = endpoint.charAt(endpoint.length - 1) === "/" ? endpoint : endpoint + "/";
   var stmt = {
     actor: actor,
@@ -122,8 +199,31 @@ function sendStatement(verbId, verbDisplay, result) {
       headers: headers,
       body: JSON.stringify(stmt),
       keepalive: true
-    }).catch(function () {});
-  } catch (e) { /* The video keeps playing even if the LRS write fails. */ }
+    }).then(function (res) {
+      if (res && res.ok) return;
+      var message = "Progress reporting failed: the LRS rejected the " +
+        verbDisplay + " statement (HTTP " + (res ? res.status : "unknown") + ").";
+      if (res && typeof res.text === "function") {
+        res.text().then(function (body) {
+          reportReportingError(message, body ? String(body).slice(0, 500) : "");
+        }).catch(function () { reportReportingError(message); });
+      } else {
+        reportReportingError(message);
+      }
+    }).catch(function (err) {
+      reportReportingError(
+        "Progress reporting failed: the " + verbDisplay +
+          " statement could not reach the LRS.",
+        err && err.message ? err.message : String(err)
+      );
+    });
+  } catch (e) {
+    reportReportingError(
+      "Progress reporting failed: the " + verbDisplay +
+        " statement could not reach the LRS.",
+      e && e.message ? e.message : String(e)
+    );
+  }
 }
 
 var initialized = false;
