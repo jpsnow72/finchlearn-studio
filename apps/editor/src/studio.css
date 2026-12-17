@@ -621,6 +621,12 @@ body:has(.shell) { background: var(--studio-stage); }
 .audio-clip label { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; margin: 4px 0; }
 .audio-clip input[type="number"] { width: 80px; }
 .audio-kf-row { display: flex; gap: 6px; align-items: center; }
+/* FinchSound entry (issue #598): a real link styled like the panel
+   buttons. Accent on the button surface is 6.07:1, past the 4.5:1
+   floor; 44px minimum height keeps it a comfortable touch target. */
+.finchsound-link { display: inline-flex; align-items: center; min-height: 44px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg3); color: var(--accent); font-weight: 600; text-decoration: none; }
+.finchsound-link:hover { background: #2c3142; text-decoration: underline; }
+.finchsound-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .clean-voice { margin-top: 6px; }
 .clean-voice-compare { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0; }
 .clean-voice-compare button[aria-pressed="true"] { font-weight: 600; text-decoration: underline; }

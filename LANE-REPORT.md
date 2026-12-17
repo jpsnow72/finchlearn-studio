@@ -1,120 +1,87 @@
-# G-8 lane report: Studio video translation at scale (finchlearn-studio #123)
+# Lane report: Studio #598 link Studio scene audio into FinchSound
 
-Build-only lane. Branch lane/p6-g8 on squiggles at ~/lane-p6-g8, based on
-finchlearn-studio dev-polish 0b0d0be0 (verified from GitHub at lane start).
-No gate, no PR, no merge, no ship from this lane.
+Build-only Kavi lane. Branch lane/kavi-st598-finchsound-link in
+~/lanes/kavi-st598-finchsound-link on squiggles-gate, based on Studio
+origin/dev-polish 1e55599e4b403c98df99f7be79169df45e70c275 (fetched at
+lane start; matches the claim base 1e55599e). No ship, no close from
+this lane. Approved by Justin on Discord card
+approval-20261217T132946-finchsound-entry-pathways-and-sa-ad1d57,
+Dec 17, 2026, item 6.
+
+## Handoff mechanism and limitation
+
+FinchSound lives inside FinchLearn (open-course-format) as an
+in-editor workbench seeded by props from an audio block or the Media
+Library (SoundCraftWorkbenchHostLazy in TypeEditors.tsx). Verified in
+the read-only OCF tree on the gate: FinchLearn has no URL route or
+query parameter today that opens FinchSound, seeded or empty, and a
+Studio scene clip carries no FinchLearn asset id (its resource is a
+public URL, an R2 key, or a blob/data reference). A true seeded
+cross-app handoff is therefore not currently possible from Studio
+alone, and the sibling OCF issues #3122 and #3123 do not add a URL
+consumer.
+
+Smallest honest deep link implemented instead: the AudioPanel link
+opens the FinchLearn app door (#/app) on the matching environment
+origin in a new tab (devstudio.finchlearn.com pairs with
+dev.finchlearn.com; everything else pairs with finchlearn.com),
+carrying finchsound=1, source=studio, the clip name, and the audio
+URL only when it is a public https URL with no credentials and no
+query string. Signed URLs, blob/data references, and bare R2 keys
+(which embed the owner id) never ride in the link. A future
+FinchLearn route can consume the same parameters and seed the
+workbench. Until then the link lands on the FinchLearn dashboard and
+the panel copy says plainly that FinchSound cannot load the clip from
+Studio yet. No seeded asset is faked.
+
+Follow-up needed for true seeding: an OCF-side route that reads the
+finchsound parameters and opens the workbench seeded. That is OCF
+work, outside this Studio lane.
 
 ## What was built
 
-Route per the Nov 22 decision: widen the existing Google Translate plus
-Google Cloud TTS chain, no new account, no paid dubbing service.
+- apps/editor/src/finchSoundLink.ts (new): pure link builder with the
+  environment pairing and the safe-carry rules above, documented in
+  the module header.
+- apps/editor/src/components/AudioPanel.tsx: per-clip "Open in
+  FinchSound" link under the clip name (target _blank, rel noopener
+  noreferrer, accessible name contains the visible text plus the clip
+  name), a panel-level entry when the scene has no clips, and one
+  honest muted note. Role, fades, volume keyframes, silence
+  tightening, ducking, and Clean Voice are untouched.
+- apps/editor/src/studio.css: .finchsound-link styled like the panel
+  buttons from theme tokens; accent #6ea8fe on #242836 is 6.07:1,
+  past the 4.5:1 floor; 44px minimum height; visible focus outline.
+- apps/editor/src/test/finchSoundLink.test.tsx (new): 6 tests covering
+  environment pairing, safe-carry rules, link shape, no faked seeding,
+  and AudioPanel rendering with existing controls present.
 
-1. Provider enumeration (packages/translation/src/support.ts, new):
-   - GOOGLE_TRANSLATE_LANGUAGES: the documented Google Cloud Translation
-     (NMT) target codes, from Google's published language support list as
-     read on 2026-11-24.
-   - GOOGLE_TTS_LOCALES: the 66 Google Cloud TTS locales that returned at
-     least one voice from the live voices API on 2026-11-24 (2,066 voices
-     total at enumeration time). Surprising zeros were re-verified
-     individually (fa-IR, si-LK, ne-NP, km-KH, az-AZ, ka-GE and others
-     genuinely return no voices right now, so those languages compute as
-     partial; the computation follows the data if Google adds voices and
-     catalogue rows land).
-   - Support is COMPUTED, never asserted per language: full when the
-     language is translation-supported AND the shipped voice catalogue
-     gives the variant builder's own mapping rule a voice for it;
-     partial otherwise. Lip sync rides the viseme model driven by
-     dialogue timing, so it regenerates exactly where dialogue is
-     re-voiced (full) and has nothing to sync to where no voice exists
-     (partial). Partial carries a picker-facing note
-     (PARTIAL_LANGUAGE_NOTE).
+## Verification
 
-2. Language set widened from 20 to 110 (packages/translation/src/languages.ts):
-   - 55 full: the original 20 plus Afrikaans, Amharic, Bulgarian,
-     Bengali, Catalan, Cantonese, Chinese (Traditional), Czech, Danish,
-     Greek, Estonian, Basque, Filipino (translateCode tl), Finnish,
-     Galician, Gujarati, Croatian, Hungarian, Icelandic, Kannada,
-     Lithuanian, Latvian, Malayalam, Marathi, Malay, Norwegian Bokmal
-     (translateCode no), Punjabi, Romanian, Slovak, Slovenian, Serbian,
-     Swahili, Tamil, Telugu, Urdu.
-   - 55 partial, all translation-documented: Albanian, Azerbaijani,
-     Belarusian, Bosnian, Cebuano, Corsican, Welsh, Esperanto, Persian,
-     Frisian, Irish, Scots Gaelic, Hausa, Hawaiian, Hmong, Haitian
-     Creole, Armenian, Igbo, Javanese (translateCode jw), Georgian,
-     Kazakh, Khmer, Kurdish, Kyrgyz, Latin, Luxembourgish, Lingala, Lao,
-     Malagasy, Maori, Macedonian, Mongolian, Maltese, Burmese, Nepali,
-     Chichewa, Pashto, Kinyarwanda, Sanskrit, Sindhi, Sinhala, Samoan,
-     Shona, Somali, Sesotho, Sundanese, Tajik, Turkmen, Tatar, Uyghur,
-     Uzbek, Xhosa, Yiddish, Yoruba, Zulu.
+- Targeted: finchSoundLink 6 tests plus audioEditing 8 tests, all
+  passed.
+- Full editor suite: 89 files, 547 tests, all passed.
+- Typecheck (@finch-studio/editor tsc --noEmit): clean. No lint
+  script exists in this repo.
+- Build (@finch-studio/editor vite build): green.
+- Live check of the built app on the gate (Playwright, local session,
+  real clip added through the panel URL field) at 1440x900 and
+  390x844: link present with correct href, target, rel, and
+  accessible name; keyboard focusable; 184x44px; computed colors
+  rgb(110, 168, 254) on rgb(36, 40, 54), 6.07:1; axe on the Audio
+  panel clean at both viewports after fixing an initial
+  label-content-name-mismatch on the link. Screenshots:
+  ~/qa-council/runs/st598-finchsound-link/ on squiggles-gate.
+- No em dashes in changed files.
 
-3. Voice catalogue rows (packages/audio/src/voices.ts): 105 new Google
-   rows via a new googleIntl factory: one female and one male voice per
-   full language (one female only for af, ca, eu, gl, is, where the live
-   list has a single voice), taken from the actual live voice list,
-   preferring Chirp 3 HD, then Neural2, Studio, Wavenet, Standard.
-   Mandarin rows carry catalogue lang zh-CN / zh-TW with cmn voice ids;
-   the narration path derives the API language code from the voice id,
-   so synthesis still addresses cmn-CN / cmn-TW. Rows are unranked, so
-   the English cross-engine Top 20 is untouched.
+## Risks and incomplete items
 
-4. Variant builder (packages/translation/src/variant.ts): each variant
-   now records its computed support level in its extension metadata and
-   in VariantReport.support. Partial variants build the existing honest
-   unvoiced shape (translated text and captions, characters flagged
-   needs-assignment). One-click flow shape unchanged.
-
-5. Picker (apps/editor/src/components/TranslatePanel.tsx): options come
-   from supportedLanguages(); partial options are suffixed "text and
-   captions only", and selecting a partial language shows the
-   explanation note under the picker. Existing classes and theme tokens
-   only; no look changes.
-
-6. Package description updated (packages/translation/package.json).
-
-## Files
-
-- packages/translation/src/support.ts (new, +236)
-- packages/translation/src/languages.ts (widened set, header rewritten)
-- packages/translation/src/variant.ts (support on meta and report)
-- packages/translation/src/index.ts (export support)
-- packages/translation/src/translation.test.ts (counts, support pins,
-  partial and full variant builds; the old no-voice tests moved from
-  Thai, which is now full, to Persian, which is partial)
-- packages/translation/package.json (description)
-- packages/audio/src/voices.ts (googleIntl factory, 105 rows, header)
-- apps/editor/src/components/TranslatePanel.tsx (picker labelling)
-
-## Verification (firsthand, in the lane tree)
-
-- @finch-studio/translation tests: 31 passed, 0 failed (includes pins:
-  110 offered, 55 full, 55 partial; representative full and partial
-  languages; every offered language translation-documented; full
-  exactly where the TTS enumeration covers; a partial Persian variant
-  and a full German variant built end to end with a mapped de-DE voice).
-- @finch-studio/audio tests: 37 passed, 0 failed.
-- Full workspace test run: 754 tests passed across 12 workspace suites,
-  0 failed.
-- Root typecheck across all workspaces: exit 0.
-
-## Honest gaps and what remains
-
-- This lane does not close #123. Still owed by the ship line: gate
-  (gate-studio.sh), blob-SHA sweep, dev deploy, and live verification on
-  devstudio.finchlearn.com (create a variant in a newly wired full
-  language and confirm narration, captions, and the partial marking in
-  the picker). The issue closes only after that live pass.
-- Live verification needs the editor build to carry a Google Translate
-  key (VITE_GOOGLE_TRANSLATE_API_KEY); without it the panel honestly
-  reports not configured, as before. That is a build configuration item
-  for the ship line, not new code.
-- Native-name spellings for the 90 added languages are data written for
-  this lane; codes, support levels, and voice ids are the pinned,
-  provider-verified parts.
-- Five full languages (Afrikaans, Catalan, Basque, Galician, Icelandic)
-  have exactly one voice in the live list today (female), so male
-  characters fall back to that voice under the existing mapping rule
-  (same-gender preference, then best available). Marked here rather
-  than hidden; the support level stays full because narration, captions,
-  and lip sync all carry.
-- No new user setting was added, so the admin-defaults rule has no
-  application in this lane.
+- The link does not open FinchSound seeded today; it opens FinchLearn
+  with the intent and safe identity in the URL. True seeding needs
+  the OCF-side consumer named above. This is the documented
+  limitation the issue allows, not a silent gap.
+- Live check used the local-session build served on the gate, not
+  devstudio with a signed-in account; the ship verify pass should
+  re-check on devstudio after deploy.
+- No migration, exporter, player, runtime, schema, SCORM, or xAPI
+  surface touched. FAST gate class.
