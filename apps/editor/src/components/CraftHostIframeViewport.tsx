@@ -54,6 +54,7 @@ export function CraftHostIframeViewport({
     "loading",
   );
   const [error, setError] = useState("");
+  const [expanded, setExpanded] = useState(true);
   const handlersRef = useRef({ onSave, onDirtyChange, onFailed, onLibraryPick, onBridge });
   handlersRef.current = { onSave, onDirtyChange, onFailed, onLibraryPick, onBridge };
 
@@ -128,21 +129,39 @@ export function CraftHostIframeViewport({
       {status === "failed" && (
         <p role="alert">FinchVideo failed to start: {error}</p>
       )}
-      <p className="muted craft-host-keys">
-        Keyboard: click the frame to focus it, then Space plays or pauses.
-        Press F6 to move focus back to the Studio page.
-      </p>
-      <iframe
-        ref={iframeRef}
-        title={title}
-        src={frameUrl ?? undefined}
-        className="craft-host-frame"
-        data-testid="craft-host-frame"
-        allow="cross-origin-isolated"
-        // The WASM build needs scripts, same-origin storage (OPFS)
-        // and downloads routed through the bridge; popups stay off.
-        sandbox="allow-scripts allow-same-origin allow-downloads"
-      />
+      <div className="craft-host-bar">
+        <p className="muted craft-host-keys">
+          Keyboard: click the frame to focus it, then Space plays or pauses.
+          Press F6 to move focus back to the Studio page.
+        </p>
+        <button
+          type="button"
+          className="craft-host-toggle"
+          data-testid="craft-host-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? "Hide NLE frame" : "Show NLE frame"}
+        </button>
+      </div>
+      <div
+        className={`craft-host-frame-scroll${expanded ? "" : " is-collapsed"}`}
+        data-testid="craft-host-frame-scroll"
+        tabIndex={0}
+        aria-label="FinchVideo editor viewport"
+      >
+        <iframe
+          ref={iframeRef}
+          title={title}
+          src={frameUrl ?? undefined}
+          className="craft-host-frame"
+          data-testid="craft-host-frame"
+          allow="cross-origin-isolated"
+          // The WASM build needs scripts, same-origin storage (OPFS)
+          // and downloads routed through the bridge; popups stay off.
+          sandbox="allow-scripts allow-same-origin allow-downloads"
+        />
+      </div>
     </div>
   );
 }

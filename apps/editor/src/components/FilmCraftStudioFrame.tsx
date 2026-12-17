@@ -993,6 +993,16 @@ export function FilmCraftStudioFrame({
           />
         </section>
       )}
+      <CraftHostIframeViewport
+        frameBase={frameBase}
+        hostOrigin={resolvedHostOrigin}
+        onSave={handleBridgeSave}
+        onDirtyChange={setDirty}
+        onBridge={(bridge) => {
+          bridgeRef.current = bridge;
+        }}
+        onLibraryPick={() => setNote("Pick an asset in the media rail to insert it.")}
+      />
       <div className="filmcraft-frame-main">
         <FinchMediaSourceRail
           items={libraryItems}
@@ -1007,16 +1017,6 @@ export function FilmCraftStudioFrame({
           onOpenContextMenu={setContextMenu}
         />
         <div className="filmcraft-frame-center">
-          <CraftHostIframeViewport
-            frameBase={frameBase}
-            hostOrigin={resolvedHostOrigin}
-            onSave={handleBridgeSave}
-            onDirtyChange={setDirty}
-            onBridge={(bridge) => {
-              bridgeRef.current = bridge;
-            }}
-            onLibraryPick={() => setNote("Pick an asset in the media rail to insert it.")}
-          />
           <PreviewStage
             state={nle}
             libraryItems={libraryItems}
