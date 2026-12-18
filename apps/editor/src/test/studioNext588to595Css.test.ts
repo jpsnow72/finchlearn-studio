@@ -59,3 +59,38 @@ describe("FinchVideo frame group CSS pins", () => {
     );
   });
 });
+
+describe("#607 disabled zoom + transport buttons hold 4.5:1", () => {
+  const rootBlock = CSS.slice(0, CSS.indexOf("/* FilmCraft studio-next"));
+  const lightFrame = CSS.slice(
+    CSS.indexOf('.filmcraft-studio-frame[data-theme="light"] {'),
+    CSS.indexOf("a { color: var(--accent); }"),
+  );
+  const fcDark = CSS.slice(
+    CSS.indexOf(".fc-adv-root {"),
+    CSS.indexOf('.fc-adv-root[data-theme="light"]'),
+  );
+  const fcLight = CSS.slice(CSS.indexOf('.fc-adv-root[data-theme="light"]'));
+
+  it("disabled rules no longer dim with opacity", () => {
+    expect(CSS).not.toMatch(/:disabled\s*\{[^}]*opacity:\s*0\.45/);
+  });
+
+  it("global button:disabled uses --muted on --bg3 (dark + light)", () => {
+    expect(CSS).toMatch(/button:disabled,[^{]*\{[^}]*opacity:\s*1;[^}]*color:\s*var\(--muted\);[^}]*background:\s*var\(--bg3\)/);
+    expect(contrastRatio(tokenIn(rootBlock, "muted"), tokenIn(rootBlock, "bg3")) as number).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(tokenIn(lightFrame, "muted"), tokenIn(lightFrame, "bg3")) as number).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it(".fc-zoom-btn:disabled uses --fc-muted on --fc-surface-1 (dark + light)", () => {
+    const m = CSS.match(/\.fc-zoom-btn:disabled\s*\{([^}]*)\}/);
+    expect(m).not.toBeNull();
+    const body = m![1] as string;
+    expect(body).toMatch(/opacity:\s*1;/);
+    expect(body).toContain("color: var(--fc-muted)");
+    expect(body).toContain("background: var(--fc-surface-1)");
+    for (const blk of [fcDark, fcLight]) {
+      expect(contrastRatio(tokenIn(blk, "fc-muted"), tokenIn(blk, "fc-surface-1")) as number).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});

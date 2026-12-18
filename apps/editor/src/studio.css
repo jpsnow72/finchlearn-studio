@@ -68,6 +68,7 @@
   --fc-pill-text: #4c1d95;
 }
 .filmcraft-studio-frame[data-theme="light"] button:hover { background: #e2e8f0; }
+.filmcraft-studio-frame[data-theme="light"] button:disabled:hover { background: var(--bg3); }
 .filmcraft-studio-frame[data-theme="light"] button.primary:hover,
 .filmcraft-studio-frame[data-theme="light"] button.active:hover { background: #1e40af; }
 .filmcraft-studio-frame[data-theme="light"] .finch-upload-cta-btn { background: #1d4ed8; border-color: #1e40af; color: #ffffff; }
@@ -151,9 +152,21 @@ button {
   cursor: pointer;
 }
 button:hover { background: #2c3142; }
-button:disabled { opacity: 0.45; cursor: default; }
+/* #607: disabled state uses explicit tokens at full opacity (>= 4.5:1 on its own
+   surface in every theme); opacity dimming dropped below the floor. */
+button:disabled,
+button.primary:disabled,
+button.active:disabled,
+.seg-active:disabled {
+  opacity: 1;
+  cursor: default;
+  color: var(--muted);
+  background: var(--bg3);
+  border-color: var(--line);
+}
 button.primary { background: var(--accent2); border-color: var(--accent2); color: #fff; }
 button.active, .seg-active { background: var(--accent2); border-color: var(--accent2); color: #fff; }
+button:disabled:hover { background: var(--bg3); }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
@@ -2362,7 +2375,11 @@ body:has(.shell) { background: var(--studio-stage); }
   line-height: 1;
 }
 .fc-zoom-btn:disabled {
-  opacity: 0.45;
+  /* #607: full opacity + muted token (>= 4.5:1 on --fc-surface-1, both themes). */
+  opacity: 1;
+  color: var(--fc-muted);
+  background: var(--fc-surface-1);
+  border-color: var(--fc-border);
   cursor: not-allowed;
 }
 .fc-fit-btn {
