@@ -18,7 +18,10 @@ on the existing render vhost; see nginx-generate.conf).
   <user Supabase JWT>`. Body (the ai-assets endpoint contract):
   `{ prompt, userPrompt, kind, styleFamily, styleTag, styleGuidance,
   look, background, width, height, allowanceScope, idempotencyKey }`
-  with kind one of `character | prop | object | background`. Returns
+  with kind one of `character | prop | object | background`. Character
+  requests may carry `bodyPlan: "quadruped"` (Studio #582), which swaps
+  the humanoid spread pose format rules for flat side-view rules.
+  Returns
   `{ remoteUrl, width, height, model, quota }`.
 - `GET /generate/assets/<file>` — a stored generated image (public,
   `access-control-allow-origin: *`, immutable caching).

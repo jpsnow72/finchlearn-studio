@@ -347,6 +347,13 @@ const CHARACTER_FORMAT =
   "wrists, hips, knees, ankles). Isolated on a fully transparent background, " +
   "no floor, no shadow catcher, no props, nothing overlapping the joints.";
 
+const QUADRUPED_FORMAT =
+  "One single animal in strict flat side view facing right, all four legs " +
+  "cleanly separated (near and far front legs, near and far hind legs), " +
+  "tail, head, jaw, and ears clearly separated. Isolated on a fully " +
+  "transparent background, no floor, no shadow catcher, no props, " +
+  "nothing overlapping the legs.";
+
 const PROP_FORMAT =
   "One single object, centered, isolated on a fully transparent background, " +
   "no backdrop, no floor, no shadow catcher.";
@@ -362,7 +369,8 @@ function composePrompt(body) {
     parts.push(body.styleGuidance.trim());
   }
   parts.push("Flat vector illustration look");
-  if (body.kind === "character") parts.push(CHARACTER_FORMAT);
+  if (body.kind === "character" && body.bodyPlan === "quadruped") parts.push(QUADRUPED_FORMAT);
+  else if (body.kind === "character") parts.push(CHARACTER_FORMAT);
   else if (body.kind === "background") parts.push(BACKGROUND_FORMAT);
   else parts.push(PROP_FORMAT);
   parts.push("No text, no words, no letters, no watermark");

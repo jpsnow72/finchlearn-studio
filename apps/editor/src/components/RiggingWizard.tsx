@@ -21,6 +21,7 @@ import {
   PIN_LABELS,
   PIN_SEGMENTS,
   QUADRUPED_ACTION_NAMES,
+  QUADRUPED_BASE_ART_SETS,
   QUADRUPED_PART_SLOTS,
   QUADRUPED_PIN_IDS,
   QUADRUPED_PIN_LABELS,
@@ -625,7 +626,8 @@ export function RiggingWizard() {
       const material = await generatedSource.produce({
         kind: "generated",
         prompt: genPrompt.trim(),
-        template: "spread-pose",
+        template: bodyPlan === "quadruped" ? "quadruped-side-view" : "spread-pose",
+        bodyPlan,
         ...(genStylePick !== "auto" ? { styleFamily: genStylePick } : {}),
       });
       if (material.kind !== "upload") {
@@ -739,8 +741,9 @@ export function RiggingWizard() {
       {tab === "single" && (
         <div>
           <p className="muted small">
-            Upload one transparent PNG, full body, front facing, arms spread. Studio places a first
-            pass of pins from the figure outline; you drag them onto the joints.
+            {bodyPlan === "quadruped"
+              ? "Upload one transparent PNG, flat side view facing right, legs separated. Studio places a first pass of pins from the outline; you drag them onto the joints."
+              : "Upload one transparent PNG, full body, front facing, arms spread. Studio places a first pass of pins from the figure outline; you drag them onto the joints."}
           </p>
           <div className="lib-row">
             <button type="button" onClick={() => singleRef.current?.click()}>
@@ -844,18 +847,34 @@ export function RiggingWizard() {
       {tab === "generated" && (
         <div>
           <p className="muted small">
-            Describe a character and Studio will generate a spread pose image through the AI
-            asset generation service and rig it. When the generation endpoint is not configured
-            on this build, this entry point reports that honestly instead of pretending to
-            create one.
+            {bodyPlan === "quadruped"
+              ? "Describe an animal, or pick a base art set, and Studio will generate a flat side-view image through the AI asset generation service and rig it. When the generation endpoint is not configured on this build, this entry point reports that honestly instead of pretending to create one."
+              : "Describe a character and Studio will generate a spread pose image through the AI asset generation service and rig it. When the generation endpoint is not configured on this build, this entry point reports that honestly instead of pretending to create one."}
           </p>
+          {bodyPlan === "quadruped" && (
+            <div className="lib-row" role="group" aria-label="Quadruped base art sets">
+              {QUADRUPED_BASE_ART_SETS.map((set) => (
+                <button
+                  key={set.id}
+                  type="button"
+                  onClick={() => {
+                    setQuadrupedPreset(set.preset);
+                    setGenPrompt(set.prompt);
+                    setName(set.label);
+                  }}
+                >
+                  {set.label}
+                </button>
+              ))}
+            </div>
+          )}
           <label className="field">
             Character description
             <input
               type="text"
               value={genPrompt}
               onChange={(e) => setGenPrompt(e.target.value)}
-              placeholder="A friendly fox teacher in a cardigan"
+              placeholder={bodyPlan === "quadruped" ? "A friendly dog, golden coat" : "A friendly fox teacher in a cardigan"}
             />
           </label>
           <label className="field">

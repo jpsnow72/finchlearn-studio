@@ -105,4 +105,44 @@ describe("Quadruped editor integration (#360)", () => {
       unmount();
     }
   });
+
+  it("offers the 2x2 base art sets on the quadruped AI generate tab (#582)", () => {
+    const { container, unmount } = mount(<RiggingWizard />);
+    try {
+      const qpBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Quadruped"),
+      );
+      act(() => {
+        qpBtn!.click();
+      });
+      const genTab = Array.from(container.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "AI generate",
+      );
+      act(() => {
+        genTab!.click();
+      });
+      const labels = Array.from(container.querySelectorAll("button")).map((b) =>
+        b.textContent?.trim(),
+      );
+      expect(labels).toContain("Dog - Golden coat");
+      expect(labels).toContain("Dog - Spotted coat");
+      expect(labels).toContain("Cat - Tuxedo coat");
+      expect(labels).toContain("Cat - Calico coat");
+      expect(container.textContent).toContain("flat side-view");
+      expect(container.textContent).not.toContain("generate a spread pose image");
+      const golden = Array.from(container.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "Dog - Golden coat",
+      );
+      act(() => {
+        golden!.click();
+      });
+      const input = container.querySelector<HTMLInputElement>(
+        'input[placeholder="A friendly dog, golden coat"]',
+      );
+      expect(input?.value).toContain("strict flat side-view facing right");
+      expect(input?.value).toContain("warm golden coat");
+    } finally {
+      unmount();
+    }
+  });
 });

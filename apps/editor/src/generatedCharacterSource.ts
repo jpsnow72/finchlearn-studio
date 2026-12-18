@@ -73,9 +73,10 @@ export class AiAssetsGeneratedSource implements CharacterSourcePort {
     }
     // The request rides the asset flow with kind "character" (issue
     // #362): the baked prompt and the service both apply the rigging
-    // format rules (spread pose, every joint visible), and the result
-    // saves with character provenance. Style resolves explicit pick,
-    // then scene, then project, then the launch family.
+    // format rules for the body plan (humanoid spread pose, or the
+    // quadruped flat side view from Studio #582), and the result saves
+    // with character provenance. Style resolves explicit pick, then
+    // scene, then project, then the launch family.
     const explicitStyle: ExplicitStyle | undefined = request.styleFamily
       ? { family: request.styleFamily }
       : undefined;
@@ -83,6 +84,7 @@ export class AiAssetsGeneratedSource implements CharacterSourcePort {
       {
         description: request.prompt,
         kind: "character",
+        ...(request.bodyPlan ? { bodyPlan: request.bodyPlan } : {}),
         ...(explicitStyle ? { explicitStyle } : {}),
         ...(this.styleContexts?.scene ? { sceneStyle: this.styleContexts.scene } : {}),
         ...(this.styleContexts?.project

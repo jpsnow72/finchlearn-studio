@@ -92,6 +92,7 @@ export function buildEffectivePrompt(
   style: ResolvedStyle,
   defaults: AssetOutputDefaults,
   kind?: AssetKind,
+  bodyPlan?: "humanoid" | "quadruped",
 ): string {
   const backgroundLine =
     defaults.background === "transparent"
@@ -100,10 +101,15 @@ export function buildEffectivePrompt(
   // Characters carry the rigging format rules (issue #362): the pin
   // wizard needs one front facing figure in a spread pose with every
   // joint visible, or the automatic first pass has nothing to find.
+  // Quadruped characters (Studio #582) rig from a flat side view, so
+  // they carry side-view format rules instead of the humanoid spread
+  // pose. Appending both would contradict the base art prompt.
   const formatLine =
-    kind === "character"
-      ? "One single full-body character, front facing, standing in a spread pose: arms angled out and down away from the body, legs slightly apart, every joint clearly visible and separated. Isolated on a fully transparent background, no floor, no shadow catcher, no props, nothing overlapping the joints"
-      : backgroundLine;
+    kind === "character" && bodyPlan === "quadruped"
+      ? "One single animal in strict flat side view facing right, all four legs cleanly separated (near and far front legs, near and far hind legs), tail, head, jaw, and ears clearly separated. Isolated on a fully transparent background, no floor, no shadow catcher, no props, nothing overlapping the legs"
+      : kind === "character"
+        ? "One single full-body character, front facing, standing in a spread pose: arms angled out and down away from the body, legs slightly apart, every joint clearly visible and separated. Isolated on a fully transparent background, no floor, no shadow catcher, no props, nothing overlapping the joints"
+        : backgroundLine;
   return [
     userPrompt.trim(),
     style.promptGuidance,
@@ -209,6 +215,8 @@ export interface GenerateAssetInput {
   /** The user's plain words description of the asset. */
   description: string;
   kind: AssetKind;
+  /** Body plan for character art (Studio #582); absent means humanoid. */
+  bodyPlan?: "humanoid" | "quadruped";
   /** Display name; defaults to the description. */
   name?: string;
   explicitStyle?: ExplicitStyle;
@@ -327,8 +335,9 @@ export async function generateAndSaveAsset(
 
   const request: GenerateAssetRequest = {
     userPrompt: description,
-    prompt: buildEffectivePrompt(description, style, defaults, input.kind),
+    prompt: buildEffectivePrompt(description, style, defaults, input.kind, input.bodyPlan),
     kind: input.kind,
+    ...(input.bodyPlan ? { bodyPlan: input.bodyPlan } : {}),
     style,
     defaults,
     allowanceScope: AI_ALLOWANCE_SCOPE,

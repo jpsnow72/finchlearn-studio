@@ -160,6 +160,22 @@ describe("baked in output defaults", () => {
     expect(prompt).toContain("nothing overlapping the joints");
   });
 
+  it("the quadruped character prompt bakes in side-view rules, not the spread pose (#582)", () => {
+    const style = resolveStyleFamily({});
+    const prompt = buildEffectivePrompt(
+      "a friendly dog, warm golden coat",
+      style,
+      outputDefaultsForKind("character"),
+      "character",
+      "quadruped",
+    );
+    expect(prompt).toContain("strict flat side view facing right");
+    expect(prompt).toContain("all four legs cleanly separated");
+    expect(prompt).not.toContain("front facing");
+    expect(prompt).not.toContain("spread pose");
+    expect(prompt).not.toContain("arms angled");
+  });
+
   it("the effective prompt bakes in style, look, and background handling", () => {
     const style = resolveStyleFamily({ explicit: { family: "B" } });
     const propPrompt = buildEffectivePrompt("a brass desk lamp", style, outputDefaultsForKind("prop"));

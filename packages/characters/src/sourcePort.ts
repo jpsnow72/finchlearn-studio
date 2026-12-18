@@ -31,6 +31,13 @@ export interface GeneratedCharacterRequest {
   /** Optional named template or style the generation should follow. */
   template?: string;
   /**
+   * Body plan the art must fit (Studio #582). Quadruped art is a flat
+   * side view for the 18-pin flow; without this the generation binding
+   * applies the humanoid front-facing spread pose rules, which fight
+   * the quadruped prompt. Absent means humanoid.
+   */
+  bodyPlan?: "humanoid" | "quadruped";
+  /**
    * Optional style family the generation should follow. When absent the
    * binding resolves the style from the scene, then the project, then
    * the launch family (issue #362).

@@ -33,6 +33,8 @@ export interface GenerateAssetRequest {
   /** The effective prompt: description plus style and output defaults. */
   prompt: string;
   kind: AssetKind;
+  /** Body plan for character art (Studio #582); absent means humanoid. */
+  bodyPlan?: "humanoid" | "quadruped";
   style: ResolvedStyle;
   defaults: AssetOutputDefaults;
   /**
@@ -232,6 +234,7 @@ export class EndpointAssetProvider implements AssetGenerationProvider {
           prompt: req.prompt,
           userPrompt: req.userPrompt,
           kind: req.kind,
+          ...(req.bodyPlan ? { bodyPlan: req.bodyPlan } : {}),
           styleFamily: req.style.familyId,
           styleTag: req.style.tag,
           styleGuidance: req.style.promptGuidance,

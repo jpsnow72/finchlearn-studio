@@ -106,6 +106,37 @@ describe("AiAssetsGeneratedSource", () => {
     expect(saved[0].generated?.kind).toBe("character");
   });
 
+  it("passes the quadruped body plan through so the prompt stays side-view (#582)", async () => {
+    const { port } = fakeLibrary();
+    let seenBodyPlan: string | undefined;
+    let seenPrompt = "";
+    const capturing: AssetGenerationProvider = {
+      providerId: "fake-endpoint",
+      isConfigured: true,
+      async generate(req): Promise<GeneratedImageResult> {
+        seenBodyPlan = req.bodyPlan;
+        seenPrompt = req.prompt;
+        return {
+          remoteUrl: "https://media.example/dog.png",
+          width: 1024,
+          height: 1024,
+          model: "fake-model",
+        };
+      },
+    };
+    const source = new AiAssetsGeneratedSource(capturing, port);
+    await source.produce({
+      kind: "generated",
+      prompt: "Flat 2D vector friendly dog, strict flat side-view facing right",
+      template: "quadruped-side-view",
+      bodyPlan: "quadruped",
+    });
+    expect(seenBodyPlan).toBe("quadruped");
+    expect(seenPrompt).toContain("strict flat side view facing right");
+    expect(seenPrompt).not.toContain("front facing");
+    expect(seenPrompt).not.toContain("spread pose");
+  });
+
   it("rejects requests that are not generated requests", async () => {
     const { port } = fakeLibrary();
     const source = new AiAssetsGeneratedSource(configuredProvider, port);
