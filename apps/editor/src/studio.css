@@ -204,16 +204,19 @@ input[type="range"] { accent-color: var(--accent); }
 .shell textarea::placeholder,
 .shell select::placeholder {
   color: var(--muted);
+  opacity: 1;
 }
 .filmcraft-studio-frame input::placeholder,
 .filmcraft-studio-frame textarea::placeholder,
 .filmcraft-studio-frame select::placeholder {
   color: var(--muted);
+  opacity: 1;
 }
 .fc-adv-root input::placeholder,
 .fc-adv-root textarea::placeholder,
 .fc-adv-root select::placeholder {
   color: var(--fc-muted);
+  opacity: 1;
 }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
