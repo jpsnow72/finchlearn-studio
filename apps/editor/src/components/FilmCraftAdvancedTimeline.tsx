@@ -295,6 +295,24 @@ export function FilmCraftAdvancedTimeline({
     return items;
   };
 
+  const openClipContextMenu = (
+    event: React.MouseEvent<HTMLElement>,
+    clip: NleClip,
+    returnFocusEl: HTMLElement | null = event.currentTarget,
+  ) => {
+    if (!onOpenContextMenu) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onSelectClip(clip.id);
+    onOpenContextMenu({
+      x: event.clientX,
+      y: event.clientY,
+      title: clip.name,
+      items: buildClipMenuItems(clip),
+      returnFocusEl,
+    });
+  };
+
   const beginClipDrag = (event: React.PointerEvent, clip: NleClip) => {
     if (event.button !== 0) return;
     if (toolMode === "razor") {
@@ -818,19 +836,7 @@ export function FilmCraftAdvancedTimeline({
                               event.stopPropagation();
                               onSelectClip(clip.id);
                             }}
-                            onContextMenu={(event) => {
-                              if (!onOpenContextMenu) return;
-                              event.preventDefault();
-                              event.stopPropagation();
-                              onSelectClip(clip.id);
-                              onOpenContextMenu({
-                                x: event.clientX,
-                                y: event.clientY,
-                                title: clip.name,
-                                items: buildClipMenuItems(clip),
-                                returnFocusEl: event.currentTarget,
-                              });
-                            }}
+                            onContextMenu={(event) => openClipContextMenu(event, clip, event.currentTarget)}
                             onDoubleClick={(event) => {
                               event.stopPropagation();
                               if (clip.nestedSequenceId) {
@@ -925,9 +931,19 @@ export function FilmCraftAdvancedTimeline({
                           {/* Pointer trim handles (keyboard trim via Shift+Arrows on clip or Inspector Trim tab) */}
                           <div
                             aria-hidden="true"
+                            data-testid={`trim-handle-start-${clip.id}`}
                             className={`fc-trim-handle fc-trim-handle-start${isDragging ? " is-mid-drag-handle" : ""}`}
                             style={{ left }}
                             onPointerDown={(event) => beginTrimDrag(event, clip, "start")}
+                            onContextMenu={(event) =>
+                              openClipContextMenu(
+                                event,
+                                clip,
+                                event.currentTarget.parentElement?.querySelector<HTMLElement>(
+                                  ".fc-clip",
+                                ) ?? null,
+                              )
+                            }
                           />
 
                           <div
@@ -936,6 +952,15 @@ export function FilmCraftAdvancedTimeline({
                             className={`fc-trim-handle fc-trim-handle-end${isRippleActive ? " is-active-ripple" : ""}${isDragging ? " is-mid-drag-handle" : ""}`}
                             style={{ left: left + width - (isRippleActive ? 14 : 10) }}
                             onPointerDown={(event) => beginTrimDrag(event, clip, "end")}
+                            onContextMenu={(event) =>
+                              openClipContextMenu(
+                                event,
+                                clip,
+                                event.currentTarget.parentElement?.querySelector<HTMLElement>(
+                                  ".fc-clip",
+                                ) ?? null,
+                              )
+                            }
                           >
                             {isRippleActive && (
                               <span className="fc-trim-grip" aria-hidden="true">
