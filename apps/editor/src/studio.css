@@ -2984,6 +2984,11 @@ button.fc-zoom-btn.fc-zoom-btn:disabled:active {
   }
   .fc-monitors-inspector-row {
     flex-wrap: nowrap;
+    /* #608: dual monitor cards outgrow the 368px desktop clamp at tablet
+       widths and the timeline painted over the transport row (16px of 24px
+       visible at 1024x768). Let the row grow so the timeline flows below
+       the monitors instead of overlapping them. */
+    max-height: none;
   }
   .fc-adv-inspector {
     flex: 0 0 288px;

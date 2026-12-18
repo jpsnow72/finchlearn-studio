@@ -123,6 +123,12 @@ describe("Studio #608: Advanced transport buttons keep a 24px target and fit the
     expect(CSS).toContain(".fc-monitors-inspector-row {\n    max-height: 368px;");
   });
 
+  it("monitor row clamp lifts at tablet widths so dual cards cannot overflow under the timeline", () => {
+    const tablet = CSS.slice(CSS.indexOf("@media (max-width: 1180px) {"));
+    expect(tablet).toContain(".fc-monitors-inspector-row {\n    flex-wrap: nowrap;\n");
+    expect(tablet.slice(0, 900)).toContain("max-height: none;");
+  });
+
   it("transport play hover never swaps its primary surface for the hover token", () => {
     expect(blockBody(".fc-transport-play-btn:hover")).toContain("background: var(--fc-primary)");
   });
