@@ -42,6 +42,33 @@ export function sceneCueMarkers(scene: VideoScene): CueMarker[] {
   return [...markers].sort((a, b) => a.atMs - b.atMs);
 }
 
+/**
+ * Interactive cue markers (issue #596): knowledge checks and branch
+ * points pause playback for a learner choice, so a flat file (video,
+ * GIF, audio, or captions) cannot carry them. The export dialog uses
+ * this count to say so up front instead of dropping them silently.
+ * The count covers the two interactive types named in issue #596.
+ */
+export interface InteractiveCueSummary {
+  total: number;
+  knowledgeChecks: number;
+  branchPoints: number;
+}
+
+export function projectInteractiveCues(
+  project: { scenes: VideoScene[] },
+): InteractiveCueSummary {
+  let knowledgeChecks = 0;
+  let branchPoints = 0;
+  for (const scene of project.scenes) {
+    for (const marker of sceneCueMarkers(scene)) {
+      if (marker.type === "knowledge-check") knowledgeChecks += 1;
+      else if (marker.type === "branch") branchPoints += 1;
+    }
+  }
+  return { total: knowledgeChecks + branchPoints, knowledgeChecks, branchPoints };
+}
+
 export function withSceneCueMarkers(
   scene: VideoScene,
   markers: CueMarker[],

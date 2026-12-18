@@ -6,6 +6,7 @@
  * shared .finchlearn.com cookies.
  */
 import { createClient, type Session } from "@supabase/supabase-js";
+import { createStudioAuthStorage } from "./authStorage";
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const anon = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -16,7 +17,12 @@ export const supabaseEnabled = Boolean(url && anon);
 // isolated qa schema; production builds set nothing and keep the default
 // public schema behaviour exactly as before.
 export const supabase = supabaseEnabled
-  ? createClient(url!, anon!, schema && schema !== "public" ? { db: { schema } } : undefined)
+  ? createClient(url!, anon!, {
+      ...(schema && schema !== "public" ? { db: { schema } } : {}),
+      auth: {
+        storage: createStudioAuthStorage(),
+      },
+    })
   : null;
 
 export async function currentSession(): Promise<Session | null> {

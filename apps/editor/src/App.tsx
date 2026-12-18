@@ -230,8 +230,8 @@ export function App() {
       {coach && (
         <div className="coachbar">
           <strong>Quick start:</strong>
-          <span>1. Click Maya on the stage and edit her line in Dialogue</span>
-          <span>2. Change her action in Properties</span>
+          <span>1. Click Maya on the stage</span>
+          <span>2. In the Properties panel on the right, edit her line under Dialogue and change her action</span>
           <span>3. Press Export and pick MP4 fast export</span>
           <button
             type="button"
@@ -274,10 +274,10 @@ export function App() {
           <button type="button" className={flyout === "templates" ? "active" : ""} onClick={() => setFlyout(flyout === "templates" ? null : "templates")} title="Templates" aria-label="Templates">📐<span className="rail-label">Templates</span></button>
           <button type="button" className={flyout === "script" ? "active" : ""} onClick={() => setFlyout(flyout === "script" ? null : "script")} title="Script import" aria-label="Script import">📜<span className="rail-label">Script</span></button>
           <button type="button" className={flyout === "captions" ? "active" : ""} onClick={() => setFlyout(flyout === "captions" ? null : "captions")} title="Captions">CC<span className="rail-label">Captions</span></button>
-          {/* Add Text (issue #561): one click in the rail adds a text
-              object to the scene; it used to hide inside the
-              Characters flyout adder row. */}
-          <button type="button" onClick={() => addObject(makeStudioText())} title="Add text to scene">T<span className="rail-label">Add Text</span></button>
+          {/* Add Text (issue #561, #584, #587): one click in the rail adds a text
+              object to the scene; mark the decorative T glyph aria-hidden so the
+              accessible name computes cleanly as "Add Text" without glyph concatenation. */}
+          <button type="button" onClick={() => addObject(makeStudioText())} title="Add text to scene"><span aria-hidden="true">T</span><span className="rail-label">Add Text</span></button>
           <button type="button" className={flyout === "rigging" ? "active" : ""} onClick={() => setFlyout(flyout === "rigging" ? null : "rigging")} title="Custom character rigging" aria-label="Custom character rigging">🧍<span className="rail-label">Rigging</span></button>
         </nav>
         )}

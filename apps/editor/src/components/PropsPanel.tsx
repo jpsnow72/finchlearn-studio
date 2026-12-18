@@ -28,6 +28,7 @@ import type {
   CharacterSpeech,
   CourseObject,
   ChartObject,
+  ImageObject,
   KenBurnsFrame,
   LottieObject,
 } from "@finch-studio/core";
@@ -82,6 +83,7 @@ import {
   lottieSlotsForObject,
   preloadLottieAnimation,
 } from "../lottie/lottieObject";
+import { buildFinchPhotoUrl } from "../finchPhotoLink";
 
 let speechCounter = 0;
 
@@ -516,6 +518,31 @@ export function PropsPanel({
           </label>
         ))}
       </div>
+
+      {obj.type === "image" && (
+        <div className="finchphoto-entry">
+          <p>
+            <a
+              className="finchphoto-link"
+              href={buildFinchPhotoUrl({
+                studioOrigin: typeof window !== "undefined" ? window.location.origin : "",
+                assetName: obj.name,
+                resource: (obj as ImageObject).resource,
+              })}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Edit in FinchPhoto: ${obj.name ?? "image"} (opens FinchLearn in a new tab)`}
+            >
+              Edit in FinchPhoto
+            </a>
+          </p>
+          <p className="muted">
+            FinchPhoto opens in FinchLearn in a new tab. FinchLearn does not
+            load Studio images from this link yet, so pick or upload the image
+            there. Position, Draw On, Colour, and Ken Burns stay here.
+          </p>
+        </div>
+      )}
 
       {obj.type === "chart" && (
         <ChartEditor object={obj as ChartObject} onChange={(chart) => updateObject(obj.id, { chart } as never)} />

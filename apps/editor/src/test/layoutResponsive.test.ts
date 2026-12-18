@@ -162,13 +162,13 @@ describe("studio editor round 7 fixes (issues #218, #221, #143)", () => {
     expect(app).not.toContain("aria-label=\"CC Captions\"");
   });
 
-  it("includes the visible Add Text label in the Add Text rail button accessible name (#584)", () => {
+  it("includes the visible Add Text label in the Add Text rail button accessible name (#584, #587)", () => {
     const app = readFileSync(
       fileURLToPath(new URL("../App.tsx", import.meta.url)),
       "utf8",
     );
     expect(app).toContain(
-      "title=\"Add text to scene\">T<span className=\"rail-label\">Add Text</span></button>",
+      'title="Add text to scene"><span aria-hidden="true">T</span><span className="rail-label">Add Text</span></button>',
     );
     expect(app).not.toContain("aria-label=\"Add text to scene\"");
   });

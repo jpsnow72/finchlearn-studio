@@ -78,7 +78,8 @@ export function FilmCraftAdvancedInspector({
     activeClips.find((item) => item.id === state.selectedClipId) ?? activeClips[0] ?? null;
   const linkedPartners = clip ? getLinkedPartnerIds(state, clip.id) : [];
   const activeNested = getActiveNestedSequence(state);
-  const captionsSynced = state.captions.length > 0;
+  const hasMediaClips = activeClips.length > 0;
+  const captionsSynced = hasMediaClips && state.captions.length > 0;
   const autoDuck = state.autoDuckMusic ?? true;
 
   const clipSubtitle = (() => {
@@ -280,18 +281,23 @@ export function FilmCraftAdvancedInspector({
             </div>
           </div>
 
-          <div className="fc-a11y-card" data-testid="wcag-compliance-card">
+          <div
+            className={`fc-a11y-card${captionsSynced ? "" : " is-warn"}`}
+            data-testid="wcag-compliance-card"
+          >
             <div className="fc-a11y-card-head">
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
                 <circle cx="6" cy="6" r="5" stroke="currentColor" strokeWidth="1.2" />
                 <path d="M3.8 6.1L5.3 7.6L8.4 4.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
-              <span>WCAG 2.2 AA · Section 508</span>
+              <span>Accessibility &amp; Caption Check</span>
             </div>
             <p className="fc-a11y-card-sub">
-              {captionsSynced
-                ? "WebVTT synced (100%) · Audio description linked"
-                : "Add WebVTT caption cues for full Section 508 sync"}
+              {!hasMediaClips
+                ? "Add media clips and WebVTT captions to verify caption sync."
+                : captionsSynced
+                  ? `WebVTT captions synced (${state.captions.length} ${state.captions.length === 1 ? "cue" : "cues"}) · Contrast >= 4.5:1`
+                  : "Add WebVTT caption cues covering your timeline clips."}
             </p>
           </div>
         </div>

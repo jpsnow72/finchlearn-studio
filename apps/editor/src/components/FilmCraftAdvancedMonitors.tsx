@@ -1,29 +1,39 @@
 /**
- * FilmCraftAdvancedMonitors (issue #527): Dual Source & Program Monitor
- * PreviewStage matching Figma node 19:179.
+ * FilmCraftAdvancedMonitors (issues #527 and #597): Dual Source & Program
+ * Monitor PreviewStage.
  *
- * - SourceMonitor (19:181): loads any shared library asset, scrubs source
- *   time, sets Mark In (I) / Mark Out (O), and executes three-point
- *   Insert (,) and Overwrite (.) directly onto the active sequence.
- * - ProgramMonitor (19:219): displays active V1/V2/nested clip composition,
- *   stage aspect ratio, live WebVTT caption overlay, sequence breadcrumb
- *   (Main Sequence vs Nested Sequence), and Prev / Play / Next / J K L
- *   transport controls.
- * - Narrow viewport toggle (open-course-format #2057 Q3, recorded on #527):
- *   offers Dual / Source / Program toggle at <= 1180px.
+ * - SourceMonitor: loads any shared library or uploaded asset, previews real
+ *   media when a URL is present, scrubs source time, sets Mark In (I) /
+ *   Mark Out (O), and executes three-point Insert (,) and Overwrite (.).
+ * - ProgramMonitor: displays active V1/V2/nested clip composition (real video,
+ *   image, title overlay, or clip slate), stage aspect ratio, live WebVTT
+ *   caption overlay, honest sequence duration (00:00.00 when empty), and
+ *   right-click + keyboard context menus.
  */
+import { useEffect, useRef } from "react";
 import type { MediaAsset } from "@finch-studio/media";
 import {
   formatTimecodeCs,
   getActiveClips,
   getActiveNestedSequence,
 } from "../studio-next/nleAdvanced";
-import { captionCueAt, timelineDurationMs, type NleState } from "../studio-next/nleState";
+import {
+  captionCueAt,
+  sequenceDurationMs,
+  type NleState,
+} from "../studio-next/nleState";
+import {
+  anchorPositionFromElement,
+  isKeyboardContextMenuEvent,
+  type NleContextMenuItem,
+  type NleContextMenuState,
+} from "./NleContextMenu";
 
 export type MonitorViewMode = "dual" | "source" | "program";
 
 export interface FilmCraftAdvancedMonitorsProps {
   state: NleState;
+  libraryItems?: readonly MediaAsset[] | undefined;
   sourceAsset: MediaAsset | null;
   sourcePlayheadMs: number;
   sourceInMs: number;
@@ -42,10 +52,14 @@ export interface FilmCraftAdvancedMonitorsProps {
   onStepPrevCut: () => void;
   onStepNextCut: () => void;
   onExitNestedSequence: () => void;
+  onAddMarker?: (() => void) | undefined;
+  onAddCaptionAtPlayhead?: (() => void) | undefined;
+  onOpenContextMenu?: ((menu: NleContextMenuState) => void) | undefined;
 }
 
 export function FilmCraftAdvancedMonitors({
   state,
+  libraryItems = [],
   sourceAsset,
   sourcePlayheadMs,
   sourceInMs,
@@ -64,40 +78,119 @@ export function FilmCraftAdvancedMonitors({
   onStepPrevCut,
   onStepNextCut,
   onExitNestedSequence,
+  onAddMarker,
+  onAddCaptionAtPlayhead,
+  onOpenContextMenu,
 }: FilmCraftAdvancedMonitorsProps) {
+  const programVideoRef = useRef<HTMLVideoElement | null>(null);
+  const sourceVideoRef = useRef<HTMLVideoElement | null>(null);
+
   const activeNested = getActiveNestedSequence(state);
   const activeClips = getActiveClips(state);
   const programDurationMs = activeNested
-    ? Math.max(1000, activeNested.durationMs)
-    : Math.max(timelineDurationMs(state), 45000);
+    ? activeNested.durationMs
+    : sequenceDurationMs(state);
 
-  const activeVideoClip =
+  const v1AtPlayhead =
     activeClips.find(
       (c) =>
         c.trackId === "v1" &&
         state.playheadMs >= c.startMs &&
         state.playheadMs < c.startMs + c.durationMs,
-    ) ??
+    ) ?? null;
+
+  const v2AtPlayhead =
     activeClips.find(
       (c) =>
         c.trackId === "v2" &&
         state.playheadMs >= c.startMs &&
         state.playheadMs < c.startMs + c.durationMs,
+    ) ?? null;
+
+  const activeVideoClip =
+    v1AtPlayhead ??
+    v2AtPlayhead ??
+    activeClips.find(
+      (c) =>
+        c.id === state.selectedClipId &&
+        c.trackId !== "a1" &&
+        c.trackId !== "a2",
     ) ??
-    activeClips.find((c) => c.id === state.selectedClipId) ??
     null;
+
+  const titleOverlayClip =
+    v2AtPlayhead && v2AtPlayhead.assetId.startsWith("title:")
+      ? v2AtPlayhead
+      : activeVideoClip && activeVideoClip.assetId.startsWith("title:")
+        ? activeVideoClip
+        : null;
+
+  const activeClipAsset = activeVideoClip
+    ? libraryItems.find((a) => a.id === activeVideoClip.assetId) ?? null
+    : null;
 
   const activeCue = activeNested ? null : captionCueAt(state, state.playheadMs);
 
-  const sourceTotalMs = Math.max(1000, sourceAsset?.durationMs ?? 18000);
-  const inPct = Math.min(100, Math.max(0, (sourceInMs / sourceTotalMs) * 100));
-  const outPct = Math.min(100, Math.max(inPct + 2, (sourceOutMs / sourceTotalMs) * 100));
-  const playPct = Math.min(100, Math.max(0, (sourcePlayheadMs / sourceTotalMs) * 100));
+  const sourceTotalMs = sourceAsset
+    ? Math.max(1000, sourceAsset.durationMs ?? 12000)
+    : 0;
+  const effectiveSourcePlayhead = sourceAsset
+    ? Math.min(sourceTotalMs, Math.max(0, sourcePlayheadMs))
+    : 0;
+  const effectiveSourceIn = sourceAsset
+    ? Math.min(sourceTotalMs, Math.max(0, sourceInMs))
+    : 0;
+  const effectiveSourceOut = sourceAsset
+    ? Math.min(sourceTotalMs, Math.max(effectiveSourceIn, sourceOutMs))
+    : 0;
+
+  const inPct =
+    sourceTotalMs > 0
+      ? Math.min(100, Math.max(0, (effectiveSourceIn / sourceTotalMs) * 100))
+      : 0;
+  const outPct =
+    sourceTotalMs > 0
+      ? Math.min(100, Math.max(inPct + 2, (effectiveSourceOut / sourceTotalMs) * 100))
+      : 0;
+  const playPct =
+    sourceTotalMs > 0
+      ? Math.min(100, Math.max(0, (effectiveSourcePlayhead / sourceTotalMs) * 100))
+      : 0;
 
   const showSource = monitorView === "dual" || monitorView === "source";
   const showProgram = monitorView === "dual" || monitorView === "program";
 
-  // Split caption text into lead sentence + highlighted second phrase to match Figma 19:241.
+  useEffect(() => {
+    const video = programVideoRef.current;
+    if (!video || !activeVideoClip || !activeClipAsset?.remoteUrl) return;
+    const speed = activeVideoClip.speed ?? 1;
+    const localOffsetMs = Math.max(0, state.playheadMs - activeVideoClip.startMs);
+    const targetSec = Math.max(
+      0,
+      (activeVideoClip.sourceInMs + localOffsetMs * speed) / 1000,
+    );
+    if (Number.isFinite(targetSec) && Math.abs(video.currentTime - targetSec) > 0.25) {
+      try {
+        video.currentTime = targetSec;
+      } catch {
+        // Ignore seek before metadata is loaded.
+      }
+    }
+  }, [activeClipAsset?.remoteUrl, activeVideoClip, state.playheadMs]);
+
+  useEffect(() => {
+    const video = sourceVideoRef.current;
+    if (!video || !sourceAsset?.remoteUrl) return;
+    const targetSec = Math.max(0, effectiveSourcePlayhead / 1000);
+    if (Number.isFinite(targetSec) && Math.abs(video.currentTime - targetSec) > 0.25) {
+      try {
+        video.currentTime = targetSec;
+      } catch {
+        // Ignore seek before metadata is loaded.
+      }
+    }
+  }, [effectiveSourcePlayhead, sourceAsset?.remoteUrl]);
+
   const captionParts = (() => {
     if (!activeCue) return null;
     const dotIdx = activeCue.text.indexOf(". ");
@@ -109,6 +202,83 @@ export function FilmCraftAdvancedMonitors({
     }
     return { lead: "", highlight: activeCue.text };
   })();
+
+  const buildSourceMenuItems = (): NleContextMenuItem[] => [
+    {
+      id: "source-play-toggle",
+      label: sourcePlaying ? "Pause source monitor" : "Play source monitor",
+      disabled: !sourceAsset,
+      onSelect: onSourceTogglePlay,
+    },
+    {
+      id: "source-mark-in",
+      label: "Mark In",
+      shortcut: "I",
+      disabled: !sourceAsset,
+      onSelect: onMarkIn,
+    },
+    {
+      id: "source-mark-out",
+      label: "Mark Out",
+      shortcut: "O",
+      disabled: !sourceAsset,
+      onSelect: onMarkOut,
+    },
+    {
+      id: "source-insert",
+      label: "Insert onto timeline",
+      shortcut: ",",
+      disabled: !sourceAsset,
+      onSelect: onThreePointInsert,
+    },
+    {
+      id: "source-overwrite",
+      label: "Overwrite onto timeline",
+      shortcut: ".",
+      disabled: !sourceAsset,
+      onSelect: onThreePointOverwrite,
+    },
+  ];
+
+  const buildProgramMenuItems = (): NleContextMenuItem[] => {
+    const items: NleContextMenuItem[] = [
+      {
+        id: "program-play-toggle",
+        label: programPlaying ? "Pause program monitor" : "Play program monitor",
+        shortcut: "Space",
+        disabled: programDurationMs <= 0,
+        onSelect: onProgramTogglePlay,
+      },
+      {
+        id: "program-prev-cut",
+        label: "Previous edit point",
+        shortcut: "J",
+        onSelect: onStepPrevCut,
+      },
+      {
+        id: "program-next-cut",
+        label: "Next edit point",
+        shortcut: "L",
+        onSelect: onStepNextCut,
+      },
+    ];
+    if (onAddMarker) {
+      items.push({
+        id: "program-add-marker",
+        label: "Add marker at playhead",
+        shortcut: "M",
+        onSelect: onAddMarker,
+      });
+    }
+    if (onAddCaptionAtPlayhead) {
+      items.push({
+        id: "program-add-caption",
+        label: "Add caption at playhead",
+        onSelect: onAddCaptionAtPlayhead,
+      });
+    }
+    return items;
+  };
 
   return (
     <section
@@ -142,38 +312,83 @@ export function FilmCraftAdvancedMonitors({
             <div className="fc-monitor-head">
               <div className="fc-monitor-title-group">
                 <span className="fc-badge-source">SOURCE</span>
-                <span className="fc-monitor-name">
+                <span className="fc-monitor-name" title={sourceAsset ? sourceAsset.name : "No source loaded"}>
                   {sourceAsset ? sourceAsset.name : "No source loaded"}
                 </span>
               </div>
               <span className="fc-mono-meta" data-testid="source-inout-readout">
-                In {formatTimecodeCs(sourceInMs)}  Out {formatTimecodeCs(sourceOutMs)}
+                In {formatTimecodeCs(effectiveSourceIn)}  Out {formatTimecodeCs(effectiveSourceOut)}
               </span>
             </div>
 
-            <div className="fc-source-canvas">
-              <div className="fc-source-canvas-glow" aria-hidden="true" />
-              <div className="fc-source-safe-frame" aria-hidden="true" />
-              <div className="fc-source-preview-card">
-                <div className="fc-source-preview-title">
-                  {sourceAsset
-                    ? sourceAsset.name === "Lab_Demo_4K.mp4"
-                      ? "Lab Demo: Safe Rip Current Exit"
-                      : sourceAsset.name
-                    : "Select a clip from Media Sources"}
-                </div>
-                <div className="fc-source-preview-sub">
-                  {sourceAsset
-                    ? `${sourceAsset.kind === "video" ? "4K ProRes Proxy · 60fps" : sourceAsset.kind.toUpperCase()} · Ready for 3-Point Edit`
-                    : "Click any media card to load into Source Monitor"}
-                </div>
-                <div className="fc-source-bars" aria-hidden="true">
-                  <span style={{ height: "42px" }} />
-                  <span style={{ height: "60px" }} />
-                  <span className="is-accent" style={{ height: "78px" }} />
-                  <span style={{ height: "96px" }} />
-                </div>
-              </div>
+            <div
+              className="fc-source-canvas"
+              role="group"
+              tabIndex={0}
+              aria-label="Source monitor preview stage"
+              data-testid="source-monitor-canvas"
+              onContextMenu={(event) => {
+                if (!onOpenContextMenu) return;
+                event.preventDefault();
+                onOpenContextMenu({
+                  x: event.clientX,
+                  y: event.clientY,
+                  title: sourceAsset ? `Source: ${sourceAsset.name}` : "Source monitor",
+                  items: buildSourceMenuItems(),
+                  returnFocusEl: event.currentTarget,
+                });
+              }}
+              onKeyDown={(event) => {
+                if (isKeyboardContextMenuEvent(event) && onOpenContextMenu) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const pos = anchorPositionFromElement(event.currentTarget);
+                  onOpenContextMenu({
+                    ...pos,
+                    title: sourceAsset ? `Source: ${sourceAsset.name}` : "Source monitor",
+                    items: buildSourceMenuItems(),
+                    returnFocusEl: event.currentTarget,
+                  });
+                }
+              }}
+            >
+              {sourceAsset?.remoteUrl && sourceAsset.kind === "video" ? (
+                <video
+                  ref={sourceVideoRef}
+                  className="fc-monitor-media"
+                  src={sourceAsset.remoteUrl}
+                  muted
+                  playsInline
+                  preload="metadata"
+                />
+              ) : sourceAsset?.remoteUrl && sourceAsset.kind === "image" ? (
+                <img
+                  className="fc-monitor-media"
+                  src={sourceAsset.remoteUrl}
+                  alt={sourceAsset.name}
+                />
+              ) : (
+                <>
+                  <div className="fc-source-canvas-glow" aria-hidden="true" />
+                  <div className="fc-source-safe-frame" aria-hidden="true" />
+                  <div className="fc-source-preview-card">
+                    <div className="fc-source-preview-title">
+                      {sourceAsset ? sourceAsset.name : "Select or upload media"}
+                    </div>
+                    <div className="fc-source-preview-sub">
+                      {sourceAsset
+                        ? `${sourceAsset.kind.toUpperCase()} · ${formatTimecodeCs(sourceTotalMs)} · Ready for 3-point edit`
+                        : "Pick a clip in the Media panel to preview and mark In / Out points."}
+                    </div>
+                    <div className="fc-source-bars" aria-hidden="true">
+                      <span style={{ height: "42px" }} />
+                      <span style={{ height: "60px" }} />
+                      <span className="is-accent" style={{ height: "78px" }} />
+                      <span style={{ height: "96px" }} />
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
 
             <div
@@ -183,30 +398,34 @@ export function FilmCraftAdvancedMonitors({
               aria-label="Source monitor scrub bar"
               aria-valuemin={0}
               aria-valuemax={sourceTotalMs}
-              aria-valuenow={sourcePlayheadMs}
+              aria-valuenow={effectiveSourcePlayhead}
               data-testid="source-scrub-range"
               onClick={(event) => {
+                if (sourceTotalMs <= 0) return;
                 const rect = event.currentTarget.getBoundingClientRect();
                 const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
                 onSourceSeek(Math.round(ratio * sourceTotalMs));
               }}
               onKeyDown={(event) => {
+                if (sourceTotalMs <= 0) return;
                 if (event.key === "ArrowRight") {
                   event.preventDefault();
-                  onSourceSeek(Math.min(sourceTotalMs, sourcePlayheadMs + 500));
+                  onSourceSeek(Math.min(sourceTotalMs, effectiveSourcePlayhead + 500));
                 } else if (event.key === "ArrowLeft") {
                   event.preventDefault();
-                  onSourceSeek(Math.max(0, sourcePlayheadMs - 500));
+                  onSourceSeek(Math.max(0, effectiveSourcePlayhead - 500));
                 }
               }}
             >
-              <div
-                className="fc-source-range-window"
-                style={{ left: `${inPct}%`, width: `${Math.max(2, outPct - inPct)}%` }}
-              >
-                <span className="fc-source-bracket-in">[ I</span>
-                <span className="fc-source-bracket-out">O ]</span>
-              </div>
+              {sourceAsset && (
+                <div
+                  className="fc-source-range-window"
+                  style={{ left: `${inPct}%`, width: `${Math.max(2, outPct - inPct)}%` }}
+                >
+                  <span className="fc-source-bracket-in">[ I</span>
+                  <span className="fc-source-bracket-out">O ]</span>
+                </div>
+              )}
               <div
                 className="fc-source-playhead"
                 style={{ left: `${playPct}%` }}
@@ -220,6 +439,7 @@ export function FilmCraftAdvancedMonitors({
                   type="button"
                   className="fc-transport-icon-btn"
                   aria-label={sourcePlaying ? "Pause source monitor" : "Play source monitor"}
+                  disabled={!sourceAsset}
                   onClick={onSourceTogglePlay}
                 >
                   {sourcePlaying ? (
@@ -233,16 +453,26 @@ export function FilmCraftAdvancedMonitors({
                     </svg>
                   )}
                 </button>
-                <span className="fc-mono-time">
-                  {formatTimecodeCs(sourcePlayheadMs)} / {formatTimecodeCs(sourceTotalMs)}
+                <span className="fc-mono-time" data-testid="source-timecode">
+                  {formatTimecodeCs(effectiveSourcePlayhead)} / {formatTimecodeCs(sourceTotalMs)}
                 </span>
               </div>
 
               <div className="fc-three-point-group" role="group" aria-label="Three-point editing">
-                <button type="button" className="fc-tp-btn" onClick={onMarkIn}>
+                <button
+                  type="button"
+                  className="fc-tp-btn"
+                  disabled={!sourceAsset}
+                  onClick={onMarkIn}
+                >
                   Mark In (I)
                 </button>
-                <button type="button" className="fc-tp-btn" onClick={onMarkOut}>
+                <button
+                  type="button"
+                  className="fc-tp-btn"
+                  disabled={!sourceAsset}
+                  onClick={onMarkOut}
+                >
                   Mark Out (O)
                 </button>
                 <button
@@ -287,43 +517,102 @@ export function FilmCraftAdvancedMonitors({
                     <strong>{activeNested.name}</strong>
                   </span>
                 ) : (
-                  <span className="fc-monitor-name">Main Sequence · Scene 02</span>
+                  <span className="fc-monitor-name">
+                    {activeClips.length === 0
+                      ? "Main Sequence · Empty"
+                      : `Main Sequence · ${activeClips.length} ${activeClips.length === 1 ? "clip" : "clips"}`}
+                  </span>
                 )}
               </div>
-              <span className="fc-mono-meta">Full 60fps · 100%</span>
+              <span className="fc-mono-meta">{state.aspect ?? "16:9"} · 24fps</span>
             </div>
 
-            <div className={`fc-program-canvas fc-aspect-${(state.aspect ?? "16:9").replace(":", "-")}`}>
-              <div className="fc-stage-top">
-                <h3 className="fc-stage-headline">
-                  A better way to
-                  <br />
-                  bring people up to speed.
-                </h3>
-                <span className="fc-stage-counter">02 / 03</span>
+            <div
+              className={`fc-program-canvas fc-program-video-stage fc-aspect-${(state.aspect ?? "16:9").replace(":", "-")}`}
+              role="group"
+              tabIndex={0}
+              aria-label="Program monitor preview stage"
+              data-testid="program-monitor-canvas"
+              onContextMenu={(event) => {
+                if (!onOpenContextMenu) return;
+                event.preventDefault();
+                onOpenContextMenu({
+                  x: event.clientX,
+                  y: event.clientY,
+                  title: "Program monitor",
+                  items: buildProgramMenuItems(),
+                  returnFocusEl: event.currentTarget,
+                });
+              }}
+              onKeyDown={(event) => {
+                if (isKeyboardContextMenuEvent(event) && onOpenContextMenu) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const pos = anchorPositionFromElement(event.currentTarget);
+                  onOpenContextMenu({
+                    ...pos,
+                    title: "Program monitor",
+                    items: buildProgramMenuItems(),
+                    returnFocusEl: event.currentTarget,
+                  });
+                }
+              }}
+            >
+              <div className="fc-program-pill-row">
+                <span className="fc-stage-clip-pill" data-testid="program-active-clip">
+                  {activeVideoClip
+                    ? `${activeVideoClip.trackId.toUpperCase()} · ${activeVideoClip.name}`
+                    : "V1 · Empty"}
+                </span>
               </div>
 
-              <div className="fc-stage-body">
-                <div className="fc-stage-presenter">
-                  <span className="fc-stage-clip-pill" data-testid="program-active-clip">
-                    {activeVideoClip
-                      ? `${activeVideoClip.trackId.toUpperCase()} · ${activeVideoClip.name}`
-                      : "V1 · Empty"}
-                  </span>
-                  <div className="fc-stage-avatar-head" aria-hidden="true" />
-                  <div className="fc-stage-avatar-torso" aria-hidden="true" />
-                </div>
-
-                <div className="fc-stage-chart">
-                  <div className="fc-stage-chart-title">A little clarity. A big difference.</div>
-                  <div className="fc-stage-chart-bars" aria-hidden="true">
-                    <span className="bar-1" />
-                    <span className="bar-2" />
-                    <span className="bar-3" />
-                    <span className="bar-4" />
+              {activeClipAsset?.remoteUrl && activeVideoClip?.kind === "video" ? (
+                <video
+                  ref={programVideoRef}
+                  className="fc-monitor-media"
+                  src={activeClipAsset.remoteUrl}
+                  muted
+                  playsInline
+                  preload="metadata"
+                  style={{
+                    opacity: Math.max(0, Math.min(1, (activeVideoClip.opacity ?? 100) / 100)),
+                    transform: `scale(${(activeVideoClip.scale ?? 100) / 100})`,
+                  }}
+                />
+              ) : activeClipAsset?.remoteUrl && activeVideoClip?.kind === "image" ? (
+                <img
+                  className="fc-monitor-media"
+                  src={activeClipAsset.remoteUrl}
+                  alt={activeVideoClip.name}
+                  style={{
+                    opacity: Math.max(0, Math.min(1, (activeVideoClip.opacity ?? 100) / 100)),
+                    transform: `scale(${(activeVideoClip.scale ?? 100) / 100})`,
+                  }}
+                />
+              ) : activeVideoClip ? (
+                <div className="fc-program-slate">
+                  <div className="fc-program-slate-title">{activeVideoClip.name}</div>
+                  <div className="fc-program-slate-meta">
+                    {formatTimecodeCs(activeVideoClip.startMs)} -{" "}
+                    {formatTimecodeCs(activeVideoClip.startMs + activeVideoClip.durationMs)} ·{" "}
+                    {(activeVideoClip.colorGrade ?? "crisp").toUpperCase()} ·{" "}
+                    {activeVideoClip.scale ?? 100}%
                   </div>
                 </div>
-              </div>
+              ) : (
+                <div className="fc-program-slate is-empty">
+                  <div className="fc-program-slate-title">No clips on timeline</div>
+                  <div className="fc-program-slate-meta">
+                    Upload or insert media from the left rail to build your sequence.
+                  </div>
+                </div>
+              )}
+
+              {titleOverlayClip && (
+                <div className="fc-program-title-banner" data-testid="program-title-overlay">
+                  {titleOverlayClip.name}
+                </div>
+              )}
 
               {captionParts && (
                 <div className="fc-stage-caption" data-testid="caption-overlay">
@@ -376,7 +665,8 @@ export function FilmCraftAdvancedMonitors({
               </div>
 
               <span className="fc-mono-time fc-program-time" data-testid="program-timecode">
-                {formatTimecodeCs(state.playheadMs)} / {formatTimecodeCs(programDurationMs)}
+                {formatTimecodeCs(Math.min(state.playheadMs, programDurationMs))} /{" "}
+                {formatTimecodeCs(programDurationMs)}
               </span>
             </div>
           </div>

@@ -166,14 +166,33 @@ export function clipFromAsset(
   };
 }
 
-/** End of the timeline: the latest clip end, at least one second. */
-export function timelineDurationMs(state: NleState): number {
-  const end = state.clips.reduce(
+/**
+ * Honest sequence duration in ms: 0 when the sequence has no clips and
+ * no captions, or the latest clip/caption end when populated.
+ */
+export function sequenceDurationMs(state: NleState): number {
+  const activeClips = state.activeSequenceId
+    ? (state.nestedSequences ?? []).find((s) => s.id === state.activeSequenceId)?.clips ??
+      state.clips
+    : state.clips;
+  const clipEnd = activeClips.reduce(
     (max, clip) => Math.max(max, clip.startMs + clip.durationMs),
     0,
   );
+  if (state.activeSequenceId) return clipEnd;
   const captionEnd = state.captions.reduce((max, cue) => Math.max(max, cue.endMs), 0);
-  return Math.max(1000, end, captionEnd);
+  return Math.max(clipEnd, captionEnd);
+}
+
+/** Clamp a candidate playhead position to [0, sequenceDurationMs(state)]. */
+export function clampPlayheadMs(state: NleState, candidateMs: number): number {
+  if (!Number.isFinite(candidateMs)) return 0;
+  return Math.min(sequenceDurationMs(state), Math.max(0, Math.round(candidateMs)));
+}
+
+/** End of the timeline: the latest clip end, at least one second. */
+export function timelineDurationMs(state: NleState): number {
+  return Math.max(1000, sequenceDurationMs(state));
 }
 
 /** The append point on a track: the end of its last clip. */
@@ -278,6 +297,100 @@ export function setClipVolume(state: NleState, clipId: string, volume: number): 
       clip.id === clipId ? { ...clip, volume: clamped } : clip,
     ),
   };
+}
+
+export function deleteClipSimple(state: NleState, clipId: string): NleState {
+  const nextClips = state.clips.filter((clip) => clip.id !== clipId);
+  if (nextClips.length === state.clips.length) return state;
+  const next: NleState = {
+    ...state,
+    clips: nextClips,
+    selectedClipId: state.selectedClipId === clipId ? null : state.selectedClipId,
+  };
+  return { ...next, playheadMs: clampPlayheadMs(next, next.playheadMs) };
+}
+
+export function duplicateClipSimple(
+  state: NleState,
+  clipId: string,
+  duplicateId: string = nextClipId(),
+): NleState {
+  const target = state.clips.find((clip) => clip.id === clipId);
+  if (!target) return state;
+  const appendAt = Math.max(target.startMs + target.durationMs, trackEndMs(state, target.trackId));
+  const copy: NleClip = {
+    ...target,
+    id: duplicateId,
+    startMs: appendAt,
+    linkGroupId: undefined,
+  };
+  return {
+    ...state,
+    clips: [...state.clips, copy],
+    selectedClipId: copy.id,
+  };
+}
+
+export function toggleMuteClipSimple(state: NleState, clipId: string): NleState {
+  const target = state.clips.find((clip) => clip.id === clipId);
+  if (!target) return state;
+  const nextVolume = target.volume === 0 ? 1 : 0;
+  return setClipVolume(state, clipId, nextVolume);
+}
+
+let cueSeq = 10;
+export function addCaptionCueAt(
+  state: NleState,
+  atMs: number,
+  text = "New caption",
+  durationMs = 3000,
+): NleState {
+  cueSeq += 1;
+  const startMs = Math.max(0, Math.round(atMs));
+  const endMs = startMs + Math.max(500, Math.round(durationMs));
+  const cue: CaptionCue = {
+    id: `cue-${cueSeq}`,
+    startMs,
+    endMs,
+    text: text.trim() || "New caption",
+  };
+  return {
+    ...state,
+    captions: [...state.captions, cue].sort((a, b) => a.startMs - b.startMs),
+  };
+}
+
+export function updateCaptionCue(
+  state: NleState,
+  cueId: string,
+  patch: Partial<Omit<CaptionCue, "id">>,
+): NleState {
+  return {
+    ...state,
+    captions: state.captions
+      .map((cue) => {
+        if (cue.id !== cueId) return cue;
+        const startMs =
+          patch.startMs !== undefined ? Math.max(0, Math.round(patch.startMs)) : cue.startMs;
+        const rawEnd = patch.endMs !== undefined ? Math.round(patch.endMs) : cue.endMs;
+        const endMs = Math.max(startMs + 100, rawEnd);
+        return {
+          ...cue,
+          startMs,
+          endMs,
+          text: patch.text !== undefined ? patch.text : cue.text,
+        };
+      })
+      .sort((a, b) => a.startMs - b.startMs),
+  };
+}
+
+export function deleteCaptionCue(state: NleState, cueId: string): NleState {
+  const next: NleState = {
+    ...state,
+    captions: state.captions.filter((cue) => cue.id !== cueId),
+  };
+  return { ...next, playheadMs: clampPlayheadMs(next, next.playheadMs) };
 }
 
 export function captionCueAt(state: NleState, atMs: number): CaptionCue | null {

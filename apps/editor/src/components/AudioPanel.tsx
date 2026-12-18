@@ -12,6 +12,11 @@
  * an intensity slider, and an A/B original compare per clip. Metadata
  * lives under the object's x-finch-studio extension via the store's
  * audio actions; levels are computed by @finch-studio/audio.
+ *
+ * FinchSound entry (issue #598): each clip links into FinchSound in
+ * FinchLearn, and an empty scene gets the same entry at panel level.
+ * The link is the honest deep link from finchSoundLink.ts; FinchLearn
+ * cannot load the Studio clip seeded yet, and the panel copy says so.
  */
 import { useEffect, useState } from "react";
 import type { AudioObject, CourseObject, VideoObject } from "@finch-studio/core";
@@ -43,6 +48,7 @@ import {
   transcriptStatusLabel,
 } from "../transcription";
 import { timelineLaneForObject, useStudioStore, useCurrentScene, makeStudioAudio } from "../store";
+import { buildFinchSoundUrl } from "../finchSoundLink";
 
 /** ASR status line for one clip (issue #43): transcribing, ready, or
  * failed with a retry. The transcript itself lives on the object
@@ -119,6 +125,25 @@ export function AudioPanel({ tMs }: { tMs: number }) {
   return (
     <div className="panel">
       <div className="panel-title">Audio</div>
+      {clips.length === 0 && (
+        <p>
+          <a
+            className="finchsound-link"
+            href={buildFinchSoundUrl({
+              studioOrigin: typeof window !== "undefined" ? window.location.origin : "",
+            })}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Open in FinchSound
+          </a>
+        </p>
+      )}
+      <p className="muted">
+        FinchSound opens in FinchLearn in a new tab. It cannot load this
+        clip from Studio yet, so pick or upload the audio there. Role,
+        fades, keyframes, silence tightening, and Clean Voice stay here.
+      </p>
       <div className="audio-clip">
         <div className="audio-clip-name">Ducking</div>
         <label>
@@ -181,6 +206,21 @@ export function AudioPanel({ tMs }: { tMs: number }) {
         return (
           <div key={clip.id} className="audio-clip">
             <div className="audio-clip-name">{clip.name ?? "Audio clip"}</div>
+            <p>
+              <a
+                className="finchsound-link"
+                href={buildFinchSoundUrl({
+                  studioOrigin: typeof window !== "undefined" ? window.location.origin : "",
+                  clipName: clip.name,
+                  resource: clip.resource,
+                })}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Open in FinchSound: ${clip.name ?? "audio clip"} (opens FinchLearn in a new tab)`}
+              >
+                Open in FinchSound
+              </a>
+            </p>
             <label>
               Role
               <select

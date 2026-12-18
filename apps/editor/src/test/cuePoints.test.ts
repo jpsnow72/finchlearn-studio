@@ -9,6 +9,7 @@ import {
   branchChoicesToText,
   parseBranchChoices,
   parseQuestionChoices,
+  projectInteractiveCues,
   projectWithCuePoints,
   questionChoicesToText,
   sceneCueMarkers,
@@ -110,6 +111,29 @@ describe("OCF cue point export", () => {
     expect(withSceneCuePoints(plain)).toBe(plain);
     const project = projectWithCuePoints({ id: "p", name: "P", scenes: [plain] });
     expect(project.scenes[0]).toBe(plain);
+  });
+});
+
+describe("interactive cue summary (issue #596)", () => {
+  it("counts only knowledge checks and branch points across scenes", () => {
+    const scene = sceneWith([]);
+    const project = { id: "p", name: "P", scenes: [scene, scene] };
+    expect(projectInteractiveCues(project)).toEqual({
+      total: 4,
+      knowledgeChecks: 2,
+      branchPoints: 2,
+    });
+  });
+
+  it("is zero for a project without markers", () => {
+    const plain: VideoScene = {
+      id: "s", name: "S", durationMs: 5000, transition: "cut", objects: [],
+    };
+    expect(projectInteractiveCues({ scenes: [plain] })).toEqual({
+      total: 0,
+      knowledgeChecks: 0,
+      branchPoints: 0,
+    });
   });
 });
 

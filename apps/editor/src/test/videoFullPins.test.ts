@@ -38,10 +38,10 @@ describe("open mobile drawer targets (#558)", () => {
   });
 });
 
-describe("Add Text rail button (#562, #584)", () => {
+describe("Add Text rail button (#562, #584, #587)", () => {
   it("computes the Add Text accessible name from its visible content in the rail", () => {
     expect(APP).toContain(
-      'title="Add text to scene">T<span className="rail-label">Add Text</span></button>',
+      'title="Add text to scene"><span aria-hidden="true">T</span><span className="rail-label">Add Text</span></button>',
     );
     expect(APP).not.toContain('aria-label="Add text to scene"');
   });

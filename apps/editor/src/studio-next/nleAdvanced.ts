@@ -19,8 +19,9 @@
  */
 import type { MediaAsset } from "@finch-studio/media";
 import {
+  clampPlayheadMs,
   nextClipId,
-  timelineDurationMs,
+  sequenceDurationMs,
   type CaptionCue,
   type NestedSequence,
   type NleAspect,
@@ -786,6 +787,147 @@ export function toggleTrackHidden(state: NleState, trackId: NleTrackId): NleStat
   };
 }
 
+/** Lift-delete a clip (and linked partners when Linked Selection is ON) from the active sequence. */
+export function deleteActiveClip(state: NleState, clipId: string): NleState {
+  const clips = getActiveClips(state);
+  const target = clips.find((c) => c.id === clipId);
+  if (!target) return state;
+  const removeIds = new Set([clipId, ...getLinkedPartnerIds(state, clipId)]);
+  const updated = withActiveClips(
+    state,
+    (list) => list.filter((c) => !removeIds.has(c.id)),
+    state.selectedClipId && removeIds.has(state.selectedClipId) ? null : state.selectedClipId,
+  );
+  return { ...updated, playheadMs: clampPlayheadMs(updated, updated.playheadMs) };
+}
+
+/** Ripple-delete a clip and close the timeline gap across sync-locked tracks. */
+export function rippleDeleteActiveClip(state: NleState, clipId: string): NleState {
+  const clips = getActiveClips(state);
+  const target = clips.find((c) => c.id === clipId);
+  if (!target) return state;
+  const removeIds = new Set([clipId, ...getLinkedPartnerIds(state, clipId)]);
+  const gapStart = target.startMs;
+  const gapDuration = target.durationMs;
+  const oldEnd = gapStart + gapDuration;
+
+  const updated = withActiveClips(
+    state,
+    (list) =>
+      list
+        .filter((c) => !removeIds.has(c.id))
+        .map((c) => {
+          const sameTrack = c.trackId === target.trackId;
+          const syncLocked = isTrackSyncLocked(state, c.trackId);
+          if ((sameTrack || syncLocked) && c.startMs >= oldEnd) {
+            return { ...c, startMs: Math.max(0, c.startMs - gapDuration) };
+          }
+          return c;
+        }),
+    state.selectedClipId && removeIds.has(state.selectedClipId) ? null : state.selectedClipId,
+  );
+
+  const withCaptions =
+    !state.activeSequenceId && isTrackSyncLocked(state, "v3")
+      ? {
+          ...updated,
+          captions: updated.captions.map((cue) =>
+            cue.startMs >= oldEnd
+              ? {
+                  ...cue,
+                  startMs: Math.max(0, cue.startMs - gapDuration),
+                  endMs: Math.max(MIN_CLIP_MS, cue.endMs - gapDuration),
+                }
+              : cue,
+          ),
+        }
+      : updated;
+  return { ...withCaptions, playheadMs: clampPlayheadMs(withCaptions, withCaptions.playheadMs) };
+}
+
+/** Duplicate a clip onto the end of its track in the active sequence. */
+export function duplicateActiveClip(state: NleState, clipId: string): NleState {
+  const clips = getActiveClips(state);
+  const target = clips.find((c) => c.id === clipId);
+  if (!target) return state;
+  const trackEnd = clips
+    .filter((c) => c.trackId === target.trackId)
+    .reduce((max, c) => Math.max(max, c.startMs + c.durationMs), 0);
+  const newId = nextClipId("dup");
+  const copy: NleClip = {
+    ...target,
+    id: newId,
+    startMs: Math.max(target.startMs + target.durationMs, trackEnd),
+    linkGroupId: undefined,
+  };
+  return withActiveClips(state, (list) => [...list, copy], newId);
+}
+
+/** Mute or unmute a clip (and any linked partner when Linked Selection is ON). */
+export function toggleMuteActiveClip(state: NleState, clipId: string): NleState {
+  const clips = getActiveClips(state);
+  const target = clips.find((c) => c.id === clipId);
+  if (!target) return state;
+  const ids = new Set([clipId, ...getLinkedPartnerIds(state, clipId)]);
+  const nextVolume = target.volume === 0 ? 1 : 0;
+  return withActiveClips(state, (list) =>
+    list.map((c) => (ids.has(c.id) ? { ...c, volume: nextVolume } : c)),
+  );
+}
+
+/** Add a styled title/text overlay clip on V2 at the playhead (or after overlapping V2 clips). */
+export function addTitleOverlayClip(
+  state: NleState,
+  titleText: string,
+  durationMs = 4000,
+  syncCaption = false,
+): NleState {
+  const cleanText = titleText.trim() || "Title Card";
+  const dur = Math.max(500, Math.round(durationMs));
+  const clips = getActiveClips(state);
+  const desiredStart = Math.max(0, Math.round(state.playheadMs));
+  const v2Overlap = clips.some(
+    (c) =>
+      c.trackId === "v2" &&
+      desiredStart < c.startMs + c.durationMs &&
+      desiredStart + dur > c.startMs,
+  );
+  const v2End = clips
+    .filter((c) => c.trackId === "v2")
+    .reduce((max, c) => Math.max(max, c.startMs + c.durationMs), 0);
+  const startMs = v2Overlap ? v2End : desiredStart;
+  const id = nextClipId("title");
+  const clip: NleClip = {
+    id,
+    assetId: `title:${id}`,
+    name: cleanText,
+    trackId: "v2",
+    kind: "image",
+    startMs,
+    durationMs: dur,
+    sourceInMs: 0,
+    sourceOutMs: dur,
+    sourceTotalMs: dur * 3,
+    volume: 1,
+    speed: 1,
+    scale: 100,
+    opacity: 100,
+    colorGrade: "crisp",
+  };
+  const updated = withActiveClips(state, (list) => [...list, clip], id);
+  if (!syncCaption || state.activeSequenceId) return updated;
+  const cue: CaptionCue = {
+    id: `cue-title-${id}`,
+    startMs,
+    endMs: startMs + dur,
+    text: cleanText,
+  };
+  return {
+    ...updated,
+    captions: [...updated.captions, cue].sort((a, b) => a.startMs - b.startMs),
+  };
+}
+
 /** Update clip transform/color/speed properties from the Inspector. */
 export function updateClipProps(
   state: NleState,
@@ -990,9 +1132,9 @@ export interface SerializedFilmCraftProject {
 export function serializeNleProject(state: NleState): SerializedFilmCraftProject {
   return {
     schema: "filmcraft.fcproj.v1",
-    projectName: state.projectName ?? "Q4 Onboarding Explainer",
+    projectName: state.projectName?.trim() || "Untitled video",
     aspect: state.aspect ?? "16:9",
-    durationMs: timelineDurationMs(state),
+    durationMs: sequenceDurationMs(state),
     clips: state.clips,
     nestedSequences: state.nestedSequences ?? [],
     captions: state.captions,
