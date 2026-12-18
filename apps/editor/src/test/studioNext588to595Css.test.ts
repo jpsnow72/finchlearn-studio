@@ -94,3 +94,31 @@ describe("#607 disabled zoom + transport buttons hold 4.5:1", () => {
     }
   });
 });
+
+describe("#607 disabled hover/active cannot override disabled background", () => {
+  it("global disabled:hover covers primary/active/seg-active with disabled tokens", () => {
+    expect(CSS).toMatch(/button:disabled:hover,\s*button\.primary:disabled:hover,\s*button\.active:disabled:hover,\s*\.seg-active:disabled:hover\s*\{\s*background:\s*var\(--bg3\);\s*color:\s*var\(--muted\);/);
+  });
+
+  it("light theme disabled hover rules come after the light primary/active hover rule", () => {
+    const hoverAt = CSS.indexOf('[data-theme="light"] button.active:hover { background: #1e40af; }');
+    const disAt = CSS.indexOf('[data-theme="light"] button.active:disabled:hover');
+    expect(hoverAt).toBeGreaterThan(-1);
+    expect(disAt).toBeGreaterThan(hoverAt);
+    expect(CSS).toMatch(/\[data-theme="light"\] button\.primary:disabled:hover,[^{]*\{\s*background:\s*var\(--bg3\);\s*color:\s*var\(--muted\);/);
+  });
+
+  it(".fc-zoom-btn:disabled:hover/:active keep the disabled surface token", () => {
+    const m = CSS.match(/button\.fc-zoom-btn\.fc-zoom-btn:disabled:hover,\s*button\.fc-zoom-btn\.fc-zoom-btn:disabled:active\s*\{([^}]*)\}/);
+    expect(m).not.toBeNull();
+    expect(m![1]).toContain("background: var(--fc-surface-1)");
+    expect(m![1]).toContain("color: var(--fc-muted)");
+    expect(m![1].replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/#[0-9a-fA-F]{3,6}/);
+  });
+
+  it("zoom disabled hover rule is at least as specific as the light frame disabled:hover and comes later", () => {
+    expect(CSS.indexOf("button.fc-zoom-btn.fc-zoom-btn:disabled:hover")).toBeGreaterThan(
+      CSS.indexOf('[data-theme="light"] button:disabled:hover'),
+    );
+  });
+});

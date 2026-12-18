@@ -68,9 +68,12 @@
   --fc-pill-text: #4c1d95;
 }
 .filmcraft-studio-frame[data-theme="light"] button:hover { background: #e2e8f0; }
-.filmcraft-studio-frame[data-theme="light"] button:disabled:hover { background: var(--bg3); }
 .filmcraft-studio-frame[data-theme="light"] button.primary:hover,
 .filmcraft-studio-frame[data-theme="light"] button.active:hover { background: #1e40af; }
+.filmcraft-studio-frame[data-theme="light"] button:disabled:hover,
+.filmcraft-studio-frame[data-theme="light"] button.primary:disabled:hover,
+.filmcraft-studio-frame[data-theme="light"] button.active:disabled:hover,
+.filmcraft-studio-frame[data-theme="light"] .seg-active:disabled:hover { background: var(--bg3); color: var(--muted); }
 .filmcraft-studio-frame[data-theme="light"] .finch-upload-cta-btn { background: #1d4ed8; border-color: #1e40af; color: #ffffff; }
 .filmcraft-studio-frame[data-theme="light"] .finch-upload-cta-btn:hover { background: #1e40af; }
 .filmcraft-frame-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
@@ -166,7 +169,10 @@ button.active:disabled,
 }
 button.primary { background: var(--accent2); border-color: var(--accent2); color: #fff; }
 button.active, .seg-active { background: var(--accent2); border-color: var(--accent2); color: #fff; }
-button:disabled:hover { background: var(--bg3); }
+button:disabled:hover,
+button.primary:disabled:hover,
+button.active:disabled:hover,
+.seg-active:disabled:hover { background: var(--bg3); color: var(--muted); }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
@@ -2381,6 +2387,14 @@ body:has(.shell) { background: var(--studio-stage); }
   background: var(--fc-surface-1);
   border-color: var(--fc-border);
   cursor: not-allowed;
+}
+button.fc-zoom-btn.fc-zoom-btn:disabled:hover,
+button.fc-zoom-btn.fc-zoom-btn:disabled:active {
+  /* #607: hover/active must not override the disabled surface. Doubled class lifts
+     specificity to (0,4,1) to tie the light-frame disabled:hover rule; later wins. */
+  background: var(--fc-surface-1);
+  color: var(--fc-muted);
+  border-color: var(--fc-border);
 }
 .fc-fit-btn {
   background: transparent;
