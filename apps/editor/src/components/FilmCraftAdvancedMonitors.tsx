@@ -381,10 +381,10 @@ export function FilmCraftAdvancedMonitors({
                         : "Pick a clip in the Media panel to preview and mark In / Out points."}
                     </div>
                     <div className="fc-source-bars" aria-hidden="true">
-                      <span style={{ height: "42px" }} />
-                      <span style={{ height: "60px" }} />
-                      <span className="is-accent" style={{ height: "78px" }} />
-                      <span style={{ height: "96px" }} />
+                      <span style={{ height: "24px" }} />
+                      <span style={{ height: "34px" }} />
+                      <span className="is-accent" style={{ height: "44px" }} />
+                      <span style={{ height: "52px" }} />
                     </div>
                   </div>
                 </>

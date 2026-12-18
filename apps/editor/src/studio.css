@@ -37,6 +37,9 @@
   --nle-snap-bg: #083344;
   --nle-snap-text: #bae6fd;
   --nle-focus: #2563eb;
+  /* Button hover surface token. #609 resolves enabled hover ink against this
+     token instead of a hardcoded hex so themes stay consistent. */
+  --btn-hover: #2c3142;
 }
 
 * { box-sizing: border-box; }
@@ -154,7 +157,7 @@ button {
   padding: 6px 12px;
   cursor: pointer;
 }
-button:hover { background: #2c3142; }
+button:hover { background: var(--btn-hover); }
 /* #607: disabled state uses explicit tokens at full opacity (>= 4.5:1 on its own
    surface in every theme); opacity dimming dropped below the floor. */
 button:disabled,
@@ -933,6 +936,7 @@ body:has(.shell) { background: var(--studio-stage); }
   --fc-surface-1: #14171d;
   --fc-surface-2: #1b1f28;
   --fc-surface-3: #232834;
+  --btn-hover: var(--fc-surface-3);
   --fc-border: #2b303a;
   --fc-border-strong: #3a4252;
   --fc-text: #f8fafc;
@@ -999,6 +1003,7 @@ body:has(.shell) { background: var(--studio-stage); }
   --fc-surface-1: #ffffff;
   --fc-surface-2: #f1f5f9;
   --fc-surface-3: #e2e8f0;
+  --btn-hover: var(--fc-surface-3);
   --fc-border: #cbd5e1;
   --fc-border-strong: #94a3b8;
   --fc-text: #0f172a;
@@ -1190,7 +1195,9 @@ body:has(.shell) { background: var(--studio-stage); }
   white-space: nowrap;
 }
 .fc-save-export-btn:hover {
-  filter: brightness(1.06);
+  background: var(--fc-primary);
+  border-color: var(--fc-primary);
+  color: var(--fc-on-primary);
 }
 
 /* StudioWorkspaceRow (Figma 19:47) */
@@ -1775,8 +1782,8 @@ body:has(.shell) { background: var(--studio-stage); }
   grid-template-columns: repeat(4, 1fr);
   align-items: end;
   gap: 10px;
-  margin-top: 12px;
-  height: 98px;
+  margin-top: 8px;
+  height: 52px;
 }
 .fc-source-bars span {
   display: block;
@@ -1972,6 +1979,7 @@ body:has(.shell) { background: var(--studio-stage); }
   background: var(--fc-surface-2);
   border: 1px solid var(--fc-border-strong);
   color: var(--fc-text);
+  flex-shrink: 0;
 }
 .fc-transport-play-btn {
   display: inline-flex;
@@ -1983,6 +1991,12 @@ body:has(.shell) { background: var(--studio-stage); }
   border-radius: 8px;
   background: var(--fc-primary);
   border: 1px solid var(--fc-primary);
+  color: var(--fc-on-primary);
+  flex-shrink: 0;
+}
+.fc-transport-play-btn:hover {
+  background: var(--fc-primary);
+  border-color: var(--fc-primary);
   color: var(--fc-on-primary);
 }
 .fc-jkl-hint {
@@ -2216,6 +2230,7 @@ body:has(.shell) { background: var(--studio-stage); }
 .fc-switch.is-on {
   background: var(--fc-primary);
   border-color: var(--fc-primary);
+  color: var(--fc-on-primary);
 }
 .fc-switch-thumb {
   position: absolute;
@@ -2224,7 +2239,7 @@ body:has(.shell) { background: var(--studio-stage); }
   width: 10px;
   height: 10px;
   border-radius: 999px;
-  background: #ffffff;
+  background: var(--fc-text);
   transition: transform 120ms ease;
 }
 .fc-switch.is-on .fc-switch-thumb {
