@@ -66,7 +66,8 @@ describe("Studio #602 item 5: Advanced timeline trim handles route clip right-cl
     let seeded = emptyNleState();
     const initialClip = clipFromAsset(SHORT_VIDEO_ASSET, 0);
     seeded = addClip(seeded, initialClip);
-    // Split the 1500ms clip at 750ms so both halves render at the 36px minimum width at default zoom
+    // Split the 1500ms clip at 750ms; #604 auto-fits on load (180px each),
+    // then zooming out brings both halves down to the 36px minimum width floor.
     seeded = splitClipAt(seeded, initialClip.id, 750);
     expect(seeded.clips.length).toBe(2);
 
@@ -88,9 +89,23 @@ describe("Studio #602 item 5: Advanced timeline trim handles route clip right-cl
     );
 
     expect(firstClipEl).not.toBeNull();
-    expect(firstClipEl!.style.width).toBe("36px");
+    // #604 auto-fit renders the 750ms split clip wide on initial load (240 px/s -> 180px)
+    expect(firstClipEl!.style.width).toBe("180px");
     expect(firstStartHandle).not.toBeNull();
     expect(secondEndHandle).not.toBeNull();
+
+    // Zoom out via the timeline zoom control until the narrow split clips hit the 36px floor
+    const zoomOutBtn = el.querySelector<HTMLButtonElement>(
+      '[data-testid="timeline-zoom-out-btn"]',
+    );
+    expect(zoomOutBtn).not.toBeNull();
+    for (let step = 0; step < 15 && firstClipEl!.style.width !== "36px"; step += 1) {
+      if (zoomOutBtn!.disabled) break;
+      act(() => {
+        zoomOutBtn!.click();
+      });
+    }
+    expect(firstClipEl!.style.width).toBe("36px");
 
     // Right-click start trim handle of first narrow clip
     const startEvent = new MouseEvent("contextmenu", {
