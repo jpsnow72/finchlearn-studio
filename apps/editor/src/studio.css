@@ -191,6 +191,30 @@ input, select, textarea {
 }
 input[type="color"] { padding: 2px; width: 44px; height: 30px; cursor: pointer; }
 input[type="range"] { accent-color: var(--accent); }
+/* Placeholder ink (#610): browser default #757575 on --bg2 (#1c1f28) was
+   3.57:1. Bind placeholders to the theme text tokens: legacy Studio and
+   the landing shell use --muted (#9aa0b4 on #1c1f28 = 6.32:1); studio-next
+   Simple inherits --muted and --bg2 (light frame #475569 on #ffffff =
+   7.58:1); Advanced uses --fc-muted on --fc-surface-1/2/3 (dark and light
+   all at or above 5.75:1). */
+.studio input::placeholder,
+.studio textarea::placeholder,
+.studio select::placeholder,
+.shell input::placeholder,
+.shell textarea::placeholder,
+.shell select::placeholder {
+  color: var(--muted);
+}
+.filmcraft-studio-frame input::placeholder,
+.filmcraft-studio-frame textarea::placeholder,
+.filmcraft-studio-frame select::placeholder {
+  color: var(--muted);
+}
+.fc-adv-root input::placeholder,
+.fc-adv-root textarea::placeholder,
+.fc-adv-root select::placeholder {
+  color: var(--fc-muted);
+}
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 
