@@ -538,9 +538,9 @@ describe("Studio #597: Simple & Advanced shell export, sync, rail, context menus
       bottom: 28,
       toJSON: () => ({}),
     });
-    // Click near right edge of 15s grid (clientX = 580 -> ~14.5s > 6.0s sequence duration)
+    // Click past the end of the auto-fitted 6.0s sequence (clientX = 950 > 6.0s)
     act(() => {
-      advRuler.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 580 }));
+      advRuler.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 950 }));
     });
     expect(elSeeded.querySelector('[data-testid="program-monitor"]')?.textContent).toContain(
       "00:06.00 / 00:06.00",

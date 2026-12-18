@@ -11,13 +11,18 @@
  * - Honest sequence duration readout + playhead clamping on click and drag
  * - Right-click and keyboard (Shift+F10 / ContextMenu) clip context menu
  */
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MediaAsset } from "@finch-studio/media";
 import {
   LIBRARY_ASSET_DRAG_TYPE,
   parseLibraryAssetDragData,
 } from "../studio-next/sharedLibrary";
 import {
+  MAX_TIMELINE_PX_PER_SECOND,
+  MIN_TIMELINE_PX_PER_SECOND,
+  chooseTimelineTickStepSec,
+  clampTimelinePxPerSecond,
+  computeAutoFitPxPerSecond,
   formatTimecodeCs,
   formatTimecodeTenths,
   getActiveClips,
@@ -86,6 +91,7 @@ export interface FilmCraftAdvancedTimelineProps {
   onOpenNestedSequence: (sequenceId: string) => void;
   onExitNestedSequence: () => void;
   onFitZoom: () => void;
+  onSetZoom?: ((pxPerSecond: number) => void) | undefined;
   onOpenContextMenu?: ((menu: NleContextMenuState) => void) | undefined;
   demoOverlay?: DemoManipulationOverlay | null;
 }
@@ -152,6 +158,7 @@ export function FilmCraftAdvancedTimeline({
   onOpenNestedSequence,
   onExitNestedSequence,
   onFitZoom,
+  onSetZoom,
   onOpenContextMenu,
   demoOverlay = null,
 }: FilmCraftAdvancedTimelineProps) {
@@ -159,40 +166,110 @@ export function FilmCraftAdvancedTimeline({
   const [trimDrag, setTrimDrag] = useState<ActiveTrimState | null>(null);
   const laneScrollRef = useRef<HTMLDivElement | null>(null);
   const rulerScrubRef = useRef<HTMLDivElement | null>(null);
+  const hasAutoFittedRef = useRef(false);
+  const userAdjustedZoomRef = useRef(false);
+  const prevSequenceKeyRef = useRef<string | null>(null);
 
   const activeNested = getActiveNestedSequence(state);
   const activeClips = getActiveClips(state);
   const seqDurationMs = activeNested
     ? activeNested.durationMs
     : sequenceDurationMs(state);
-  const gridDurationMs = activeNested
-    ? Math.max(15000, activeNested.durationMs + 5000)
-    : Math.max(45000, seqDurationMs);
+
+  const getAvailableLaneWidth = useCallback(() => {
+    const el = laneScrollRef.current;
+    if (el && el.clientWidth > TRACK_HEADER_WIDTH + 120) {
+      return el.clientWidth - TRACK_HEADER_WIDTH;
+    }
+    return 880;
+  }, []);
+
+  // Auto-fit timeline zoom once on initial clip placement/load so short
+  // sequences render readable, selectable clips instead of tiny slivers on
+  // a fixed 45s ruler (issue #604). Never fights manual zoom on re-render.
+  useEffect(() => {
+    const sequenceKey = activeNested?.id ?? "main";
+    if (prevSequenceKeyRef.current !== null && prevSequenceKeyRef.current !== sequenceKey) {
+      hasAutoFittedRef.current = false;
+      userAdjustedZoomRef.current = false;
+    }
+    prevSequenceKeyRef.current = sequenceKey;
+
+    if (seqDurationMs <= 0) {
+      hasAutoFittedRef.current = false;
+      userAdjustedZoomRef.current = false;
+      return;
+    }
+    if (hasAutoFittedRef.current || userAdjustedZoomRef.current) {
+      return;
+    }
+    hasAutoFittedRef.current = true;
+    if (!onSetZoom) return;
+    const fitPx = computeAutoFitPxPerSecond(seqDurationMs, getAvailableLaneWidth());
+    if (Math.abs(fitPx - state.pxPerSecond) >= 1) {
+      onSetZoom(fitPx);
+    }
+  }, [activeNested?.id, getAvailableLaneWidth, onSetZoom, seqDurationMs, state.pxPerSecond]);
+
+  const handleFitZoom = useCallback(() => {
+    userAdjustedZoomRef.current = false;
+    if (seqDurationMs > 0 && onSetZoom) {
+      hasAutoFittedRef.current = true;
+      onSetZoom(computeAutoFitPxPerSecond(seqDurationMs, getAvailableLaneWidth()));
+      return;
+    }
+    onFitZoom();
+  }, [getAvailableLaneWidth, onFitZoom, onSetZoom, seqDurationMs]);
+
+  const handleStepZoom = useCallback(
+    (factor: number) => {
+      if (!onSetZoom) return;
+      userAdjustedZoomRef.current = true;
+      hasAutoFittedRef.current = true;
+      const base = Math.max(MIN_TIMELINE_PX_PER_SECOND, state.pxPerSecond);
+      const raw = base * factor;
+      const next =
+        factor > 1
+          ? clampTimelinePxPerSecond(Math.max(base + 4, Math.round(raw)))
+          : clampTimelinePxPerSecond(Math.min(base - 4, Math.round(raw)));
+      onSetZoom(next);
+    },
+    [onSetZoom, state.pxPerSecond],
+  );
+
+  const gridDurationMs =
+    seqDurationMs <= 0
+      ? 45000
+      : activeNested
+        ? Math.max(2000, Math.ceil((activeNested.durationMs * 1.15) / 1000) * 1000)
+        : Math.max(2000, Math.ceil((seqDurationMs * 1.15) / 1000) * 1000);
 
   const clampSeekMs = (candidateMs: number) =>
     Math.min(seqDurationMs, Math.max(0, Math.round(candidateMs)));
 
   const clampedPlayheadMs = clampSeekMs(state.playheadMs);
 
-  const pxPerSec = Math.max(10, state.pxPerSecond);
+  const pxPerSec = Math.max(MIN_TIMELINE_PX_PER_SECOND, state.pxPerSecond);
   const msToPx = (ms: number) => (ms / 1000) * pxPerSec;
   const pxToMs = (px: number) => Math.max(0, Math.round((px / pxPerSec) * 1000));
 
-  const timelineTrackWidth = Math.max(960, Math.ceil(msToPx(gridDurationMs)) + 60);
+  const minViewportLaneWidth = Math.max(480, getAvailableLaneWidth());
+  const timelineTrackWidth = Math.max(minViewportLaneWidth, Math.ceil(msToPx(gridDurationMs)) + 48);
   const selectedIds = useMemo(() => new Set(getEffectiveSelectedIds(state)), [state]);
   const snappingOn = isSnappingOn(state);
   const linkedOn = isLinkedSelectionOn(state);
   const syncLocksActive = ADVANCED_NLE_TRACKS.some((t) => isTrackSyncLocked(state, t.id));
 
   const tickMarks = useMemo(() => {
-    const totalSecs = Math.ceil(gridDurationMs / 1000);
-    const step = totalSecs > 90 ? 10 : 5;
+    const visibleMs = Math.max(gridDurationMs, Math.ceil((timelineTrackWidth / pxPerSec) * 1000));
+    const totalSecs = Math.ceil(visibleMs / 1000);
+    const step = chooseTimelineTickStepSec(pxPerSec);
     const ticks: number[] = [];
     for (let s = 0; s <= totalSecs; s += step) {
       ticks.push(s * 1000);
     }
     return ticks;
-  }, [gridDurationMs]);
+  }, [gridDurationMs, pxPerSec, timelineTrackWidth]);
 
   const activeSnapGuideMs =
     drag?.snapTarget?.timeMs ?? trimDrag?.snapTarget?.timeMs ?? demoOverlay?.snapGuideMs ?? null;
@@ -516,14 +593,41 @@ export function FilmCraftAdvancedTimeline({
           <span className="fc-mono-meta">
             3 Video + 2 Audio Tracks · {syncLocksActive ? "Sync Locks Active" : "Sync Locks Off"}
           </span>
-          <button
-            type="button"
-            className="fc-fit-btn"
-            onClick={onFitZoom}
-            aria-label="Fit timeline to viewport"
-          >
-            Fit
-          </button>
+          <div className="fc-zoom-group" role="group" aria-label="Timeline zoom">
+            {onSetZoom && (
+              <>
+                <button
+                  type="button"
+                  className="fc-zoom-btn"
+                  data-testid="timeline-zoom-out-btn"
+                  aria-label="Zoom out timeline"
+                  disabled={pxPerSec <= MIN_TIMELINE_PX_PER_SECOND}
+                  onClick={() => handleStepZoom(0.75)}
+                >
+                  -
+                </button>
+                <button
+                  type="button"
+                  className="fc-zoom-btn"
+                  data-testid="timeline-zoom-in-btn"
+                  aria-label="Zoom in timeline"
+                  disabled={pxPerSec >= MAX_TIMELINE_PX_PER_SECOND}
+                  onClick={() => handleStepZoom(1.35)}
+                >
+                  +
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className="fc-fit-btn"
+              data-testid="timeline-fit-btn"
+              onClick={handleFitZoom}
+              aria-label="Fit timeline to viewport"
+            >
+              Fit
+            </button>
+          </div>
         </div>
       </div>
 

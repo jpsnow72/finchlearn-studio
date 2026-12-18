@@ -1401,3 +1401,41 @@ export function createDemoAdvancedState(): NleState {
     ],
   };
 }
+
+export const MIN_TIMELINE_PX_PER_SECOND = 10;
+export const MAX_TIMELINE_PX_PER_SECOND = 240;
+
+export function clampTimelinePxPerSecond(value: number): number {
+  if (!Number.isFinite(value)) return MIN_TIMELINE_PX_PER_SECOND;
+  return Math.round(
+    Math.min(MAX_TIMELINE_PX_PER_SECOND, Math.max(MIN_TIMELINE_PX_PER_SECOND, value)),
+  );
+}
+
+/**
+ * Compute an auto-fit pixels-per-second scale for the Advanced timeline
+ * so short sequences (for example 3.89s) fill the available lane width
+ * with readable, selectable clips instead of sitting as tiny slivers on
+ * a fixed 45s ruler (issue #604).
+ */
+export function computeAutoFitPxPerSecond(
+  sequenceDurationMs: number,
+  availableWidthPx: number,
+): number {
+  if (!Number.isFinite(sequenceDurationMs) || sequenceDurationMs <= 0) {
+    return MIN_TIMELINE_PX_PER_SECOND;
+  }
+  const usableWidth = Math.max(240, availableWidthPx - 48);
+  const paddedDurationSec = Math.max(1, (sequenceDurationMs / 1000) * 1.15);
+  return clampTimelinePxPerSecond(usableWidth / paddedDurationSec);
+}
+
+const TICK_STEPS_SEC = [1, 2, 5, 10, 15, 30, 60] as const;
+
+export function chooseTimelineTickStepSec(pxPerSecond: number): number {
+  const safePx = Math.max(MIN_TIMELINE_PX_PER_SECOND, pxPerSecond);
+  for (const step of TICK_STEPS_SEC) {
+    if (step * safePx >= 56) return step;
+  }
+  return 60;
+}

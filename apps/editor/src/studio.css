@@ -92,6 +92,7 @@
 .filmcraft-frame-center { flex: 1 1 420px; display: flex; flex-direction: column; gap: 10px; min-width: 320px; }
 .craft-host-viewport { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg2); padding: 8px; width: 100%; max-width: 100%; min-width: 0; }
 .craft-host-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.craft-host-viewport.is-collapsed .craft-host-bar { margin-bottom: 0; }
 .craft-host-keys { margin: 0; font-size: 12px; }
 .craft-host-toggle { font-size: 12px; padding: 4px 10px; white-space: nowrap; }
 .craft-host-frame-scroll { width: 100%; max-width: 100%; overflow-x: auto; overflow-y: hidden; border-radius: 8px; }
@@ -1549,6 +1550,14 @@ body:has(.shell) { background: var(--studio-stage); }
   min-width: 0;
   border-bottom: 1px solid var(--fc-border);
 }
+@media (min-width: 861px) {
+  .fc-monitors-inspector-row {
+    max-height: 368px;
+  }
+  .fc-source-canvas {
+    min-height: 156px;
+  }
+}
 .fc-preview-stage {
   flex: 1 1 auto;
   min-width: 0;
@@ -2308,10 +2317,35 @@ body:has(.shell) { background: var(--studio-stage); }
   border: 1.25px solid var(--fc-primary);
   color: var(--fc-primary);
 }
+.fc-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.fc-zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--fc-surface-1);
+  border: 1px solid var(--fc-border);
+  color: var(--fc-text);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+.fc-zoom-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .fc-fit-btn {
   background: transparent;
-  border: none;
-  padding: 2px 6px;
+  border: 1px solid var(--fc-border);
+  border-radius: 5px;
+  padding: 2px 7px;
   color: var(--fc-primary);
   font-size: 10px;
   font-weight: 600;
@@ -2428,7 +2462,7 @@ body:has(.shell) { background: var(--studio-stage); }
 }
 .fc-track-row {
   display: flex;
-  height: 66px;
+  height: 54px;
   border-bottom: 1px solid var(--fc-border);
 }
 .fc-track-row.is-muted-track .fc-track-lane {
@@ -2438,7 +2472,7 @@ body:has(.shell) { background: var(--studio-stage); }
   position: relative;
   width: 228px;
   flex: 0 0 228px;
-  padding: 11px 12px 10px 14px;
+  padding: 7px 12px 7px 14px;
   background: var(--fc-surface-1);
   border-right: 1px solid var(--fc-border);
   display: flex;
@@ -2513,14 +2547,14 @@ body:has(.shell) { background: var(--studio-stage); }
 .fc-track-lane {
   position: relative;
   flex: 1 1 auto;
-  height: 65px;
+  height: 53px;
 }
 .fc-clip {
   position: absolute;
-  top: 7px;
-  height: 50px;
+  top: 5px;
+  height: 42px;
   border-radius: 7px;
-  padding: 5px 8px;
+  padding: 4px 8px;
   border: 1.25px solid var(--fc-clip-v1-border);
   background: var(--fc-clip-v1-bg);
   color: var(--fc-clip-text);
@@ -2562,17 +2596,17 @@ body:has(.shell) { background: var(--studio-stage); }
   box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.35);
 }
 .fc-clip.is-mid-drag {
-  top: 4px;
+  top: 3px;
   border: 2px solid var(--nle-focus);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
   z-index: 5;
 }
 .fc-clip-ghost-origin {
   position: absolute;
-  top: 7px;
-  height: 50px;
+  top: 5px;
+  height: 42px;
   border-radius: 7px;
-  padding: 5px 8px;
+  padding: 4px 8px;
   background: var(--fc-ghost-bg);
   border: 1.5px dashed var(--fc-primary);
   color: var(--fc-pill-text);
@@ -2581,7 +2615,7 @@ body:has(.shell) { background: var(--studio-stage); }
 }
 .fc-drag-delta-arrow {
   position: absolute;
-  top: 24px;
+  top: 19px;
   height: 16px;
   display: flex;
   align-items: center;
@@ -2638,8 +2672,8 @@ body:has(.shell) { background: var(--studio-stage); }
   position: absolute;
   left: 6px;
   right: 6px;
-  bottom: 5px;
-  height: 14px;
+  bottom: 3px;
+  height: 11px;
   display: flex;
   align-items: flex-end;
   gap: 3px;
@@ -2655,8 +2689,8 @@ body:has(.shell) { background: var(--studio-stage); }
 /* Interactive Trim Handles (Figma 19:508) */
 .fc-trim-handle {
   position: absolute;
-  top: 7px;
-  height: 50px;
+  top: 5px;
+  height: 42px;
   width: 10px;
   cursor: ew-resize;
   display: flex;

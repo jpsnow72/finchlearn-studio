@@ -327,6 +327,7 @@ export function FilmCraftStudioFrame({
   const [showRecord, setShowRecord] = useState(false);
   const [showStandaloneExport, setShowStandaloneExport] = useState(false);
   const [showCustomRigging, setShowCustomRigging] = useState(false);
+  const [nleFrameExpanded, setNleFrameExpanded] = useState(false);
   const customRiggingEnabled = isCustomRiggingEnabled(featureFlags);
 
   // Auto-persist shared NLE project state and mode when persistKey is active.
@@ -996,6 +997,8 @@ export function FilmCraftStudioFrame({
       <CraftHostIframeViewport
         frameBase={frameBase}
         hostOrigin={resolvedHostOrigin}
+        expanded={nleFrameExpanded}
+        onExpandedChange={setNleFrameExpanded}
         onSave={handleBridgeSave}
         onDirtyChange={setDirty}
         onBridge={(bridge) => {

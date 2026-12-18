@@ -1045,6 +1045,9 @@ export function FilmCraftAdvancedEditor({
             onFitZoom={() =>
               onEphemeralState((cur) => ({ ...cur, pxPerSecond: 25 }))
             }
+            onSetZoom={(pxPerSecond) =>
+              onEphemeralState((cur) => ({ ...cur, pxPerSecond }))
+            }
             onOpenContextMenu={setContextMenu}
             demoOverlay={demoOverlay}
           />

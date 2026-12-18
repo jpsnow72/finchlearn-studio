@@ -50,20 +50,21 @@ describe("Studio #600: embedded NLE top-bar layout, demo button clearance, and l
     expect(viewport).not.toBeNull();
     expect(center).not.toBeNull();
     expect(center?.contains(viewport)).toBe(false);
-    expect(scrollWrap?.classList.contains("is-collapsed")).toBe(false);
+    // Studio #603: embedded NLE frame defaults to collapsed in Simple mode.
+    expect(scrollWrap?.classList.contains("is-collapsed")).toBe(true);
     expect(scrollWrap?.getAttribute("tabindex")).toBe("0");
     expect(frame).not.toBeNull();
-    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
 
     act(() => toggle?.click());
-    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
-    expect(scrollWrap?.classList.contains("is-collapsed")).toBe(true);
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(scrollWrap?.classList.contains("is-collapsed")).toBe(false);
     // Iframe stays mounted so the WASM bridge does not tear down on collapse.
     expect(container.querySelector('[data-testid="craft-host-frame"]')).not.toBeNull();
 
     act(() => toggle?.click());
-    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
-    expect(scrollWrap?.classList.contains("is-collapsed")).toBe(false);
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(scrollWrap?.classList.contains("is-collapsed")).toBe(true);
   });
 
   it("pins non-overlapping NLE frame dimensions, scroll containment, and narrow-screen reset in studio.css", () => {

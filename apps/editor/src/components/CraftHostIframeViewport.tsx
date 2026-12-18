@@ -30,6 +30,11 @@ export interface CraftHostIframeViewportProps {
   frameBase: string;
   hostOrigin: string;
   title?: string;
+  /** Initial expanded state when uncontrolled (defaults to collapsed, issue #603). */
+  defaultExpanded?: boolean;
+  /** Optional controlled expanded state so parent mode switches preserve the user's choice. */
+  expanded?: boolean;
+  onExpandedChange?: ((expanded: boolean) => void) | undefined;
   onSave?: ((message: Extract<FilmCraftFrameMessage, { kind: "save" }>) => void) | undefined;
   onDirtyChange?: ((dirty: boolean) => void) | undefined;
   onFailed?: ((error: string) => void) | undefined;
@@ -43,6 +48,9 @@ export function CraftHostIframeViewport({
   frameBase,
   hostOrigin,
   title = "FinchVideo editor",
+  defaultExpanded = false,
+  expanded: controlledExpanded,
+  onExpandedChange,
   onSave,
   onDirtyChange,
   onFailed,
@@ -54,7 +62,15 @@ export function CraftHostIframeViewport({
     "loading",
   );
   const [error, setError] = useState("");
-  const [expanded, setExpanded] = useState(true);
+  const [internalExpanded, setInternalExpanded] = useState(defaultExpanded);
+  const expanded = controlledExpanded ?? internalExpanded;
+  const toggleExpanded = () => {
+    const next = !expanded;
+    if (controlledExpanded === undefined) {
+      setInternalExpanded(next);
+    }
+    onExpandedChange?.(next);
+  };
   const handlersRef = useRef({ onSave, onDirtyChange, onFailed, onLibraryPick, onBridge });
   handlersRef.current = { onSave, onDirtyChange, onFailed, onLibraryPick, onBridge };
 
@@ -103,7 +119,7 @@ export function CraftHostIframeViewport({
 
   return (
     <div
-      className="craft-host-viewport"
+      className={`craft-host-viewport${expanded ? "" : " is-collapsed"}`}
       data-testid="craft-host-viewport"
       role="region"
       aria-label="FinchVideo editor frame"
@@ -125,26 +141,29 @@ export function CraftHostIframeViewport({
         (after[0] ?? focusables.find((el) => !root.contains(el)))?.focus();
       }}
     >
-      {status === "loading" && <p className="muted">Loading FinchVideo...</p>}
+      {expanded && status === "loading" && <p className="muted">Loading FinchVideo...</p>}
       {status === "failed" && (
         <p role="alert">FinchVideo failed to start: {error}</p>
       )}
       <div className="craft-host-bar">
         <p className="muted craft-host-keys">
-          Keyboard: click the frame to focus it, then Space plays or pauses.
-          Press F6 to move focus back to the Studio page.
+          {expanded
+            ? "Keyboard: click the frame to focus it, then Space plays or pauses. Press F6 to move focus back to the Studio page."
+            : "Embedded FinchVideo NLE frame is hidden. Click Show NLE frame to open it (Space plays or pauses, F6 returns focus to Studio)."}
         </p>
         <button
           type="button"
           className="craft-host-toggle"
           data-testid="craft-host-toggle"
           aria-expanded={expanded}
-          onClick={() => setExpanded((value) => !value)}
+          aria-controls="craft-host-frame-scroll"
+          onClick={toggleExpanded}
         >
           {expanded ? "Hide NLE frame" : "Show NLE frame"}
         </button>
       </div>
       <div
+        id="craft-host-frame-scroll"
         className={`craft-host-frame-scroll${expanded ? "" : " is-collapsed"}`}
         data-testid="craft-host-frame-scroll"
         tabIndex={0}
