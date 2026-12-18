@@ -26,10 +26,14 @@ import {
   type SharedLibraryInsert,
 } from "../studio-next/filmcraftHost";
 
+export type CraftHostBridgeStatus = "loading" | "ready" | "failed" | "blocked";
+
 export interface CraftHostIframeViewportProps {
   frameBase: string;
   hostOrigin: string;
   title?: string;
+  /** Keep the hosted iframe mounted in a hidden 1x1 bridge slot (e.g. while Advanced mode is active, issue #606). */
+  bridgeOnly?: boolean;
   /** Initial expanded state when uncontrolled (defaults to collapsed, issue #603). */
   defaultExpanded?: boolean;
   /** Optional controlled expanded state so parent mode switches preserve the user's choice. */
@@ -39,6 +43,8 @@ export interface CraftHostIframeViewportProps {
   onDirtyChange?: ((dirty: boolean) => void) | undefined;
   onFailed?: ((error: string) => void) | undefined;
   onLibraryPick?: ((requestId: string | undefined) => void) | undefined;
+  /** Reports bridge lifecycle changes so parent workspaces (e.g. Advanced) can mirror status without mounting a duplicate iframe. */
+  onStatusChange?: ((status: CraftHostBridgeStatus, error: string) => void) | undefined;
   /** Receives the connected bridge so the host can open files and
    * insert library assets. */
   onBridge?: ((bridge: FilmCraftBridge | null) => void) | undefined;
@@ -48,6 +54,7 @@ export function CraftHostIframeViewport({
   frameBase,
   hostOrigin,
   title = "FinchVideo editor",
+  bridgeOnly = false,
   defaultExpanded = false,
   expanded: controlledExpanded,
   onExpandedChange,
@@ -55,13 +62,19 @@ export function CraftHostIframeViewport({
   onDirtyChange,
   onFailed,
   onLibraryPick,
+  onStatusChange,
   onBridge,
 }: CraftHostIframeViewportProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "failed" | "blocked">(
-    "loading",
+  const frameUrl = buildFilmCraftFrameUrl(frameBase, hostOrigin);
+  const frameOrigin = parseBareOrigin(frameBase);
+  const initialBlocked = !frameUrl || !frameOrigin;
+  const blockedMessage =
+    "FinchVideo cannot be hosted from this origin. The host origin is not on the FinchVideo allowlist.";
+  const [status, setStatus] = useState<CraftHostBridgeStatus>(
+    initialBlocked ? "blocked" : "loading",
   );
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialBlocked ? blockedMessage : "");
   const [internalExpanded, setInternalExpanded] = useState(defaultExpanded);
   const expanded = controlledExpanded ?? internalExpanded;
   const toggleExpanded = () => {
@@ -71,18 +84,31 @@ export function CraftHostIframeViewport({
     }
     onExpandedChange?.(next);
   };
-  const handlersRef = useRef({ onSave, onDirtyChange, onFailed, onLibraryPick, onBridge });
-  handlersRef.current = { onSave, onDirtyChange, onFailed, onLibraryPick, onBridge };
+  const handlersRef = useRef({
+    onSave,
+    onDirtyChange,
+    onFailed,
+    onLibraryPick,
+    onStatusChange,
+    onBridge,
+  });
+  handlersRef.current = {
+    onSave,
+    onDirtyChange,
+    onFailed,
+    onLibraryPick,
+    onStatusChange,
+    onBridge,
+  };
 
-  const frameUrl = buildFilmCraftFrameUrl(frameBase, hostOrigin);
-  const frameOrigin = parseBareOrigin(frameBase);
+  useEffect(() => {
+    handlersRef.current.onStatusChange?.(status, error);
+  }, [status, error]);
 
   useEffect(() => {
     if (!frameUrl || !frameOrigin) {
       setStatus("blocked");
-      setError(
-        "FinchVideo cannot be hosted from this origin. The host origin is not on the FinchVideo allowlist.",
-      );
+      setError(blockedMessage);
       return;
     }
     const iframe = iframeRef.current;
@@ -110,6 +136,7 @@ export function CraftHostIframeViewport({
   }, [frameUrl, frameOrigin]);
 
   if (status === "blocked") {
+    if (bridgeOnly) return null;
     return (
       <div className="craft-host-viewport blocked" data-testid="craft-host-viewport">
         <p role="alert">{error}</p>
@@ -119,62 +146,83 @@ export function CraftHostIframeViewport({
 
   return (
     <div
-      className={`craft-host-viewport${expanded ? "" : " is-collapsed"}`}
-      data-testid="craft-host-viewport"
-      role="region"
-      aria-label="FinchVideo editor frame"
+      className={
+        bridgeOnly
+          ? "fc-wasm-bridge-host"
+          : `craft-host-viewport${expanded ? "" : " is-collapsed"}`
+      }
+      data-testid={bridgeOnly ? "craft-host-bridge-slot" : "craft-host-viewport"}
+      role={bridgeOnly ? undefined : "region"}
+      aria-label={bridgeOnly ? undefined : "FinchVideo editor frame"}
+      aria-hidden={bridgeOnly ? true : undefined}
       data-status={status}
-      onKeyDown={(event) => {
-        // F6 focus escape: move focus out of the hosted frame to the
-        // next focusable host element after the viewport.
-        if (event.key !== "F6") return;
-        event.preventDefault();
-        const root = event.currentTarget;
-        const focusables = Array.from(
-          document.querySelectorAll<HTMLElement>(
-            'a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])',
-          ),
-        );
-        const after = focusables.filter(
-          (el) => !root.contains(el) && el.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_PRECEDING,
-        );
-        (after[0] ?? focusables.find((el) => !root.contains(el)))?.focus();
-      }}
+      onKeyDown={
+        bridgeOnly
+          ? undefined
+          : (event) => {
+              // F6 focus escape: move focus out of the hosted frame to the
+              // next focusable host element after the viewport.
+              if (event.key !== "F6") return;
+              event.preventDefault();
+              const root = event.currentTarget;
+              const focusables = Array.from(
+                document.querySelectorAll<HTMLElement>(
+                  'a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])',
+                ),
+              );
+              const after = focusables.filter(
+                (el) =>
+                  !root.contains(el) &&
+                  el.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_PRECEDING,
+              );
+              (after[0] ?? focusables.find((el) => !root.contains(el)))?.focus();
+            }
+      }
     >
-      {expanded && status === "loading" && <p className="muted">Loading FinchVideo...</p>}
-      {status === "failed" && (
+      {!bridgeOnly && expanded && status === "loading" && (
+        <p className="muted">Loading FinchVideo...</p>
+      )}
+      {!bridgeOnly && status === "failed" && (
         <p role="alert">FinchVideo failed to start: {error}</p>
       )}
-      <div className="craft-host-bar">
-        <p className="muted craft-host-keys">
-          {expanded
-            ? "Keyboard: click the frame to focus it, then Space plays or pauses. Press F6 to move focus back to the Studio page."
-            : "Embedded FinchVideo NLE frame is hidden. Click Show NLE frame to open it (Space plays or pauses, F6 returns focus to Studio)."}
-        </p>
-        <button
-          type="button"
-          className="craft-host-toggle"
-          data-testid="craft-host-toggle"
-          aria-expanded={expanded}
-          aria-controls="craft-host-frame-scroll"
-          onClick={toggleExpanded}
-        >
-          {expanded ? "Hide NLE frame" : "Show NLE frame"}
-        </button>
-      </div>
+      {!bridgeOnly && (
+        <div className="craft-host-bar">
+          <p className="muted craft-host-keys">
+            {expanded
+              ? "Keyboard: click the frame to focus it, then Space plays or pauses. Press F6 to move focus back to the Studio page."
+              : "Embedded FinchVideo NLE frame is hidden. Click Show NLE frame to open it (Space plays or pauses, F6 returns focus to Studio)."}
+          </p>
+          <button
+            type="button"
+            className="craft-host-toggle"
+            data-testid="craft-host-toggle"
+            aria-expanded={expanded}
+            aria-controls="craft-host-frame-scroll"
+            onClick={toggleExpanded}
+          >
+            {expanded ? "Hide NLE frame" : "Show NLE frame"}
+          </button>
+        </div>
+      )}
       <div
-        id="craft-host-frame-scroll"
-        className={`craft-host-frame-scroll${expanded ? "" : " is-collapsed"}`}
-        data-testid="craft-host-frame-scroll"
-        tabIndex={0}
-        aria-label="FinchVideo editor viewport"
+        id={bridgeOnly ? undefined : "craft-host-frame-scroll"}
+        className={
+          bridgeOnly
+            ? "fc-wasm-bridge-scroll"
+            : `craft-host-frame-scroll${expanded ? "" : " is-collapsed"}`
+        }
+        data-testid={bridgeOnly ? undefined : "craft-host-frame-scroll"}
+        tabIndex={bridgeOnly ? undefined : 0}
+        aria-label={bridgeOnly ? undefined : "FinchVideo editor viewport"}
       >
         <iframe
           ref={iframeRef}
-          title={title}
+          title={bridgeOnly ? "FinchVideo editor runtime" : title}
           src={frameUrl ?? undefined}
-          className="craft-host-frame"
+          className={bridgeOnly ? "fc-wasm-bridge-frame" : "craft-host-frame"}
           data-testid="craft-host-frame"
+          tabIndex={bridgeOnly ? -1 : undefined}
+          aria-hidden={bridgeOnly ? true : undefined}
           allow="cross-origin-isolated"
           // The WASM build needs scripts, same-origin storage (OPFS)
           // and downloads routed through the bridge; popups stay off.

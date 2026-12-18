@@ -732,6 +732,33 @@ export function FilmCraftAdvancedTimeline({
                 track.id === "v3"
                   ? []
                   : activeClips.filter((clip) => clip.trackId === track.id);
+              const visualLeftByClipId = new Map<string, number>();
+              let prevVisualRight = 0;
+              for (const clip of [...trackClips].sort((a, b) => a.startMs - b.startMs)) {
+                const isClipLiveDrag = drag?.clipId === clip.id;
+                const isClipDemoDrag = !drag && demoOverlay?.midDragClipId === clip.id;
+                const isClipDragging = isClipLiveDrag || isClipDemoDrag;
+                const clipRenderStartMs = isClipLiveDrag
+                  ? drag.currentStartMs
+                  : isClipDemoDrag
+                    ? clip.startMs + (demoOverlay?.midDragDeltaMs ?? 2400)
+                    : trimDrag?.clipId === clip.id && trimDrag.edge === "start"
+                      ? trimDrag.currentEdgeMs
+                      : clip.startMs;
+                const clipRenderDurationMs =
+                  trimDrag?.clipId === clip.id && trimDrag.edge === "end"
+                    ? Math.max(100, trimDrag.currentEdgeMs - clip.startMs)
+                    : trimDrag?.clipId === clip.id && trimDrag.edge === "start"
+                      ? Math.max(100, clip.startMs + clip.durationMs - trimDrag.currentEdgeMs)
+                      : clip.durationMs;
+                const rawLeft = msToPx(clipRenderStartMs);
+                const clipWidth = Math.max(36, msToPx(clipRenderDurationMs));
+                const visualLeft = isClipDragging ? rawLeft : Math.max(rawLeft, prevVisualRight);
+                visualLeftByClipId.set(clip.id, visualLeft);
+                if (!isClipDragging) {
+                  prevVisualRight = visualLeft + clipWidth;
+                }
+              }
 
               return (
                 <div
@@ -883,7 +910,7 @@ export function FilmCraftAdvancedTimeline({
                             ? Math.max(100, clip.startMs + clip.durationMs - trimDrag.currentEdgeMs)
                             : clip.durationMs;
 
-                      const left = msToPx(renderStartMs);
+                      const left = visualLeftByClipId.get(clip.id) ?? msToPx(renderStartMs);
                       const width = Math.max(36, msToPx(renderDurationMs));
                       const selected = selectedIds.has(clip.id);
                       const isPrimarySelected = state.selectedClipId === clip.id;
@@ -1030,48 +1057,44 @@ export function FilmCraftAdvancedTimeline({
                                 ))}
                               </div>
                             )}
-                          </div>
 
-                          {/* Pointer trim handles (keyboard trim via Shift+Arrows on clip or Inspector Trim tab) */}
-                          <div
-                            aria-hidden="true"
-                            data-testid={`trim-handle-start-${clip.id}`}
-                            className={`fc-trim-handle fc-trim-handle-start${isDragging ? " is-mid-drag-handle" : ""}`}
-                            style={{ left }}
-                            onPointerDown={(event) => beginTrimDrag(event, clip, "start")}
-                            onContextMenu={(event) =>
-                              openClipContextMenu(
-                                event,
-                                clip,
-                                event.currentTarget.parentElement?.querySelector<HTMLElement>(
-                                  ".fc-clip",
-                                ) ?? null,
-                              )
-                            }
-                          />
+                            {/* Pointer trim handles nested inside clip so sibling overlays do not obscure WCAG 2.2 AA target-size (#605); keyboard trim via Shift+Arrows on clip or Inspector Trim tab */}
+                            <div
+                              aria-hidden="true"
+                              data-testid={`trim-handle-start-${clip.id}`}
+                              className={`fc-trim-handle fc-trim-handle-start${isDragging ? " is-mid-drag-handle" : ""}`}
+                              onPointerDown={(event) => beginTrimDrag(event, clip, "start")}
+                              onClick={(event) => event.stopPropagation()}
+                              onContextMenu={(event) =>
+                                openClipContextMenu(
+                                  event,
+                                  clip,
+                                  event.currentTarget.closest<HTMLElement>(".fc-clip"),
+                                )
+                              }
+                            />
 
-                          <div
-                            aria-hidden="true"
-                            data-testid={`trim-handle-end-${clip.id}`}
-                            className={`fc-trim-handle fc-trim-handle-end${isRippleActive ? " is-active-ripple" : ""}${isDragging ? " is-mid-drag-handle" : ""}`}
-                            style={{ left: left + width - (isRippleActive ? 14 : 10) }}
-                            onPointerDown={(event) => beginTrimDrag(event, clip, "end")}
-                            onContextMenu={(event) =>
-                              openClipContextMenu(
-                                event,
-                                clip,
-                                event.currentTarget.parentElement?.querySelector<HTMLElement>(
-                                  ".fc-clip",
-                                ) ?? null,
-                              )
-                            }
-                          >
-                            {isRippleActive && (
-                              <span className="fc-trim-grip" aria-hidden="true">
-                                <i />
-                                <i />
-                              </span>
-                            )}
+                            <div
+                              aria-hidden="true"
+                              data-testid={`trim-handle-end-${clip.id}`}
+                              className={`fc-trim-handle fc-trim-handle-end${isRippleActive ? " is-active-ripple" : ""}${isDragging ? " is-mid-drag-handle" : ""}`}
+                              onPointerDown={(event) => beginTrimDrag(event, clip, "end")}
+                              onClick={(event) => event.stopPropagation()}
+                              onContextMenu={(event) =>
+                                openClipContextMenu(
+                                  event,
+                                  clip,
+                                  event.currentTarget.closest<HTMLElement>(".fc-clip"),
+                                )
+                              }
+                            >
+                              {isRippleActive && (
+                                <span className="fc-trim-grip" aria-hidden="true">
+                                  <i />
+                                  <i />
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
                       );

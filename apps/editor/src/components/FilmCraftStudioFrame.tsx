@@ -10,7 +10,7 @@
  * layout (delivery.*, source.*, captions.vtt, metadata.json) to the
  * shared library through the injected writer port.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MediaAsset } from "@finch-studio/media";
 import type { VideoProject } from "@finch-studio/core";
 import { buildFinishPayload, deliverFinish, type EmbedContext } from "../embed";
@@ -18,6 +18,7 @@ import { FinchMediaSourceRail } from "./FinchMediaSourceRail";
 import {
   CraftHostIframeViewport,
   insertForAsset,
+  type CraftHostBridgeStatus,
 } from "./CraftHostIframeViewport";
 import { InspectorPanel, PreviewStage, TimelineArea } from "./NlePanels";
 import { SimpleAdvancedModeSwitch } from "./SimpleAdvancedModeSwitch";
@@ -328,6 +329,23 @@ export function FilmCraftStudioFrame({
   const [showStandaloneExport, setShowStandaloneExport] = useState(false);
   const [showCustomRigging, setShowCustomRigging] = useState(false);
   const [nleFrameExpanded, setNleFrameExpanded] = useState(false);
+  const [hostBridgeStatus, setHostBridgeStatus] =
+    useState<CraftHostBridgeStatus>("loading");
+  const [hostBridgeError, setHostBridgeError] = useState("");
+  const [hostBridge, setHostBridge] = useState<FilmCraftBridge | null>(null);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const advKeyDownRef = useRef<
+    ((event: React.KeyboardEvent<HTMLElement>) => void) | null
+  >(null);
+  const externalBridge = useMemo(
+    () => ({
+      status: hostBridgeStatus,
+      error: hostBridgeError,
+      bridge: hostBridge,
+    }),
+    [hostBridgeStatus, hostBridgeError, hostBridge],
+  );
   const customRiggingEnabled = isCustomRiggingEnabled(featureFlags);
 
   // Auto-persist shared NLE project state and mode when persistKey is active.
@@ -766,48 +784,7 @@ export function FilmCraftStudioFrame({
   }, []);
 
   const projectTitle = nle.projectName ?? "Untitled video";
-
-  if (mode === "advanced") {
-    return (
-      <FilmCraftAdvancedEditor
-        state={nle}
-        historySteps={
-          isDemoAdvanced && historyStepCount(history) === 0
-            ? 42
-            : historyStepCount(history)
-        }
-        canUndo={history.past.length > 0}
-        canRedo={history.future.length > 0}
-        onCommitState={commitNle}
-        onEphemeralState={updateEphemeralNle}
-        onUndo={() => setHistory((prev) => undoNleHistory(prev))}
-        onRedo={() => setHistory((prev) => redoNleHistory(prev))}
-        libraryItems={libraryItems}
-        listingSource={listingSource}
-        activeSource={source}
-        onSourceChange={setSource}
-        onUploadFiles={uploadFiles}
-        frameBase={frameBase}
-        hostOrigin={resolvedHostOrigin}
-        dirty={dirty}
-        note={note}
-        onBridgeSave={handleBridgeSave}
-        onDirtyChange={setDirty}
-        onBridgeReady={(bridge) => {
-          bridgeRef.current = bridge;
-        }}
-        onBackToSimple={() => handleModeChange("simple")}
-        onExport={() => void exportToLibrary()}
-        onDownloadMp4={() => void downloadMp4()}
-        onSaveProject={saveProject}
-        onSaveAndReturn={embedEnabled && embedContext ? saveAndReturn : undefined}
-        exporting={exporting}
-        theme={resolvedTheme}
-        demoOverlay={resolvedDemoOverlay}
-      />
-    );
-  }
-
+  const isAdvanced = mode === "advanced";
   const advancedPreserved = hasAdvancedEdits(nle);
   const saveDestinationHint =
     embedEnabled && embedContext
@@ -819,118 +796,128 @@ export function FilmCraftStudioFrame({
   const selectedOrFirstClip =
     nle.clips.find((c) => c.id === nle.selectedClipId) ?? nle.clips[0] ?? null;
 
+  // Keep a single persistent <main> and CraftHostIframeViewport slot across
+  // Simple <-> Advanced switches so the hosted WASM iframe is never unmounted
+  // or reloaded mid-fetch (issue #606).
   return (
     <main
-      className="filmcraft-studio-frame"
+      className={isAdvanced ? "fc-adv-root" : "filmcraft-studio-frame"}
       data-theme={resolvedTheme}
-      data-testid="filmcraft-studio-frame"
-      aria-label="FinchVideo workspace"
+      data-testid={isAdvanced ? "filmcraft-advanced-editor" : "filmcraft-studio-frame"}
+      aria-label={
+        isAdvanced ? "FinchVideo Advanced NLE workspace" : "FinchVideo workspace"
+      }
+      onKeyDown={isAdvanced ? (event) => advKeyDownRef.current?.(event) : undefined}
     >
-      <header className="filmcraft-frame-head">
-        <div className="filmcraft-frame-head-left">
-          <h1>FinchVideo</h1>
-          <input
-            type="text"
-            className="filmcraft-project-title-input"
-            aria-label="Project title"
-            data-testid="simple-project-title-input"
-            value={projectTitle}
-            placeholder="Untitled video"
-            onChange={(event) =>
-              commitNle((current) => ({ ...current, projectName: event.target.value }))
-            }
+      {!isAdvanced ? (
+        <header className="filmcraft-frame-head">
+          <div className="filmcraft-frame-head-left">
+            <h1>FinchVideo</h1>
+            <input
+              type="text"
+              className="filmcraft-project-title-input"
+              aria-label="Project title"
+              data-testid="simple-project-title-input"
+              value={projectTitle}
+              placeholder="Untitled video"
+              onChange={(event) =>
+                commitNle((current) => ({ ...current, projectName: event.target.value }))
+              }
+            />
+            {dirty && <span className="filmcraft-dirty">Unsaved changes</span>}
+            {advancedPreserved && (
+              <span
+                className="filmcraft-advanced-preserved"
+                data-testid="advanced-edits-preserved-badge"
+              >
+                Advanced edits preserved
+              </span>
+            )}
+          </div>
+          <SimpleAdvancedModeSwitch
+            mode="simple"
+            onModeChange={handleModeChange}
+            forceTooltip={isDemoSimpleEntry}
           />
-          {dirty && <span className="filmcraft-dirty">Unsaved changes</span>}
-          {advancedPreserved && (
-            <span
-              className="filmcraft-advanced-preserved"
-              data-testid="advanced-edits-preserved-badge"
-            >
-              Advanced edits preserved
-            </span>
-          )}
-        </div>
-        <SimpleAdvancedModeSwitch
-          mode="simple"
-          onModeChange={handleModeChange}
-          forceTooltip={isDemoSimpleEntry}
-        />
-        <div className="filmcraft-frame-head-right">
-          {recordingEnabled && (
+          <div className="filmcraft-frame-head-right">
+            {recordingEnabled && (
+              <button
+                type="button"
+                data-testid="filmcraft-record-btn"
+                onClick={() => setShowRecord((v) => !v)}
+              >
+                {showRecord ? "Close Record" : "Record"}
+              </button>
+            )}
             <button
               type="button"
-              data-testid="filmcraft-record-btn"
-              onClick={() => setShowRecord((v) => !v)}
+              data-testid="filmcraft-save-project-btn"
+              onClick={saveProject}
             >
-              {showRecord ? "Close Record" : "Record"}
+              Save project
             </button>
-          )}
-          <button
-            type="button"
-            data-testid="filmcraft-save-project-btn"
-            onClick={saveProject}
-          >
-            Save project
-          </button>
-          <button
-            type="button"
-            data-testid="filmcraft-download-mp4-btn"
-            disabled={exporting}
-            onClick={() => void downloadMp4()}
-          >
-            {exporting ? "Rendering MP4..." : "Download MP4"}
-          </button>
-          <button
-            type="button"
-            data-testid="filmcraft-export-library-btn"
-            disabled={exporting}
-            onClick={() => void exportToLibrary()}
-          >
-            Export to library
-          </button>
-          {customRiggingEnabled && (
             <button
               type="button"
-              data-testid="filmcraft-custom-rigging-btn"
-              onClick={() => setShowCustomRigging((v) => !v)}
-            >
-              {showCustomRigging ? "Close Custom Rig" : "Custom Rig"}
-            </button>
-          )}
-          {standaloneExportEnabled && (
-            <button
-              type="button"
-              data-testid="filmcraft-standalone-export-btn"
-              onClick={() => setShowStandaloneExport((v) => !v)}
-            >
-              {showStandaloneExport ? "Close Standalone" : "Standalone Export"}
-            </button>
-          )}
-          <button
-            type="button"
-            data-testid="filmcraft-tour-replay-btn"
-            aria-label="Workspace tour"
-            onClick={(event) => startTour(event.currentTarget)}
-          >
-            Tour
-          </button>
-          {embedEnabled && embedContext && (
-            <button
-              type="button"
-              data-testid="filmcraft-save-and-return-btn"
+              data-testid="filmcraft-download-mp4-btn"
               disabled={exporting}
-              onClick={saveAndReturn}
+              onClick={() => void downloadMp4()}
             >
-              Save and Return
+              {exporting ? "Rendering MP4..." : "Download MP4"}
             </button>
-          )}
-        </div>
-      </header>
-      <p className="filmcraft-narrow-note" data-testid="filmcraft-narrow-note">
-        FinchVideo editing works best on a wider screen. On this narrow screen the
-        panels stack and the timeline scrolls sideways instead of overlapping.
-      </p>
-      {customRiggingEnabled && showCustomRigging && (
+            <button
+              type="button"
+              data-testid="filmcraft-export-library-btn"
+              disabled={exporting}
+              onClick={() => void exportToLibrary()}
+            >
+              Export to library
+            </button>
+            {customRiggingEnabled && (
+              <button
+                type="button"
+                data-testid="filmcraft-custom-rigging-btn"
+                onClick={() => setShowCustomRigging((v) => !v)}
+              >
+                {showCustomRigging ? "Close Custom Rig" : "Custom Rig"}
+              </button>
+            )}
+            {standaloneExportEnabled && (
+              <button
+                type="button"
+                data-testid="filmcraft-standalone-export-btn"
+                onClick={() => setShowStandaloneExport((v) => !v)}
+              >
+                {showStandaloneExport ? "Close Standalone" : "Standalone Export"}
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="filmcraft-tour-replay-btn"
+              aria-label="Workspace tour"
+              onClick={(event) => startTour(event.currentTarget)}
+            >
+              Tour
+            </button>
+            {embedEnabled && embedContext && (
+              <button
+                type="button"
+                data-testid="filmcraft-save-and-return-btn"
+                disabled={exporting}
+                onClick={saveAndReturn}
+              >
+                Save and Return
+              </button>
+            )}
+          </div>
+        </header>
+      ) : null}
+      {!isAdvanced ? (
+        <p className="filmcraft-narrow-note" data-testid="filmcraft-narrow-note">
+          FinchVideo editing works best on a wider screen. On this narrow screen the
+          panels stack and the timeline scrolls sideways instead of overlapping.
+        </p>
+      ) : null}
+      {!isAdvanced && customRiggingEnabled && showCustomRigging ? (
         <section
           className="filmcraft-record-drawer"
           data-testid="filmcraft-custom-rigging-drawer"
@@ -940,8 +927,8 @@ export function FilmCraftStudioFrame({
             onClose={() => setShowCustomRigging(false)}
           />
         </section>
-      )}
-      {standaloneExportEnabled && showStandaloneExport && (
+      ) : null}
+      {!isAdvanced && standaloneExportEnabled && showStandaloneExport ? (
         <section
           className="filmcraft-record-drawer"
           data-testid="filmcraft-standalone-export-drawer"
@@ -979,8 +966,8 @@ export function FilmCraftStudioFrame({
             </button>
           </div>
         </section>
-      )}
-      {recordingEnabled && showRecord && (
+      ) : null}
+      {!isAdvanced && recordingEnabled && showRecord ? (
         <section
           className="filmcraft-record-drawer"
           data-testid="filmcraft-record-drawer"
@@ -993,20 +980,71 @@ export function FilmCraftStudioFrame({
             }}
           />
         </section>
-      )}
+      ) : null}
       <CraftHostIframeViewport
         frameBase={frameBase}
         hostOrigin={resolvedHostOrigin}
+        bridgeOnly={isAdvanced}
         expanded={nleFrameExpanded}
         onExpandedChange={setNleFrameExpanded}
         onSave={handleBridgeSave}
         onDirtyChange={setDirty}
+        onStatusChange={(nextStatus, nextError) => {
+          setHostBridgeStatus(nextStatus);
+          setHostBridgeError(nextError);
+          if (nextStatus === "ready") {
+            bridgeRef.current?.setMode(modeRef.current);
+          }
+        }}
         onBridge={(bridge) => {
           bridgeRef.current = bridge;
+          setHostBridge(bridge);
+          if (bridge) {
+            bridge.setMode(modeRef.current);
+          }
         }}
         onLibraryPick={() => setNote("Pick an asset in the media rail to insert it.")}
       />
-      <div className="filmcraft-frame-main">
+      {isAdvanced ? (
+        <FilmCraftAdvancedEditor
+          state={nle}
+          historySteps={
+            isDemoAdvanced && historyStepCount(history) === 0
+              ? 42
+              : historyStepCount(history)
+          }
+          canUndo={history.past.length > 0}
+          canRedo={history.future.length > 0}
+          onCommitState={commitNle}
+          onEphemeralState={updateEphemeralNle}
+          onUndo={() => setHistory((prev) => undoNleHistory(prev))}
+          onRedo={() => setHistory((prev) => redoNleHistory(prev))}
+          libraryItems={libraryItems}
+          listingSource={listingSource}
+          activeSource={source}
+          onSourceChange={setSource}
+          onUploadFiles={uploadFiles}
+          frameBase={frameBase}
+          hostOrigin={resolvedHostOrigin}
+          dirty={dirty}
+          note={note}
+          onBridgeSave={handleBridgeSave}
+          onDirtyChange={setDirty}
+          onBackToSimple={() => handleModeChange("simple")}
+          onExport={() => void exportToLibrary()}
+          onDownloadMp4={() => void downloadMp4()}
+          onSaveProject={saveProject}
+          onSaveAndReturn={embedEnabled && embedContext ? saveAndReturn : undefined}
+          exporting={exporting}
+          theme={resolvedTheme}
+          demoOverlay={resolvedDemoOverlay}
+          embeddedInMain
+          workspaceKeyDownRef={advKeyDownRef}
+          externalBridge={externalBridge}
+        />
+      ) : (
+        <>
+          <div className="filmcraft-frame-main">
         <FinchMediaSourceRail
           items={libraryItems}
           activeSource={source}
@@ -1153,12 +1191,14 @@ export function FilmCraftStudioFrame({
           </ul>
         </section>
       )}
-      <NleContextMenu
-        menu={contextMenu}
-        onClose={() => setContextMenu(null)}
-        theme={resolvedTheme}
-      />
-      <FilmCraftTourOverlay />
+          <NleContextMenu
+            menu={contextMenu}
+            onClose={() => setContextMenu(null)}
+            theme={resolvedTheme}
+          />
+          <FilmCraftTourOverlay />
+        </>
+      )}
     </main>
   );
 }

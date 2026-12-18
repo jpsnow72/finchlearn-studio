@@ -951,6 +951,7 @@ body:has(.shell) { background: var(--studio-stage); }
   --fc-font-ui: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --fc-font-mono: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -959,6 +960,14 @@ body:has(.shell) { background: var(--studio-stage); }
   color: var(--fc-text);
   font-family: var(--fc-font-ui);
   overflow-x: clip;
+}
+.fc-adv-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 100vh;
+  width: 100%;
+  min-width: 0;
 }
 
 /* Light Mode Tokens (WCAG 2.2 AA contrast verified >= 4.5:1 text) */
@@ -1532,6 +1541,21 @@ body:has(.shell) { background: var(--studio-stage); }
   border-bottom: 1px solid var(--fc-split);
   font-size: 12px;
   font-weight: 600;
+}
+.fc-wasm-bridge-host {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.fc-wasm-bridge-scroll {
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
 }
 .fc-wasm-bridge-frame {
   position: absolute;
@@ -2686,11 +2710,11 @@ body:has(.shell) { background: var(--studio-stage); }
   background: currentColor;
 }
 
-/* Interactive Trim Handles (Figma 19:508) */
+/* Interactive Trim Handles (Figma 19:508, issue #605) */
 .fc-trim-handle {
   position: absolute;
-  top: 5px;
-  height: 42px;
+  top: 0;
+  bottom: 0;
   width: 10px;
   cursor: ew-resize;
   display: flex;
@@ -2698,8 +2722,13 @@ body:has(.shell) { background: var(--studio-stage); }
   justify-content: center;
   z-index: 4;
 }
+.fc-trim-handle-start {
+  left: 0;
+}
+.fc-trim-handle-end {
+  right: 0;
+}
 .fc-trim-handle.is-mid-drag-handle {
-  top: 4px;
   z-index: 6;
 }
 .fc-trim-handle-end.is-active-ripple {

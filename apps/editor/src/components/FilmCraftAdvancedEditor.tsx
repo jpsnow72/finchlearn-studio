@@ -71,7 +71,13 @@ import {
   type NleState,
   type NleTrackId,
 } from "../studio-next/nleState";
-import { insertForAsset } from "./CraftHostIframeViewport";
+import { insertForAsset, type CraftHostBridgeStatus } from "./CraftHostIframeViewport";
+
+export interface ExternalFilmCraftBridgeState {
+  status: CraftHostBridgeStatus;
+  error: string;
+  bridge: FilmCraftBridge | null;
+}
 
 export interface FilmCraftAdvancedEditorProps {
   state: NleState;
@@ -103,6 +109,14 @@ export interface FilmCraftAdvancedEditorProps {
   onBackToHub?: () => void;
   theme?: "dark" | "light";
   demoOverlay?: DemoManipulationOverlay | null;
+  /** When hosted inside FilmCraftStudioFrame's persistent <main>, render a shell wrapper instead of a nested <main> (#606). */
+  embeddedInMain?: boolean;
+  /** Optional ref populated with handleWorkspaceKeyDown when embeddedInMain is true so <main> receives direct keydown events (#606). */
+  workspaceKeyDownRef?: React.MutableRefObject<
+    ((event: React.KeyboardEvent<HTMLElement>) => void) | null
+  >;
+  /** Shared persistent bridge state owned by FilmCraftStudioFrame so mode switches never unmount/reload the WASM iframe (#606). */
+  externalBridge?: ExternalFilmCraftBridgeState | null;
 }
 
 const ASPECTS: NleAspect[] = ["16:9", "9:16", "1:1"];
@@ -153,6 +167,9 @@ export function FilmCraftAdvancedEditor({
   onBackToHub,
   theme = "dark",
   demoOverlay = null,
+  embeddedInMain = false,
+  workspaceKeyDownRef,
+  externalBridge = null,
 }: FilmCraftAdvancedEditorProps) {
   const initialSource =
     libraryItems.find((a) => a.name === "Lab_Demo_4K.mp4") ?? libraryItems[0] ?? null;
@@ -196,7 +213,14 @@ export function FilmCraftAdvancedEditor({
   const handlersRef = useRef({ onBridgeSave, onDirtyChange, onBridgeReady });
   handlersRef.current = { onBridgeSave, onDirtyChange, onBridgeReady };
 
+  const effectiveBridgeStatus = externalBridge ? externalBridge.status : bridgeStatus;
+  const effectiveBridgeError = externalBridge ? externalBridge.error : bridgeError;
+
   useEffect(() => {
+    if (externalBridge) {
+      bridgeRef.current = externalBridge.bridge;
+      return;
+    }
     if (!frameUrl || !frameOrigin) {
       setBridgeStatus("blocked");
       setBridgeError(
@@ -229,7 +253,7 @@ export function FilmCraftAdvancedEditor({
       bridgeRef.current = null;
       handlersRef.current.onBridgeReady?.(null);
     };
-  }, [frameUrl, frameOrigin]);
+  }, [externalBridge, frameUrl, frameOrigin]);
 
   useEffect(() => {
     if (!sourceAsset && libraryItems.length > 0) {
@@ -612,9 +636,9 @@ export function FilmCraftAdvancedEditor({
   const aspect = state.aspect ?? "16:9";
 
   const bridgePillText =
-    bridgeStatus === "blocked"
+    effectiveBridgeStatus === "blocked"
       ? "Origin Blocked"
-      : bridgeStatus === "failed"
+      : effectiveBridgeStatus === "failed"
         ? "Engine Error"
         : "Ready";
 
@@ -624,14 +648,8 @@ export function FilmCraftAdvancedEditor({
       ? "508 Preflight: Captions Synced"
       : "508 Preflight: Needs Captions";
 
-  return (
-    <main
-      className="fc-adv-root"
-      data-theme={theme}
-      data-testid="filmcraft-advanced-editor"
-      aria-label="FinchVideo Advanced NLE workspace"
-      onKeyDown={handleWorkspaceKeyDown}
-    >
+  const workspaceBody = (
+    <>
       {/* Top StudioHeader */}
       <header className="fc-adv-header" data-testid="advanced-studio-header">
         <div className="fc-header-left">
@@ -871,17 +889,17 @@ export function FilmCraftAdvancedEditor({
           ref={viewportRef}
           className="fc-adv-viewport"
           data-testid="craft-host-viewport"
-          data-status={bridgeStatus}
+          data-status={effectiveBridgeStatus}
         >
           <div className="fc-bridge-bar" data-testid="iframe-bridge-bar">
             <div className="fc-bridge-bar-left">
               <span
-                className={`fc-bridge-dot${bridgeStatus === "blocked" || bridgeStatus === "failed" ? " is-error" : ""}`}
+                className={`fc-bridge-dot${effectiveBridgeStatus === "blocked" || effectiveBridgeStatus === "failed" ? " is-error" : ""}`}
                 aria-hidden="true"
               />
               <span className="fc-bridge-title">FinchVideo Advanced Workspace</span>
               <span
-                className={`fc-bridge-pill${bridgeStatus === "blocked" || bridgeStatus === "failed" ? " is-error" : ""}`}
+                className={`fc-bridge-pill${effectiveBridgeStatus === "blocked" || effectiveBridgeStatus === "failed" ? " is-error" : ""}`}
               >
                 {bridgePillText}
               </span>
@@ -896,13 +914,13 @@ export function FilmCraftAdvancedEditor({
             </button>
           </div>
 
-          {(bridgeStatus === "blocked" || bridgeStatus === "failed") && (
+          {(effectiveBridgeStatus === "blocked" || effectiveBridgeStatus === "failed") && (
             <div className="fc-bridge-alert" role="alert">
-              {bridgeError}
+              {effectiveBridgeError}
             </div>
           )}
 
-          {bridgeStatus !== "blocked" && frameUrl && (
+          {!externalBridge && effectiveBridgeStatus !== "blocked" && frameUrl && (
             <iframe
               ref={iframeRef}
               title="FinchVideo editor runtime"
@@ -1063,6 +1081,37 @@ export function FilmCraftAdvancedEditor({
         onClose={() => setContextMenu(null)}
         theme={theme}
       />
+    </>
+  );
+
+  if (embeddedInMain && workspaceKeyDownRef) {
+    workspaceKeyDownRef.current = handleWorkspaceKeyDown;
+  }
+
+  useEffect(() => {
+    if (!embeddedInMain || !workspaceKeyDownRef) return;
+    return () => {
+      workspaceKeyDownRef.current = null;
+    };
+  }, [embeddedInMain, workspaceKeyDownRef]);
+
+  if (embeddedInMain) {
+    return (
+      <div className="fc-adv-shell">
+        {workspaceBody}
+      </div>
+    );
+  }
+
+  return (
+    <main
+      className="fc-adv-root"
+      data-theme={theme}
+      data-testid="filmcraft-advanced-editor"
+      aria-label="FinchVideo Advanced NLE workspace"
+      onKeyDown={handleWorkspaceKeyDown}
+    >
+      {workspaceBody}
     </main>
   );
 }
