@@ -3639,15 +3639,35 @@ button.fc-zoom-btn.fc-zoom-btn:disabled:active {
     width: 100%;
     flex: 0 0 auto;
     flex-direction: row;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    align-items: center;
     border-right: none;
     border-bottom: 1px solid var(--fc-border);
     padding: 8px;
-    gap: 6px;
+    gap: 4px;
+  }
+  .fc-icon-rail-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    width: auto;
+    max-width: 68px;
+    padding: 6px 2px;
+  }
+  .fc-icon-rail-btn span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .fc-icon-rail-toggle {
     margin-top: 0;
     margin-left: auto;
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
   .fc-media-browser {
     width: 100%;
