@@ -109,6 +109,9 @@
 .nle-preview-screen { position: relative; aspect-ratio: 16 / 9; background: var(--bg); border-radius: 8px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .nle-caption-overlay { position: absolute; left: 8%; right: 8%; bottom: 8px; text-align: center; background: var(--overlay); color: #fff; border-radius: 6px; padding: 4px 8px; margin: 0; }
 .nle-transport { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+/* #611: center the Seek label and range slider on the same vertical axis as Play and timecode. */
+.nle-transport label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.nle-transport input[type="range"] { margin: 0; }
 .nle-inspector { width: 250px; flex: 0 0 250px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg2); padding: 10px; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; }
 .nle-inspector label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 .nle-timeline { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg2); padding: 10px; }
@@ -964,6 +967,13 @@ body:has(.shell) { background: var(--studio-stage); }
   --fc-surface-2: #1b1f28;
   --fc-surface-3: #232834;
   --btn-hover: var(--fc-surface-3);
+  /* #614: bind base legacy tokens inside Advanced so disabled/shared rules never leak dark :root tokens into Light mode. */
+  --bg: var(--fc-stage);
+  --bg2: var(--fc-surface-1);
+  --bg3: var(--fc-surface-2);
+  --line: var(--fc-border);
+  --text: var(--fc-text);
+  --muted: var(--fc-muted);
   --fc-border: #2b303a;
   --fc-border-strong: #3a4252;
   --fc-text: #f8fafc;
@@ -1065,6 +1075,34 @@ body:has(.shell) { background: var(--studio-stage); }
   --fc-clip-text: #0f172a;
   --fc-clip-sub: #334155;
   --fc-ghost-bg: rgba(124, 58, 237, 0.12);
+}
+
+/* #614: Advanced disabled buttons resolve through Advanced theme tokens (>= 4.5:1 in dark and light). */
+.fc-adv-root button:disabled,
+.fc-adv-root button:disabled:hover,
+.fc-adv-root button:disabled:active {
+  opacity: 1;
+  cursor: default;
+  background: var(--fc-surface-2);
+  border-color: var(--fc-border);
+  color: var(--fc-muted);
+}
+.fc-adv-root .fc-grade-btn:disabled,
+.fc-adv-root .fc-grade-btn:disabled:hover,
+.fc-adv-root .fc-grade-btn:disabled:active {
+  background: var(--fc-surface-1);
+  border-color: var(--fc-border);
+  color: var(--fc-muted);
+}
+.fc-adv-root .fc-grade-btn.is-active:disabled,
+.fc-adv-root .fc-grade-btn.is-active:disabled:hover,
+.fc-adv-root .fc-grade-btn.is-active:disabled:active,
+.fc-adv-root .fc-tp-btn.is-accent:disabled,
+.fc-adv-root .fc-tp-btn.is-accent:disabled:hover,
+.fc-adv-root .fc-tp-btn.is-accent:disabled:active {
+  background: var(--fc-pill-bg);
+  border-color: var(--fc-pill-border);
+  color: var(--fc-pill-text);
 }
 
 /* Focus ring standard across FilmCraft surfaces (#2080: 2px solid #2563EB, 2px offset) */
@@ -2422,6 +2460,7 @@ body:has(.shell) { background: var(--studio-stage); }
   font-weight: 700;
   line-height: 1;
 }
+.fc-adv-root .fc-zoom-btn:disabled,
 .fc-zoom-btn:disabled {
   /* #607: full opacity + muted token (>= 4.5:1 on --fc-surface-1, both themes). */
   opacity: 1;
@@ -2430,6 +2469,8 @@ body:has(.shell) { background: var(--studio-stage); }
   border-color: var(--fc-border);
   cursor: not-allowed;
 }
+.fc-adv-root button.fc-zoom-btn.fc-zoom-btn:disabled:hover,
+.fc-adv-root button.fc-zoom-btn.fc-zoom-btn:disabled:active,
 button.fc-zoom-btn.fc-zoom-btn:disabled:hover,
 button.fc-zoom-btn.fc-zoom-btn:disabled:active {
   /* #607: hover/active must not override the disabled surface. Doubled class lifts
@@ -2458,9 +2499,10 @@ button.fc-zoom-btn.fc-zoom-btn:disabled:active {
 }
 
 /* TimelineRulerAndMarkers (Figma 19:355) */
+/* #613: split ruler into upper tick-label band and lower playhead-badge band so 00:00.00 never overlaps 00:00. */
 .fc-timeline-ruler-row {
   display: flex;
-  height: 36px;
+  height: 40px;
   background: var(--fc-bar);
   border-bottom: 1px solid var(--fc-border);
 }
@@ -2492,15 +2534,16 @@ button.fc-zoom-btn.fc-zoom-btn:disabled:active {
   bottom: 0;
   border-left: 1px solid rgba(148, 163, 184, 0.45);
   padding-left: 4px;
-  padding-top: 7px;
+  padding-top: 3px;
   font-family: var(--fc-font-mono);
   font-size: 9px;
+  line-height: 1.1;
   color: var(--fc-muted);
   pointer-events: none;
 }
 .fc-marker-pill {
   position: absolute;
-  top: 5px;
+  top: 14px;
   transform: translateX(-50%);
   min-width: 24px;
   min-height: 24px;
@@ -2520,7 +2563,7 @@ button.fc-zoom-btn.fc-zoom-btn:disabled:active {
 }
 .fc-playhead-badge {
   position: absolute;
-  top: 6px;
+  bottom: 2px;
   transform: translateX(-50%);
   padding: 2px 6px;
   border-radius: 4px;
@@ -2528,6 +2571,7 @@ button.fc-zoom-btn.fc-zoom-btn:disabled:active {
   color: var(--fc-on-primary);
   font-family: var(--fc-font-mono);
   font-size: 9px;
+  line-height: 1.1;
   font-weight: 700;
   white-space: nowrap;
   z-index: 6;

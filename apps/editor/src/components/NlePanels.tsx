@@ -648,7 +648,7 @@ export function TimelineArea({
           onDropAsset(asset, (xPx / state.pxPerSecond) * 1000);
         }}
       >
-        <div style={{ width: widthPx }}>
+        <div className="nle-timeline-inner" style={{ minWidth: widthPx, width: "100%" }}>
           <div
             ref={rulerElRef}
             className="nle-ruler"
