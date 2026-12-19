@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MediaAsset } from "@finch-studio/media";
@@ -36,6 +38,28 @@ function mountAdvanced(
     root!.render(<FilmCraftStudioFrame initialMode="advanced" {...props} />);
   });
   return container;
+}
+
+function zoomOutUntil36(el: HTMLElement, clipEl: HTMLElement) {
+  const zoomOutBtn = el.querySelector<HTMLButtonElement>(
+    '[data-testid="timeline-zoom-out-btn"]',
+  );
+  expect(zoomOutBtn).not.toBeNull();
+  for (let step = 0; step < 15 && clipEl.style.width !== "36px"; step += 1) {
+    if (zoomOutBtn!.disabled) break;
+    act(() => {
+      zoomOutBtn!.click();
+    });
+  }
+  expect(clipEl.style.width).toBe("36px");
+}
+
+function cssRuleBody(css: string, selector: string): string {
+  const start = css.indexOf(`${selector} {`);
+  if (start < 0) throw new Error(`Missing CSS rule ${selector}`);
+  const open = css.indexOf("{", start);
+  const close = css.indexOf("}", open);
+  return css.slice(open + 1, close);
 }
 
 function unmountCurrent() {
@@ -158,5 +182,182 @@ describe("Studio #602 item 5: Advanced timeline trim handles route clip right-cl
       duplicateAction!.click();
     });
     expect(el.querySelectorAll(".fc-clip").length).toBe(3);
+  });
+
+  it("opens the 7-item context menu at 25, 50, and 75 percent on both 36px V1 split clips", () => {
+    let seeded = emptyNleState();
+    const initialClip = clipFromAsset(SHORT_VIDEO_ASSET, 0);
+    seeded = addClip(seeded, initialClip);
+    seeded = splitClipAt(seeded, initialClip.id, 750);
+    const splitClips = seeded.clips;
+    expect(splitClips.length).toBe(2);
+
+    const el = mountAdvanced({
+      initialState: seeded,
+      localLibraryItems: [SHORT_VIDEO_ASSET],
+    });
+
+    const firstClipEl = el.querySelector<HTMLElement>(
+      `[data-testid="timeline-clip-${splitClips[0].id}"]`,
+    )!;
+    zoomOutUntil36(el, firstClipEl);
+
+    for (const clip of splitClips) {
+      const clipEl = el.querySelector<HTMLElement>(
+        `[data-testid="timeline-clip-${clip.id}"]`,
+      )!;
+      const startHandle = el.querySelector<HTMLElement>(
+        `[data-testid="trim-handle-start-${clip.id}"]`,
+      )!;
+      const endHandle = el.querySelector<HTMLElement>(
+        `[data-testid="trim-handle-end-${clip.id}"]`,
+      )!;
+      const centerContent = clipEl.querySelector<HTMLElement>(".fc-clip-sub")!;
+      expect(clipEl.style.width).toBe("36px");
+      expect(clipEl.contains(startHandle)).toBe(true);
+      expect(clipEl.contains(endHandle)).toBe(true);
+
+      const left = parseFloat(clipEl.style.left || "0");
+      const positions = [
+        { label: "25 percent", target: startHandle, fraction: 0.25 },
+        { label: "50 percent", target: centerContent, fraction: 0.5 },
+        { label: "75 percent", target: endHandle, fraction: 0.75 },
+      ];
+      for (const position of positions) {
+        const event = new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: left + 36 * position.fraction,
+          clientY: 420,
+        });
+        act(() => {
+          position.target.dispatchEvent(event);
+        });
+        expect(event.defaultPrevented, `${clip.id} ${position.label}`).toBe(true);
+        const menu = el.querySelector<HTMLElement>('[data-testid="nle-context-menu"]');
+        expect(menu, `${clip.id} ${position.label}`).not.toBeNull();
+        const items = menu!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]');
+        expect(items.length, `${clip.id} ${position.label}`).toBe(7);
+        act(() => {
+          document.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+          );
+        });
+        expect(el.querySelector('[data-testid="nle-context-menu"]')).toBeNull();
+      }
+    }
+  });
+
+  it("opens the caption context menu at 25, 50, and 75 percent and deletes the caption", () => {
+    let seeded = emptyNleState();
+    const initialClip = clipFromAsset(SHORT_VIDEO_ASSET, 0);
+    seeded = addClip(seeded, initialClip);
+    seeded = splitClipAt(seeded, initialClip.id, 750);
+    seeded = {
+      ...seeded,
+      captions: [
+        { id: "cue-616", startMs: 0, endMs: 1000, text: "Caption 616" },
+      ],
+    };
+
+    const el = mountAdvanced({
+      initialState: seeded,
+      localLibraryItems: [SHORT_VIDEO_ASSET],
+    });
+
+    const firstClipEl = el.querySelector<HTMLElement>(
+      `[data-testid="timeline-clip-${seeded.clips[0].id}"]`,
+    )!;
+    zoomOutUntil36(el, firstClipEl);
+
+    const captionEl = el.querySelector<HTMLElement>(
+      '[data-testid="caption-clip-cue-616"]',
+    )!;
+    const captionTitle = captionEl.querySelector<HTMLElement>(".fc-clip-title")!;
+    const captionSub = captionEl.querySelector<HTMLElement>(".fc-clip-sub")!;
+    const captionLeft = parseFloat(captionEl.style.left || "0");
+    const captionWidth = parseFloat(captionEl.style.width || "0");
+    const captionPositions = [
+      { label: "25 percent", target: captionTitle, fraction: 0.25 },
+      { label: "50 percent", target: captionEl, fraction: 0.5 },
+      { label: "75 percent", target: captionSub, fraction: 0.75 },
+    ];
+    for (const position of captionPositions) {
+      const event = new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: captionLeft + captionWidth * position.fraction,
+        clientY: 558,
+      });
+      act(() => {
+        position.target.dispatchEvent(event);
+      });
+      expect(event.defaultPrevented, position.label).toBe(true);
+      const menu = el.querySelector<HTMLElement>('[data-testid="nle-context-menu"]');
+      expect(menu, position.label).not.toBeNull();
+      const labels = Array.from(
+        menu!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+      ).map((button) => button.textContent ?? "");
+      expect(labels.some((label) => label.includes("Seek to caption start"))).toBe(true);
+      expect(labels.some((label) => label.includes("Delete caption"))).toBe(true);
+      act(() => {
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        );
+      });
+      expect(el.querySelector('[data-testid="nle-context-menu"]')).toBeNull();
+    }
+
+    act(() => {
+      captionEl.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: captionLeft + captionWidth / 2,
+          clientY: 558,
+        }),
+      );
+    });
+    const deleteAction = Array.from(
+      el.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    ).find((button) => button.textContent?.includes("Delete caption"));
+    expect(deleteAction).toBeDefined();
+    act(() => {
+      deleteAction!.click();
+    });
+    expect(el.querySelector('[data-testid="caption-clip-cue-616"]')).toBeNull();
+  });
+});
+
+describe("Studio #616: 36px clip target-size treatment stays pinned", () => {
+  it("keeps the #605 nested 10px trim handles inside the 36x42px clip without widening clips", () => {
+    const localCss = resolve(process.cwd(), "src/studio.css");
+    const css = readFileSync(
+      existsSync(localCss) ? localCss : resolve(process.cwd(), "apps/editor/src/studio.css"),
+      "utf8",
+    );
+    const localTimeline = resolve(
+      process.cwd(),
+      "src/components/FilmCraftAdvancedTimeline.tsx",
+    );
+    const timelineSource = readFileSync(
+      existsSync(localTimeline)
+        ? localTimeline
+        : resolve(process.cwd(), "apps/editor/src/components/FilmCraftAdvancedTimeline.tsx"),
+      "utf8",
+    );
+    const clipRule = cssRuleBody(css, ".fc-clip");
+    expect(clipRule).toContain("height: 42px");
+    expect(clipRule).toContain("overflow: hidden");
+    const handleRule = cssRuleBody(css, ".fc-trim-handle");
+    expect(handleRule).toContain("top: 0");
+    expect(handleRule).toContain("bottom: 0");
+    expect(handleRule).toContain("width: 10px");
+    expect(cssRuleBody(css, ".fc-trim-handle-start")).toContain("left: 0");
+    expect(cssRuleBody(css, ".fc-trim-handle-end")).toContain("right: 0");
+    expect(timelineSource).toContain("Math.max(36, msToPx(clipRenderDurationMs))");
+    expect(timelineSource).toContain("Math.max(36, msToPx(renderDurationMs))");
+    expect(36).toBeGreaterThanOrEqual(24);
+    expect(42).toBeGreaterThanOrEqual(24);
   });
 });

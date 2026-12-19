@@ -1022,6 +1022,9 @@ export function FilmCraftAdvancedEditor({
             onDeleteClip={(clipId) =>
               onCommitState((cur) => deleteActiveClip(cur, clipId))
             }
+            onDeleteCaption={(cueId) =>
+              onCommitState((cur) => deleteCaptionCue(cur, cueId))
+            }
             onRippleDeleteClip={(clipId) =>
               onCommitState((cur) => rippleDeleteActiveClip(cur, clipId))
             }

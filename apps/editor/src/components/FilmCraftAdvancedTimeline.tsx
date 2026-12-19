@@ -40,6 +40,7 @@ import {
 import {
   ADVANCED_NLE_TRACKS,
   sequenceDurationMs,
+  type CaptionCue,
   type NleClip,
   type NleState,
   type NleTrackId,
@@ -77,6 +78,7 @@ export interface FilmCraftAdvancedTimelineProps {
   onTrimClip: (clipId: string, edge: "start" | "end", toMs: number) => void;
   onSplitAt: (clipId: string, atMs: number) => void;
   onDeleteClip?: ((clipId: string) => void) | undefined;
+  onDeleteCaption?: ((cueId: string) => void) | undefined;
   onRippleDeleteClip?: ((clipId: string) => void) | undefined;
   onDuplicateClip?: ((clipId: string) => void) | undefined;
   onToggleMuteClip?: ((clipId: string) => void) | undefined;
@@ -144,6 +146,7 @@ export function FilmCraftAdvancedTimeline({
   onTrimClip,
   onSplitAt,
   onDeleteClip,
+  onDeleteCaption,
   onRippleDeleteClip,
   onDuplicateClip,
   onToggleMuteClip,
@@ -387,6 +390,41 @@ export function FilmCraftAdvancedTimeline({
       title: clip.name,
       items: buildClipMenuItems(clip),
       returnFocusEl,
+    });
+  };
+
+  const buildCaptionMenuItems = (cue: CaptionCue): NleContextMenuItem[] => {
+    const items: NleContextMenuItem[] = [
+      {
+        id: "seek-caption-start",
+        label: "Seek to caption start",
+        onSelect: () => onSeek(clampSeekMs(cue.startMs)),
+      },
+    ];
+    if (onDeleteCaption) {
+      items.push({
+        id: "delete-caption",
+        label: "Delete caption",
+        danger: true,
+        onSelect: () => onDeleteCaption(cue.id),
+      });
+    }
+    return items;
+  };
+
+  const openCaptionContextMenu = (
+    event: React.MouseEvent<HTMLElement>,
+    cue: CaptionCue,
+  ) => {
+    if (!onOpenContextMenu) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onOpenContextMenu({
+      x: event.clientX,
+      y: event.clientY,
+      title: cue.text,
+      items: buildCaptionMenuItems(cue),
+      returnFocusEl: null,
     });
   };
 
@@ -875,6 +913,7 @@ export function FilmCraftAdvancedTimeline({
                             style={{ left, width }}
                             title={cue.text}
                             data-testid={`caption-clip-${cue.id}`}
+                            onContextMenu={(event) => openCaptionContextMenu(event, cue)}
                           >
                             <div className="fc-clip-title">VTT: {cue.text}</div>
                             <div className="fc-clip-sub">
