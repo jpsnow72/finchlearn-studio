@@ -100,4 +100,7 @@ describe("account job authorization", () => {
     expect((await call(asr, "b", "/jobs/" + a.jobId)).status).toBe(404);
     expect((await call(asr, "a", "/jobs/" + a.jobId)).status).toBe(200);
   });
+  it("rejects a declared clip hash that does not match the uploaded bytes", async () => {
+    expect((await call(asr, "a", "/jobs", { ...media, contentHash: digest("other") })).status).toBe(400);
+  });
 });

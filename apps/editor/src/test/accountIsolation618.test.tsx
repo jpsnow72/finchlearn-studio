@@ -15,6 +15,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FrontPage } from "../shell.js";
 import { FilmCraftStudioFrame } from "../components/FilmCraftStudioFrame.js";
+import { saveStudioNextProject } from "../studio-next/projectPersistence.js";
+import { emptyNleState } from "../studio-next/nleState.js";
 import {
   claimBrowserWorkIntoAccount,
   quarantineLegacyKeys,
@@ -174,6 +176,37 @@ describe("Studio #618 account isolation", () => {
     switchAccountScope("user-c");
     await flushAsync();
     expect(readProjectLibrary().map((e) => e.project.name)).toContain("Guest Draft");
+  });
+});
+
+describe("Studio #618 Advanced handoff isolation", () => {
+  it("does not restore the account workspace during a signed handoff", async () => {
+    const persistKey = scopedKeyForUser("finch-studio.studio-next.project.v1", "user-a");
+    saveStudioNextProject(persistKey, {
+      nleState: { ...emptyNleState(), projectName: "A Private Advanced Cut" },
+      mode: "simple",
+    });
+    const el = mount(
+      <FilmCraftStudioFrame
+        persistKey={persistKey}
+        embedContext={{
+          userId: "user-a",
+          courseId: "course-1",
+          blockId: "block-1",
+          mode: "create",
+          projectId: null,
+          returnOrigin: "https://finchlearn.com",
+          returnUrl: null,
+          nonce: "nonce-1",
+          issuedAt: 1700000000,
+          expiresAt: 1700003600,
+        }}
+      />,
+    );
+    await flushAsync();
+    const title = el.querySelector<HTMLInputElement>("[data-testid='simple-project-title-input']");
+    expect(title?.value).toBe("Untitled video");
+    expect(el.textContent).not.toContain("A Private Advanced Cut");
   });
 });
 

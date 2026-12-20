@@ -266,17 +266,24 @@ export async function loadStudioNextProjectDurable(
   persistKey: string,
 ): Promise<LoadedStudioNextProject | null> {
   const local = loadStudioNextProject(persistKey);
-  if (local) return local;
-  if (!persistKey) return null;
+  if (!persistKey) return local;
   const stored = await idbGetValue<Partial<PersistedStudioNextEnvelope>>(
     `project:${persistKey}`,
   );
-  if (!stored) return null;
+  if (!stored) return local;
+  let durable: LoadedStudioNextProject | null = null;
   try {
-    return parseEnvelope(stored);
+    durable = parseEnvelope(stored);
   } catch {
-    return null;
+    durable = null;
   }
+  if (!durable) return local;
+  if (!local) return durable;
+  // Prefer the newer copy: an IndexedDB fallback written after a stale
+  // localStorage snapshot must not be hidden on reload (Studio #618).
+  const durableAt = Date.parse(durable.savedAt);
+  const localAt = Date.parse(local.savedAt);
+  return Number.isFinite(durableAt) && durableAt > localAt ? durable : local;
 }
 
 export function inferMediaKindFromFile(file: File): "video" | "audio" | "image" {

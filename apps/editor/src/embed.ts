@@ -89,7 +89,8 @@ export type HandoffRejectReason =
   | "missing_claim"
   | "expired"
   | "not_yet_valid"
-  | "lifetime_too_long";
+  | "lifetime_too_long"
+  | "unsupported_surface";
 
 export type HandoffVerification =
   | { ok: true; context: EmbedContext }
@@ -259,6 +260,8 @@ export function handoffRejectMessage(reason: HandoffRejectReason): string {
       return "This course link has expired. Close this window and open the video block again from your course.";
     case "not_configured":
       return "Course embedding is not configured in this Studio build yet. Close this window and try again later.";
+    case "unsupported_surface":
+      return "This workspace cannot open an existing course project. Reopen the block and choose the standard editor to edit it.";
     default:
       return "This course link could not be verified. Close this window and open the video block again from your course.";
   }

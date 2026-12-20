@@ -71,7 +71,8 @@ const state = {
   geminiDelayMs: 0,
   geminiFail: false,
   usage: [], // { user, unit, key }
-  reservations: new Map(), // user|key -> { state, requestHash, result }
+  reservations: new Map(), // user|key -> { state, requestHash, attemptId, result }
+  attemptSeq: 0,
 };
 
 function resetState() {
@@ -81,10 +82,12 @@ function resetState() {
   state.geminiFail = false;
   state.usage = [];
   state.reservations = new Map();
+  state.attemptSeq = 0;
 }
 
 // Mirrors reserve_ai_generation in migration 0108. Runs synchronously
-// inside the fetch fixture, like the advisory-locked SQL function.
+// inside the fetch fixture, like the advisory-locked SQL function. Each
+// reservation carries a unique attempt id; settle/release bind to it.
 function reserveFixture(args) {
   const key = `${args.p_user_id}|${args.p_idempotency_key}`;
   const existing = state.reservations.get(key);
@@ -96,7 +99,7 @@ function reserveFixture(args) {
   if (existing?.state === "reserved") {
     return existing.requestHash !== args.p_request_hash
       ? { outcome: "conflict" }
-      : { outcome: "in_progress" };
+      : { outcome: "in_progress", attempt_id: existing.attemptId };
   }
   if (state.usage.some((u) => u.user === args.p_user_id && u.key === args.p_idempotency_key)) {
     return { outcome: "legacy_completed" };
@@ -112,8 +115,10 @@ function reserveFixture(args) {
       return { outcome: "denied" };
     }
   }
-  state.reservations.set(key, { state: "reserved", requestHash: args.p_request_hash });
-  return { outcome: "reserved", pool_funded: false };
+  state.attemptSeq += 1;
+  const attemptId = `attempt-${state.attemptSeq}`;
+  state.reservations.set(key, { state: "reserved", requestHash: args.p_request_hash, attemptId });
+  return { outcome: "reserved", pool_funded: false, attempt_id: attemptId };
 }
 
 const fetchFixture = vi.fn(async (url, init = {}) => {
@@ -148,6 +153,11 @@ const fetchFixture = vi.fn(async (url, init = {}) => {
       if (!existing || existing.requestHash !== args.p_request_hash) {
         return Response.json({ outcome: "missing" });
       }
+      // A stale settler whose attempt was reclaimed must not settle the
+      // newer reservation (migration 0108 attempt id binding).
+      if (existing.attemptId !== args.p_attempt_id) {
+        return Response.json({ outcome: "missing" });
+      }
       if (existing.state === "completed") {
         return Response.json({ outcome: "completed", result: existing.result, pool_funded: false });
       }
@@ -160,7 +170,7 @@ const fetchFixture = vi.fn(async (url, init = {}) => {
     }
     if (name === "release_ai_generation") {
       const existing = state.reservations.get(`${args.p_user_id}|${args.p_idempotency_key}`);
-      if (existing?.state === "reserved" && existing.requestHash === args.p_request_hash) {
+      if (existing?.state === "reserved" && existing.requestHash === args.p_request_hash && existing.attemptId === args.p_attempt_id) {
         existing.state = "released";
       }
       return Response.json({ outcome: "released" });
@@ -340,6 +350,42 @@ describe("generate allowance reservation (#620 finding 2)", () => {
     expect(retried.status).toBe(200);
     expect(state.usage).toHaveLength(1);
     expect(state.geminiCalls).toBe(2);
+  });
+
+  it("a stale attempt cannot settle or release a reclaimed reservation (#620)", async () => {
+    // A reservation reclaimed by a newer attempt (attempt-b) must not be
+    // touched by a stale settler/releaser carrying the older attempt-a.
+    state.reservations.set("gen-z|k1", {
+      state: "reserved",
+      requestHash: "hash-1",
+      attemptId: "attempt-b",
+    });
+    const settleStale = await fetchFixture("https://sb.example/rest/v1/rpc/settle_ai_generation", {
+      method: "POST",
+      body: JSON.stringify({
+        p_user_id: "gen-z",
+        p_unit: "images_generated",
+        p_idempotency_key: "k1",
+        p_request_hash: "hash-1",
+        p_attempt_id: "attempt-a",
+        p_result: { remoteUrl: "https://gen.example/assets/x.png" },
+      }),
+    }).then((r) => r.json());
+    expect(settleStale.outcome).toBe("missing");
+    expect(state.reservations.get("gen-z|k1").state).toBe("reserved");
+    expect(state.usage.some((u) => u.user === "gen-z" && u.key === "k1")).toBe(false);
+
+    await fetchFixture("https://sb.example/rest/v1/rpc/release_ai_generation", {
+      method: "POST",
+      body: JSON.stringify({
+        p_user_id: "gen-z",
+        p_unit: "images_generated",
+        p_idempotency_key: "k1",
+        p_request_hash: "hash-1",
+        p_attempt_id: "attempt-a",
+      }),
+    });
+    expect(state.reservations.get("gen-z|k1").state).toBe("reserved");
   });
 });
 

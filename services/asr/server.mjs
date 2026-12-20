@@ -239,6 +239,13 @@ const server = createServer(async (req, res) => {
       upload = await receive(req, JOB_DIR, MAX_CLIP_BYTES);
       if (!upload.hash) return sendJson(req, res, 400, { error: "empty clip" });
       const hash = upload.hash;
+      // Bind the declared content hash to the actual uploaded bytes, so a
+      // caller cannot claim another clip's hash without holding its bytes
+      // (Studio #617). Clip entitlement itself is enforced by the
+      // uploader-scoped dedupe and owner-scoped polling below.
+      if (hash !== contentHash) {
+        return sendJson(req, res, 400, { error: "clip SHA-256 mismatch" });
+      }
       // Idempotent queueing: an identical in-flight job is returned,
       // never duplicated. A ready result is the caller's to store; a
       // changed clip arrives with a different contentHash and queues.

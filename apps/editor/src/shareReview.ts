@@ -21,6 +21,7 @@ export interface ShareReviewConfig {
   token: string;
   enabled: boolean;
   createdAt: string;
+  expiresAt?: string;
 }
 
 export interface ProjectReviewExtension {
@@ -71,6 +72,15 @@ export function parseShareReviewToken(search: string): string | null {
   return token ? token : null;
 }
 
+/** Default lifetime for a new share review link (issue #621): the grant
+ * is explicit and bounded, never open-ended, so a leaked link dies on its
+ * own instead of staying readable forever. */
+export const SHARE_REVIEW_LINK_TTL_DAYS = 30;
+
+export function shareReviewExpiryFrom(now = Date.now()): string {
+  return new Date(now + SHARE_REVIEW_LINK_TTL_DAYS * 86_400_000).toISOString();
+}
+
 export function enableShareLink(project: VideoProject): VideoProject {
   const current = getProjectReview(project);
   // Always mint a fresh token on enable (issue #621). Reusing the prior
@@ -84,6 +94,7 @@ export function enableShareLink(project: VideoProject): VideoProject {
       token,
       enabled: true,
       createdAt: new Date().toISOString(),
+      expiresAt: shareReviewExpiryFrom(),
     },
   });
 }

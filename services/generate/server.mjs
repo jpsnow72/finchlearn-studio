@@ -39,9 +39,11 @@
  *     allowance, and binds the idempotency key to a hash of the
  *     request. A duplicate key returns the stored result without
  *     re-running the provider; a key reused for a different request
- *     is a 409. settle_ai_generation writes the charge and the stored
- *     result in one transaction; release_ai_generation frees the
- *     reservation after a failed generation. In-flight duplicates in
+ *     is a 409. settle_ai_generation writes the charge, the stored
+ *     result, and the promo pool draw in one transaction;
+ *     release_ai_generation frees the reservation after a failed
+ *     generation. Settle and release bind to a unique reservation
+ *     attempt id, not just the request hash. In-flight duplicates in
  *     this process coalesce onto the first request's outcome.
  *   - The allowance inputs resolve as before: effective_plan_level ->
  *     plan default (community 0, keeper 10, creator 40, studio 100
@@ -356,45 +358,30 @@ async function reserveGeneration(userId, idempotencyKey, requestHash, quota) {
   });
 }
 
-async function settleGeneration(userId, idempotencyKey, requestHash, result) {
+async function settleGeneration(userId, idempotencyKey, requestHash, attemptId, result) {
   return sbRpc("settle_ai_generation", {
     p_user_id: userId,
     p_unit: "images_generated",
     p_idempotency_key: idempotencyKey,
     p_request_hash: requestHash,
+    p_attempt_id: attemptId,
     p_result: result,
   });
 }
 
-async function releaseGeneration(userId, idempotencyKey, requestHash) {
+async function releaseGeneration(userId, idempotencyKey, requestHash, attemptId) {
   try {
     await sbRpc("release_ai_generation", {
       p_user_id: userId,
       p_unit: "images_generated",
       p_idempotency_key: idempotencyKey,
       p_request_hash: requestHash,
+      p_attempt_id: attemptId,
     });
   } catch (err) {
     // The reservation expires on its own; a failed release only
     // delays a same-key retry, it never double-charges.
     log("METER_RELEASE_FAILED", { userId, error: String(err?.message ?? err) });
-  }
-}
-
-/** Draw the promo pool for a settled pool-funded generation. */
-async function drawPromoPool(userId, idempotencyKey) {
-  try {
-    const data = await sbRpc("promo_consume_topup", {
-      p_user_id: userId,
-      p_unit: "images_generated",
-      p_idempotency_key: idempotencyKey,
-    });
-    if ((data ?? {}).ok !== true) {
-      log("METER_POOL_DRAW_REFUSED", { userId, error: String((data ?? {}).error ?? "unknown") });
-    }
-  } catch (err) {
-    // A failed draw is bookkeeping, not a user failure (ai-generate rule).
-    log("METER_POOL_DRAW_FAILED", { userId, error: String(err?.message ?? err) });
   }
 }
 
@@ -720,11 +707,16 @@ async function executeGeneration({ userId, kind, body, idempotencyKey, requestHa
     };
   }
 
+  // Bind settle/release to this reservation attempt (Studio #620), so a
+  // stale attempt whose reservation expired and was reclaimed can never
+  // settle, release, or charge the newer reservation for the same request.
+  const attemptId = reservation?.attempt_id ?? null;
+
   let image;
   try {
     image = await callGeminiImage(prompt, aspectRatio);
   } catch (err) {
-    await releaseGeneration(userId, idempotencyKey, requestHash);
+    await releaseGeneration(userId, idempotencyKey, requestHash, attemptId);
     log("GEN_ERROR", { userId, kind, stage: "gemini", error: String(err?.message ?? err) });
     return {
       status: 502,
@@ -736,7 +728,7 @@ async function executeGeneration({ userId, kind, body, idempotencyKey, requestHa
   }
   const dims = imageDimensions(image.bytes);
   if (!dims) {
-    await releaseGeneration(userId, idempotencyKey, requestHash);
+    await releaseGeneration(userId, idempotencyKey, requestHash, attemptId);
     log("GEN_ERROR", { userId, kind, stage: "validate", error: "model output was not a PNG or JPEG image" });
     return {
       status: 502,
@@ -758,7 +750,7 @@ async function executeGeneration({ userId, kind, body, idempotencyKey, requestHa
   try {
     await writeFile(`${DATA_DIR}/${fileName}`, image.bytes);
   } catch (err) {
-    await releaseGeneration(userId, idempotencyKey, requestHash);
+    await releaseGeneration(userId, idempotencyKey, requestHash, attemptId);
     log("GEN_ERROR", { userId, kind, stage: "store", error: String(err?.message ?? err) });
     return {
       status: 500,
@@ -777,7 +769,7 @@ async function executeGeneration({ userId, kind, body, idempotencyKey, requestHa
   };
   let settled;
   try {
-    settled = await settleGeneration(userId, idempotencyKey, requestHash, result);
+    settled = await settleGeneration(userId, idempotencyKey, requestHash, attemptId, result);
   } catch (err) {
     // Do not release: the reservation expires and a same-key retry
     // reclaims it. The charge is written atomically with the settle,
@@ -802,10 +794,9 @@ async function executeGeneration({ userId, kind, body, idempotencyKey, requestHa
     };
   }
   const finalResult = settled.result ?? result;
+  // The promo pool draw happens inside settle_ai_generation, atomically
+  // with the charge (Studio #620), so there is no separate debit here.
   log("METER_RECORD", { userId, unit: "images_generated", poolFunded: settled.pool_funded === true });
-  if (settled.pool_funded === true && settled.outcome === "settled") {
-    await drawPromoPool(userId, idempotencyKey);
-  }
   const after = await quotaFor(userId).catch(() => quota);
   log("GEN_OK", { userId, kind, file: fileName, model: GEMINI_MODEL });
   return { status: 200, body: { ...finalResult, quota: after } };

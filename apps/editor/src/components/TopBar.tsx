@@ -1,6 +1,6 @@
 /** Top bar for project naming, export, and embedded copy-back. */
 import { useState } from "react";
-import { scopedKey } from "../accountScope";
+import { accountGeneration, scopedKey } from "../accountScope";
 import { useStudioStore } from "../store";
 import {
   exportDescriptionTrackFiles,
@@ -236,7 +236,11 @@ export function TopBar() {
     }
   };
 
-  const recordExport = (name: string, downloadUrl?: string) => {
+  const recordExport = (name: string, downloadUrl?: string, gen = accountGeneration()) => {
+    // Drop completions from a previous account (Studio #618): an export
+    // that finished after an account switch must not record under the
+    // new account's scope.
+    if (gen !== accountGeneration()) return;
     try {
       // Studio #618: export records (with signed links) are account scoped.
       const key = scopedKey("finch-studio-exports");
@@ -257,19 +261,20 @@ export function TopBar() {
    * media library (signed-in accounts). The download always stands on
    * its own; the status line says plainly which saves happened. */
   const saveToLibrary = async (blob: Blob, baseName: string, label: string) => {
+    const gen = accountGeneration();
     setStatus(`${label} downloaded. Saving to your media library…`);
     try {
       const totalMs = projectTimeline(project).totalMs;
       const saved = await uploadExportToCloud(blob, baseName, project.id, totalMs);
       if (saved) {
-        recordExport(baseName, saved.downloadUrl);
+        recordExport(baseName, saved.downloadUrl, gen);
         setStatus(`${label} downloaded and saved to your media library.`);
       } else {
-        recordExport(baseName);
+        recordExport(baseName, undefined, gen);
         setStatus(`${label} downloaded. Sign in to save exports to your media library.`);
       }
     } catch (err) {
-      recordExport(baseName);
+      recordExport(baseName, undefined, gen);
       setStatus(
         `${label} downloaded. Cloud save failed: ${err instanceof Error ? err.message : String(err)}`,
       );
@@ -288,6 +293,7 @@ export function TopBar() {
     if (!embedContext) return;
     setBusy(true);
     setProgress(0);
+    const gen = accountGeneration();
     try {
       deliverFinish(
         buildFinishPayload({ context: embedContext, project, renderState: "rendering" }),
@@ -310,7 +316,7 @@ export function TopBar() {
         );
         return;
       }
-      recordExport(baseName, saved.downloadUrl);
+      recordExport(baseName, saved.downloadUrl, gen);
       const render: FinishRenderResult = {
         exportId: saved.id,
         assetId: saved.id,

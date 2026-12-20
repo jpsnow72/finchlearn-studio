@@ -204,8 +204,11 @@ export function FilmCraftStudioFrame({
   const isDemoSimpleEntry = demoParam === "simple-entry";
   const isDemoSession = isDemoAdvanced || isDemoResting || isDemoSimpleEntry;
 
+  // Handoff sessions never restore or autosave the account's last
+  // Advanced workspace: the frame starts from initialState or fresh
+  // (Studio #617).
   const activePersistKey =
-    persistKey && !isDemoSession && !initialState && !initialAsset ? persistKey : null;
+    !embedContext && persistKey && !isDemoSession && !initialState && !initialAsset ? persistKey : null;
   const restoredRef = useRef(
     activePersistKey ? loadStudioNextProject(activePersistKey) : null,
   );
@@ -401,12 +404,15 @@ export function FilmCraftStudioFrame({
   }, [activePersistKey, libraryItems, mode, nle]);
 
   // Restore the IndexedDB copy when localStorage had refused an
-  // earlier save, unless the author has already started editing.
+  // earlier save, unless the author has already started editing. A
+  // newer IndexedDB copy replaces an older localStorage snapshot.
   useEffect(() => {
-    if (!activePersistKey || restoredRef.current) return;
+    if (!activePersistKey) return;
     let live = true;
     void loadStudioNextProjectDurable(activePersistKey).then((loaded) => {
       if (!live || !loaded || editedRef.current) return;
+      const current = restoredRef.current;
+      if (current && !(loaded.savedAt > current.savedAt)) return;
       restoredRef.current = loaded;
       setHistory(createNleHistory(loaded.nleState));
       setMode(loaded.mode);

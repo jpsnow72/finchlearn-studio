@@ -61,7 +61,11 @@ export async function browserInflate(data: Uint8Array, maxBytes: number): Promis
       "This browser cannot open .lottie files (no DecompressionStream). Import the .json version instead.",
     );
   }
-  const stream = new Blob([data.buffer as ArrayBuffer])
+  // data is a subarray view into the archive's backing buffer. Pass the
+  // view itself (not data.buffer) so the inflater sees exactly the
+  // deflate member, never the whole .lottie file that happens to share
+  // the same ArrayBuffer (Studio #620).
+  const stream = new Blob([data as Uint8Array<ArrayBuffer>])
     .stream()
     .pipeThrough(new streamCtor("deflate-raw"));
   const reader = stream.getReader();

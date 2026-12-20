@@ -31,6 +31,7 @@ import {
   switchAccountScope,
 } from "./store";
 import {
+  accountGeneration,
   claimBrowserWorkIntoAccount,
   hasGuestBrowserWork,
   hasQuarantinedLegacyWork,
@@ -434,6 +435,10 @@ export function FrontPage({
   const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     let live = true;
+    // Reset and refetch on every account change: cloud lists fetched for
+    // one account must never stay on screen after another signs in (#618).
+    setCloudProjects([]);
+    setCloudExports([]);
     void listCloudProjects().then((rows) => {
       if (live) setCloudProjects(rows);
     });
@@ -443,7 +448,7 @@ export function FrontPage({
     return () => {
       live = false;
     };
-  }, []);
+  }, [session.userId]);
   const deleteProject = (p: { id: string; name: string }) => {
     removeProjectFromLibrary(p.id);
     try {
@@ -561,8 +566,12 @@ export function FrontPage({
       })),
   );
   const openCloudProject = async (id: string) => {
+    const openedFor = accountGeneration();
     setRestoreNote("Loading from your library…");
     const record = await fetchCloudProjectRecord(id);
+    // An account change while the cloud read was in flight must not open
+    // the previous account's project in the new account's scope (#618).
+    if (accountGeneration() !== openedFor) return;
     if (record) {
       loadProject(record.project, { source: "open", cloudUpdatedAt: record.updatedAt });
       onOpenEditor();
@@ -850,7 +859,8 @@ export function Root() {
     (window.location.pathname === "/studio-next" ||
       new URLSearchParams(window.location.search).has("studio-next"));
   if (studioNext) {
-    const handoffUserId = resolution?.kind === "handoff" ? resolution.context.userId : null;
+    const embedContext = resolution?.kind === "handoff" ? resolution.context : null;
+    const handoffUserId = embedContext?.userId ?? null;
     if (supabaseEnabled && !sessionResolved && !handoffUserId) {
       return (
         <main className="shell">
@@ -858,13 +868,28 @@ export function Root() {
         </main>
       );
     }
+    // The Advanced workspace keeps its own NleState model and has no
+    // VideoProject import path, so an edit handoff cannot initialize
+    // from the bound project. Fail closed instead of opening the
+    // account's last Advanced workspace and returning it under the
+    // handoff's project id (Studio #617).
+    if (embedContext?.mode === "edit") {
+      return <EmbedError reason="unsupported_surface" />;
+    }
     const advancedUserId = handoffUserId ?? session?.userId ?? null;
     return (
       <FilmCraftStudioFrame
-        persistKey={scopedKeyForUser("finch-studio.studio-next.project.v1", advancedUserId)}
-        legacyPersistKey="finch-studio.studio-next.project.v1.legacy-quarantine"
+        key={embedContext ? `handoff-${embedContext.nonce}` : advancedUserId ?? "guest"}
+        persistKey={
+          embedContext
+            ? null
+            : scopedKeyForUser("finch-studio.studio-next.project.v1", advancedUserId)
+        }
+        legacyPersistKey={
+          embedContext ? null : "finch-studio.studio-next.project.v1.legacy-quarantine"
+        }
         ownerId={advancedUserId ?? "guest"}
-        embedContext={resolution?.kind === "handoff" ? resolution.context : null}
+        embedContext={embedContext}
       />
     );
   }

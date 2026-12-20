@@ -107,18 +107,28 @@ export function ShareReviewPanel({
 
   const handleToggleShare = async () => {
     const next = share?.enabled ? disableShareLink(project) : enableShareLink(project);
-    replaceProject(next);
     setCopied(false);
     const nextShare = getProjectReview(next).share;
     if (supabaseEnabled && nextShare?.token) {
       try {
-        await syncShareLinkRegistry(project.id, nextShare.token, nextShare.enabled);
+        await syncShareLinkRegistry(
+          project.id,
+          nextShare.token,
+          nextShare.enabled,
+          nextShare.expiresAt ?? null,
+        );
+        // Reflect the toggle only after the registry write lands, so a
+        // failed revocation cannot leave the old URL active while the
+        // UI shows it disabled (issue #621).
+        replaceProject(next);
         setBackendError(null);
       } catch (err) {
         setBackendError(
           err instanceof Error ? err.message : "Could not sync share link with the server.",
         );
       }
+    } else {
+      replaceProject(next);
     }
   };
 

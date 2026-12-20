@@ -146,9 +146,12 @@ begin
     v_headers := null;
   end;
 
+  -- Prefer the Cloudflare-set connecting IP, which the edge overwrites
+  -- and a client cannot spoof, over x-forwarded-for, which a client can
+  -- prepend when the ingress appends rather than overwrites (#621).
   v_raw_ip := coalesce(
-    nullif(split_part(coalesce(v_headers->>'x-forwarded-for', ''), ',', 1), ''),
-    nullif(v_headers->>'cf-connecting-ip', '')
+    nullif(v_headers->>'cf-connecting-ip', ''),
+    nullif(split_part(coalesce(v_headers->>'x-forwarded-for', ''), ',', 1), '')
   );
 
   if v_raw_ip is not null then

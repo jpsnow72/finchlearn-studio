@@ -48,4 +48,13 @@ describe("share review migration hardening (#621)", () => {
     expect(MIGRATION).toContain("p_enabled and v_existing_revoked_at is not null");
     expect(MIGRATION).toContain("raise exception 'revoked_share_token'");
   });
+
+  it("prefers the trusted Cloudflare IP over client-forged x-forwarded-for (#621)", () => {
+    const cfIdx = MIGRATION.indexOf("v_headers->>'cf-connecting-ip'");
+    const xffIdx = MIGRATION.indexOf("v_headers->>'x-forwarded-for'");
+    expect(cfIdx).toBeGreaterThan(-1);
+    expect(xffIdx).toBeGreaterThan(-1);
+    // The Cloudflare-set header must win when both are present.
+    expect(cfIdx).toBeLessThan(xffIdx);
+  });
 });

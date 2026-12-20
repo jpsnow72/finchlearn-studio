@@ -60,6 +60,7 @@ export async function syncShareLinkRegistry(
   projectId: string,
   token: string,
   enabled: boolean,
+  expiresAt: string | null = null,
   client?: ShareReviewBackendClient | null,
 ): Promise<void> {
   const c = resolveClient(client);
@@ -68,6 +69,7 @@ export async function syncShareLinkRegistry(
     p_token: token,
     p_project_id: projectId,
     p_enabled: enabled,
+    p_expires_at: expiresAt,
   });
   if (error) {
     throw new Error(error.message);

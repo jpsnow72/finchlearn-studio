@@ -1,6 +1,6 @@
 import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { inflateRawSync } from "node:zlib";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
   discoverColorSlots,
@@ -15,6 +15,7 @@ import {
   type LottieAnimationData,
 } from "../lottie/lottieCore";
 import {
+  browserInflate,
   extractDotLottie,
   loadLottieFromBytes,
   MAX_LOTTIE_INPUT_BYTES,
@@ -351,6 +352,21 @@ describe("browse result mapping (#100)", () => {
   });
 });
 
+describe("dotLottie default deflate path (#620)", () => {
+  it("inflates exactly the member view, not the whole backing buffer", async () => {
+    const text = '{"fr":60,"ip":0,"op":144,"w":32,"h":32,"layers":[]}';
+    const deflated = new Uint8Array(deflateRawSync(Buffer.from(text)));
+    // Place the deflate member at a non-zero offset in a larger buffer,
+    // the same way parseZipEntries returns entry.compressed subarrays.
+    const backing = new Uint8Array(deflated.length + 64);
+    backing.fill(0x41);
+    backing.set(deflated, 32);
+    const view = backing.subarray(32, 32 + deflated.length);
+    const out = await browserInflate(view, 1024);
+    expect(new TextDecoder().decode(out)).toBe(text);
+  });
+});
+
 describe("dotLottie resource limits (#620)", () => {
   // Compact zip builder with control over method and the declared
   // expanded size, so limit tests do not allocate archive-sized data.
@@ -461,5 +477,24 @@ describe("dotLottie resource limits (#620)", () => {
         throw new Error("stored entries must not need inflate");
       }),
     ).rejects.toThrow(/too large/);
+  });
+
+  it("extracts a genuinely deflated member through the default inflater (smoke)", async () => {
+    const animJson = JSON.stringify({ fr: 60, ip: 0, op: 144, w: 32, h: 32, layers: [] });
+    const bytes = zipOf([
+      {
+        name: "manifest.json",
+        data: enc.encode(JSON.stringify({ initial: { animation: "demo" }, animations: [{ id: "demo" }] })),
+      },
+      {
+        name: "a/demo.json",
+        data: new Uint8Array(deflateRawSync(Buffer.from(animJson))),
+        method: 8,
+        declared: animJson.length,
+      },
+    ]);
+    const out = await extractDotLottie(bytes, browserInflate);
+    expect(out.animationId).toBe("demo");
+    expect(out.animation.fr).toBe(60);
   });
 });

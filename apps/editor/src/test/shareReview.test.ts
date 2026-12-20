@@ -11,6 +11,8 @@ import {
   formatTimestampMs,
   getProjectReview,
   parseShareReviewToken,
+  SHARE_REVIEW_LINK_TTL_DAYS,
+  shareReviewExpiryFrom,
   toggleResolveReviewComment,
 } from "../shareReview";
 import {
@@ -50,6 +52,16 @@ describe("shareReview (#35)", () => {
     const p2 = disableShareLink(p1);
     expect(getProjectReview(p2).share?.enabled).toBe(false);
     expect(getProjectReview(p2).share?.token).toBe(rev1.share?.token);
+  });
+
+  it("mints a bounded, expiring link instead of an open-ended grant (#621)", () => {
+    const exp = shareReviewExpiryFrom(1_800_000_000_000);
+    expect(exp).toBe(new Date(1_800_000_000_000 + SHARE_REVIEW_LINK_TTL_DAYS * 86_400_000).toISOString());
+    const p = enableShareLink(makeProject("Demo"));
+    const share = getProjectReview(p).share;
+    expect(share?.enabled).toBe(true);
+    expect(share?.expiresAt).toBeTruthy();
+    expect(Date.parse(share!.expiresAt!)).toBeGreaterThan(Date.parse(share!.createdAt));
   });
 
   it("rotates the token when a disabled link is re-enabled so former holders stay locked out (#621)", () => {
@@ -203,7 +215,7 @@ function createMockBackendClient() {
 describe("shareReviewBackend (#35)", () => {
   it("scopes list and post to a live share token and rejects revoked tokens", async () => {
     const { client } = createMockBackendClient();
-    await syncShareLinkRegistry("proj-1", "tok-live", true, client);
+    await syncShareLinkRegistry("proj-1", "tok-live", true, null, client);
 
     const posted = await postTokenReviewComment(
       "tok-live",
@@ -217,7 +229,7 @@ describe("shareReviewBackend (#35)", () => {
     expect(listed).toHaveLength(1);
     expect(listed[0].id).toBe(posted.id);
 
-    await syncShareLinkRegistry("proj-1", "tok-live", false, client);
+    await syncShareLinkRegistry("proj-1", "tok-live", false, null, client);
     await expect(listTokenReviewComments("tok-live", client)).rejects.toThrow(
       "invalid_or_revoked_share_token",
     );
@@ -228,11 +240,11 @@ describe("shareReviewBackend (#35)", () => {
 
   it("keeps a revoked token revoked after a fresh re-enable (#621)", async () => {
     const { client } = createMockBackendClient();
-    await syncShareLinkRegistry("proj-1", "tok-old", true, client);
-    await syncShareLinkRegistry("proj-1", "tok-old", false, client);
+    await syncShareLinkRegistry("proj-1", "tok-old", true, null, client);
+    await syncShareLinkRegistry("proj-1", "tok-old", false, null, client);
 
     // Re-enable mints a fresh token (see enableShareLink); the old URL dies.
-    await syncShareLinkRegistry("proj-1", "tok-new", true, client);
+    await syncShareLinkRegistry("proj-1", "tok-new", true, null, client);
     await expect(listTokenReviewComments("tok-old", client)).rejects.toThrow(
       "invalid_or_revoked_share_token",
     );
@@ -241,7 +253,7 @@ describe("shareReviewBackend (#35)", () => {
 
   it("enforces the 2000-character comment body cap", async () => {
     const { client } = createMockBackendClient();
-    await syncShareLinkRegistry("proj-1", "tok-cap", true, client);
+    await syncShareLinkRegistry("proj-1", "tok-cap", true, null, client);
 
     const tooLong = "x".repeat(MAX_COMMENT_BODY_LENGTH + 1);
     await expect(
@@ -249,9 +261,34 @@ describe("shareReviewBackend (#35)", () => {
     ).rejects.toThrow(`Comment must be ${MAX_COMMENT_BODY_LENGTH} characters or fewer.`);
   });
 
+  it("sends an explicit expiry to the registry instead of an open-ended grant (#621)", async () => {
+    const seen: { fn: string; params: Record<string, unknown> }[] = [];
+    const client = {
+      async rpc(fn: string, params: Record<string, unknown> = {}) {
+        seen.push({ fn, params });
+        return { data: "link-1", error: null };
+      },
+      from: () => {
+        throw new Error("not used");
+      },
+    } as unknown as ShareReviewBackendClient;
+    await syncShareLinkRegistry("proj-1", "tok-exp", true, "2026-12-31T00:00:00.000Z", client);
+    expect(seen).toEqual([
+      {
+        fn: "upsert_share_review_link",
+        params: {
+          p_token: "tok-exp",
+          p_project_id: "proj-1",
+          p_enabled: true,
+          p_expires_at: "2026-12-31T00:00:00.000Z",
+        },
+      },
+    ]);
+  });
+
   it("supports owner moderation listing, resolve, and soft delete", async () => {
     const { client } = createMockBackendClient();
-    await syncShareLinkRegistry("proj-1", "tok-mod", true, client);
+    await syncShareLinkRegistry("proj-1", "tok-mod", true, null, client);
     const c1 = await postTokenReviewComment("tok-mod", { authorName: "A", body: "Note 1" }, client);
     const c2 = await postTokenReviewComment("tok-mod", { authorName: "B", body: "Note 2" }, client);
 
