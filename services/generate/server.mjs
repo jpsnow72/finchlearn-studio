@@ -33,15 +33,28 @@
  *     validated success, idempotent on the caller's idempotency key.
  *     In the plan-default path the content counter is ONE allowance
  *     enforced against blocks_generated + images_generated summed.
- *   - The check is fail-closed and happens BEFORE the Gemini call:
- *     effective_plan_level -> plan default (community 0, keeper 10,
- *     creator 40, studio 100 content generations per month), else the
- *     ai_entitlements row, else GEN_DEV_ALLOWANCE (default 0). Promo
- *     topups (promo_topup_balance / promo_consume_topup) ride the same
- *     path as ai-generate and fail soft.
- *   - Failed generations (model error, timeout, invalid output) write
- *     NO ledger row. Denied requests never reach the model: every model
- *     call is logged as GEMINI_CALL so a denial can be proven call-free.
+ *   - Admission is an atomic reservation BEFORE the Gemini call
+ *     (Studio #620, migration 0108): reserve_ai_generation serializes
+ *     per account, counts usage plus active reservations against the
+ *     allowance, and binds the idempotency key to a hash of the
+ *     request. A duplicate key returns the stored result without
+ *     re-running the provider; a key reused for a different request
+ *     is a 409. settle_ai_generation writes the charge and the stored
+ *     result in one transaction; release_ai_generation frees the
+ *     reservation after a failed generation. In-flight duplicates in
+ *     this process coalesce onto the first request's outcome.
+ *   - The allowance inputs resolve as before: effective_plan_level ->
+ *     plan default (community 0, keeper 10, creator 40, studio 100
+ *     content generations per month), else the ai_entitlements row,
+ *     else GEN_DEV_ALLOWANCE (default 0). Promo topups
+ *     (promo_topup_balance / promo_consume_topup) ride the same path
+ *     as ai-generate and fail soft.
+ *   - Failed generations (model error, timeout, invalid output) are
+ *     never charged. Denied requests never reach the model: every
+ *     model call is logged as GEMINI_CALL so a denial can be proven
+ *     call-free. If the reservation RPC is unavailable (migration
+ *     0108 not yet applied) generation fails closed with 503
+ *     metering_unavailable instead of running unmetered.
  *
  * Env: PORT (8798), GEN_APP_KEY (required), PUBLIC_URL
  * (https://render.finchlearn.com/generate), DATA_DIR
@@ -52,8 +65,9 @@
  * unavailable = generation fails closed), GEN_DEV_ALLOWANCE (0).
  */
 import { createServer } from "node:http";
-import { mkdir, writeFile, readFile } from "node:fs/promises";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { mkdir, writeFile, stat } from "node:fs/promises";
+import { createHash, timingSafeEqual } from "node:crypto";
 
 const PORT = Number(process.env.PORT ?? 8798);
 const APP_KEY = process.env.GEN_APP_KEY ?? "";
@@ -67,6 +81,11 @@ const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
 const DEV_ALLOWANCE = Number(process.env.GEN_DEV_ALLOWANCE ?? "0");
 const GEMINI_TIMEOUT_MS = 120_000;
 const MAX_BODY_BYTES = 256 * 1024;
+// A 1K image response is a few MiB of base64; cap the provider body
+// while streaming so a hostile or broken upstream cannot buffer
+// without bound in this process (Studio #620).
+const MAX_PROVIDER_BYTES = 32 * 1024 * 1024;
+const SUPABASE_TIMEOUT_MS = 15_000;
 
 const ALLOWED_ORIGINS = new Set([
   "https://studio.finchlearn.com",
@@ -114,21 +133,33 @@ function sendJson(req, res, status, body) {
   res.end(text);
 }
 
-function readBody(req, limitBytes) {
+function readBody(req, limitBytes, timeoutMs = 30_000) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    const timer = setTimeout(() => {
+      reject(new Error("body timed out"));
+      req.destroy();
+    }, timeoutMs);
+    timer.unref?.();
     req.on("data", (chunk) => {
       size += chunk.length;
       if (size > limitBytes) {
+        clearTimeout(timer);
         reject(new Error("body too large"));
         req.destroy();
         return;
       }
       chunks.push(chunk);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
+    req.on("end", () => {
+      clearTimeout(timer);
+      resolve(Buffer.concat(chunks));
+    });
+    req.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
   });
 }
 
@@ -156,6 +187,7 @@ async function sbFetch(path, init = {}) {
   const res = await fetch(`${SUPABASE_URL}${path}`, {
     ...init,
     headers: { ...sbHeaders(), ...(init.headers ?? {}) },
+    signal: init.signal ?? AbortSignal.timeout(SUPABASE_TIMEOUT_MS),
   });
   return res;
 }
@@ -163,6 +195,7 @@ async function sbFetch(path, init = {}) {
 async function userIdForJwt(jwt) {
   const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
     headers: { ["api" + "key"]: SERVICE_ROLE_KEY, authorization: `Bearer ${jwt}` },
+    signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS),
   });
   if (!res.ok) return null;
   const data = await res.json().catch(() => null);
@@ -174,7 +207,11 @@ async function sbRpc(name, args) {
     method: "POST",
     body: JSON.stringify(args),
   });
-  if (!res.ok) throw new Error(`rpc ${name} failed (${res.status})`);
+  if (!res.ok) {
+    const error = new Error(`rpc ${name} failed (${res.status})`);
+    error.rpcStatus = res.status;
+    throw error;
+  }
   return res.json();
 }
 
@@ -298,40 +335,64 @@ async function quotaFor(userId) {
 }
 
 /**
- * Write the one ledger row for a validated success (idempotent on the
- * caller's key) and draw the promo pool exactly when the boosted
- * allowance was already spent, mirroring ai-generate's recordUsage.
+ * Atomic admission (Studio #620, migration 0108). The RPC serializes
+ * per account and either replays a completed result, reports an
+ * in-flight or conflicting duplicate, denies on allowance, or records
+ * a reservation that counts against the allowance before any
+ * provider work starts.
  */
-async function recordUsage(userId, idempotencyKey, quotaBefore) {
-  const poolFunded =
-    quotaBefore.allowance !== null &&
-    quotaBefore.used >= quotaBefore.allowance &&
-    quotaBefore.poolRemaining > 0;
-  const res = await sbFetch("/rest/v1/ai_usage?on_conflict=user_id,unit,idempotency_key", {
-    method: "POST",
-    headers: { prefer: "resolution=ignore-duplicates" },
-    body: JSON.stringify({
-      user_id: userId,
-      unit: "images_generated",
-      idempotency_key: idempotencyKey,
-    }),
+async function reserveGeneration(userId, idempotencyKey, requestHash, quota) {
+  return sbRpc("reserve_ai_generation", {
+    p_user_id: userId,
+    p_unit: "images_generated",
+    p_idempotency_key: idempotencyKey,
+    p_request_hash: requestHash,
+    p_units: quota.planDefault
+      ? ["blocks_generated", "images_generated"]
+      : ["images_generated"],
+    p_allowance: quota.allowance,
+    p_pool_remaining: quota.poolRemaining,
+    p_period_start: monthStartUtc(),
   });
-  if (!res.ok) throw new Error(`quota ledger write failed (${res.status})`);
-  log("METER_RECORD", { userId, unit: "images_generated", poolFunded });
-  if (poolFunded) {
-    try {
-      const data = await sbRpc("promo_consume_topup", {
-        p_user_id: userId,
-        p_unit: "images_generated",
-        p_idempotency_key: idempotencyKey,
-      });
-      if ((data ?? {}).ok !== true) {
-        log("METER_POOL_DRAW_REFUSED", { userId, error: String((data ?? {}).error ?? "unknown") });
-      }
-    } catch (err) {
-      // A failed draw is bookkeeping, not a user failure (ai-generate rule).
-      log("METER_POOL_DRAW_FAILED", { userId, error: String(err?.message ?? err) });
+}
+
+async function settleGeneration(userId, idempotencyKey, result) {
+  return sbRpc("settle_ai_generation", {
+    p_user_id: userId,
+    p_unit: "images_generated",
+    p_idempotency_key: idempotencyKey,
+    p_result: result,
+  });
+}
+
+async function releaseGeneration(userId, idempotencyKey) {
+  try {
+    await sbRpc("release_ai_generation", {
+      p_user_id: userId,
+      p_unit: "images_generated",
+      p_idempotency_key: idempotencyKey,
+    });
+  } catch (err) {
+    // The reservation expires on its own; a failed release only
+    // delays a same-key retry, it never double-charges.
+    log("METER_RELEASE_FAILED", { userId, error: String(err?.message ?? err) });
+  }
+}
+
+/** Draw the promo pool for a settled pool-funded generation. */
+async function drawPromoPool(userId, idempotencyKey) {
+  try {
+    const data = await sbRpc("promo_consume_topup", {
+      p_user_id: userId,
+      p_unit: "images_generated",
+      p_idempotency_key: idempotencyKey,
+    });
+    if ((data ?? {}).ok !== true) {
+      log("METER_POOL_DRAW_REFUSED", { userId, error: String((data ?? {}).error ?? "unknown") });
     }
+  } catch (err) {
+    // A failed draw is bookkeeping, not a user failure (ai-generate rule).
+    log("METER_POOL_DRAW_FAILED", { userId, error: String(err?.message ?? err) });
   }
 }
 
@@ -400,11 +461,35 @@ function aspectRatioFor(width, height) {
 // request can be proven call-free from the journal.
 // ---------------------------------------------------------------------------
 
+/** Read a response body as text, cancelling past the byte cap. */
+async function readCappedText(res, limitBytes) {
+  if (!res.body) {
+    const text = await res.text();
+    if (Buffer.byteLength(text) > limitBytes) throw new Error("provider response too large");
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limitBytes) {
+      await reader.cancel().catch(() => {});
+      throw new Error("provider response too large");
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 async function callGeminiImage(prompt, aspectRatio) {
   log("GEMINI_CALL", { model: GEMINI_MODEL, aspectRatio });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
   let res;
+  let json;
   try {
     res = await fetch(`${GEMINI_BASE}/models/${GEMINI_MODEL}:generateContent`, {
       method: "POST",
@@ -421,10 +506,13 @@ async function callGeminiImage(prompt, aspectRatio) {
       }),
       signal: controller.signal,
     });
+    json = JSON.parse(await readCappedText(res, MAX_PROVIDER_BYTES));
+  } catch (err) {
+    if (err instanceof SyntaxError) json = null;
+    else throw err;
   } finally {
     clearTimeout(timer);
   }
-  const json = await res.json().catch(() => null);
   if (!res.ok) {
     throw new Error(json?.error?.message ?? `Gemini image API HTTP ${res.status}`);
   }
@@ -505,8 +593,13 @@ async function handleGenerate(req, res) {
   }
   const idempotencyKey =
     typeof body.idempotencyKey === "string" && body.idempotencyKey ? body.idempotencyKey : null;
-  if (!idempotencyKey) {
-    return sendJson(req, res, 400, { error: "idempotencyKey is required", code: "bad_request" });
+  if (!idempotencyKey || idempotencyKey.length > 200) {
+    return sendJson(req, res, 400, { error: "idempotencyKey is required (max 200 characters)", code: "bad_request" });
+  }
+  for (const dim of [body.width, body.height]) {
+    if (dim !== undefined && (!Number.isFinite(dim) || dim <= 0 || dim > 8192)) {
+      return sendJson(req, res, 400, { error: "width and height must be positive numbers up to 8192", code: "bad_request" });
+    }
   }
 
   const auth = req.headers.authorization ?? "";
@@ -519,16 +612,78 @@ async function handleGenerate(req, res) {
     return sendJson(req, res, 401, { error: "unauthorized: sign in to generate", code: "unauthorized" });
   }
 
-  // Fail-closed allowance check BEFORE any model call. A ledger row for
-  // this (user, unit, key) means the call continues an already-metered
-  // generation: skip the check, and the success write stays idempotent.
-  let quota;
+  const prompt = composePrompt(body);
+  const aspectRatio = aspectRatioFor(body.width, body.height);
+  // The key is bound to this exact request: reuse for a different
+  // prompt or shape is a conflict, never a free second generation.
+  const requestHash = createHash("sha256")
+    .update(JSON.stringify([kind, prompt, aspectRatio]))
+    .digest("hex");
+
+  // In-flight duplicates in this process coalesce onto the first
+  // request instead of starting a second provider call (Studio #620).
+  const flightKey = `${userId}\n${idempotencyKey}`;
+  const inFlight = inFlightGenerations.get(flightKey);
+  if (inFlight) {
+    if (inFlight.requestHash !== requestHash) {
+      return sendJson(req, res, 409, {
+        error: "That idempotency key is already in use for a different generation request.",
+        code: "idempotency_conflict",
+      });
+    }
+    const outcome = await inFlight.promise;
+    return sendJson(req, res, outcome.status, outcome.body);
+  }
+  const promise = executeGeneration({ userId, kind, body, idempotencyKey, requestHash, prompt, aspectRatio });
+  inFlightGenerations.set(flightKey, { requestHash, promise });
   try {
-    const prior = await countUsage(userId, "images_generated", idempotencyKey);
+    const outcome = await promise;
+    return sendJson(req, res, outcome.status, outcome.body);
+  } finally {
+    inFlightGenerations.delete(flightKey);
+  }
+}
+
+const inFlightGenerations = new Map();
+
+/**
+ * One generation attempt: reserve allowance atomically, run the
+ * provider only on a fresh reservation, settle or release by outcome.
+ * Returns { status, body } so coalesced duplicates share the result.
+ */
+async function executeGeneration({ userId, kind, body, idempotencyKey, requestHash, prompt, aspectRatio }) {
+  let quota;
+  let reservation;
+  try {
     quota = await quotaFor(userId);
-    if (prior === 0 && quota.remaining !== null && quota.remaining <= 0) {
-      log("GEN_DENIED", { userId, kind, allowance: quota.allowance, used: quota.used });
-      return sendJson(req, res, 402, {
+    reservation = await reserveGeneration(userId, idempotencyKey, requestHash, quota);
+  } catch (err) {
+    // Includes the reserve RPC being absent (migration 0108 not yet
+    // applied): fail closed, never generate unmetered.
+    log("GEN_ERROR", { userId, kind, stage: "reserve", error: String(err?.message ?? err) });
+    return {
+      status: 503,
+      body: {
+        error: "The allowance check could not be completed, so nothing was generated. Try again in a moment.",
+        code: "metering_unavailable",
+      },
+    };
+  }
+
+  const outcome = reservation?.outcome;
+  if (outcome === "completed" && reservation.result) {
+    // Duplicate of a finished generation: replay the stored result.
+    // No provider call, no second charge, even if the allowance has
+    // since been exhausted.
+    const after = await quotaFor(userId).catch(() => quota);
+    log("GEN_REPLAY", { userId, kind });
+    return { status: 200, body: { ...reservation.result, quota: after } };
+  }
+  if (outcome === "denied") {
+    log("GEN_DENIED", { userId, kind, allowance: quota.allowance, used: quota.used });
+    return {
+      status: 402,
+      body: {
         error:
           `Monthly AI allowance used (${quota.allowance} content generations). ` +
           `Your content generation allowance resets on ${quota.resetsAt.slice(0, 10)}. ` +
@@ -536,62 +691,122 @@ async function handleGenerate(req, res) {
           "Nothing was generated and nothing was counted.",
         code: "allowance_exhausted",
         quota,
-      });
-    }
-  } catch (err) {
-    log("GEN_ERROR", { userId, kind, stage: "quota", error: String(err?.message ?? err) });
-    return sendJson(req, res, 503, {
-      error: "The allowance check could not be completed, so nothing was generated. Try again in a moment.",
-      code: "metering_unavailable",
-    });
+      },
+    };
+  }
+  if (outcome === "conflict" || outcome === "legacy_completed") {
+    return {
+      status: 409,
+      body: {
+        error:
+          outcome === "conflict"
+            ? "That idempotency key was already used for a different generation request. Use a new key for a new generation."
+            : "That generation was already completed and counted. Use a new key for a new generation.",
+        code: outcome === "conflict" ? "idempotency_conflict" : "idempotency_key_used",
+      },
+    };
+  }
+  if (outcome !== "reserved") {
+    // in_progress in another process, or an unexpected shape: the
+    // caller retries with the same key and replays the result.
+    return {
+      status: 409,
+      body: {
+        error: "That generation is already in progress. Retry with the same idempotency key in a moment.",
+        code: "generation_in_progress",
+      },
+    };
   }
 
-  const prompt = composePrompt(body);
-  const aspectRatio = aspectRatioFor(body.width, body.height);
   let image;
   try {
     image = await callGeminiImage(prompt, aspectRatio);
   } catch (err) {
+    await releaseGeneration(userId, idempotencyKey);
     log("GEN_ERROR", { userId, kind, stage: "gemini", error: String(err?.message ?? err) });
-    return sendJson(req, res, 502, {
-      error: "The image model could not complete that generation. Nothing was created and nothing was counted against your allowance.",
-      code: "generation_failed",
-    });
+    return {
+      status: 502,
+      body: {
+        error: "The image model could not complete that generation. Nothing was created and nothing was counted against your allowance.",
+        code: "generation_failed",
+      },
+    };
   }
   const dims = imageDimensions(image.bytes);
   if (!dims) {
+    await releaseGeneration(userId, idempotencyKey);
     log("GEN_ERROR", { userId, kind, stage: "validate", error: "model output was not a PNG or JPEG image" });
-    return sendJson(req, res, 502, {
-      error: "The image model returned something that was not a usable image. Nothing was created and nothing was counted against your allowance.",
-      code: "generation_failed",
-    });
+    return {
+      status: 502,
+      body: {
+        error: "The image model returned something that was not a usable image. Nothing was created and nothing was counted against your allowance.",
+        code: "generation_failed",
+      },
+    };
   }
 
-  const id = randomBytes(16).toString("hex");
+  // Deterministic name bound to account, key and request, so a
+  // reclaimed reservation overwrites its own file instead of
+  // accumulating duplicates.
+  const id = createHash("sha256")
+    .update(JSON.stringify([userId, idempotencyKey, requestHash]))
+    .digest("hex")
+    .slice(0, 32);
   const fileName = `${id}.${dims.ext}`;
-  await writeFile(`${DATA_DIR}/${fileName}`, image.bytes);
-
-  // Charge exactly once, on the validated success.
   try {
-    await recordUsage(userId, idempotencyKey, quota);
+    await writeFile(`${DATA_DIR}/${fileName}`, image.bytes);
   } catch (err) {
-    // The image exists but the ledger write failed: report honestly
-    // rather than pretending the generation did not happen.
-    log("GEN_ERROR", { userId, kind, stage: "record", error: String(err?.message ?? err) });
-    return sendJson(req, res, 500, {
-      error: "The image was generated but its allowance record could not be written. The image was not saved to your library.",
-      code: "meter_write_failed",
-    });
+    await releaseGeneration(userId, idempotencyKey);
+    log("GEN_ERROR", { userId, kind, stage: "store", error: String(err?.message ?? err) });
+    return {
+      status: 500,
+      body: {
+        error: "The generated image could not be stored. Nothing was counted against your allowance.",
+        code: "generation_failed",
+      },
+    };
   }
-  const after = await quotaFor(userId).catch(() => quota);
-  log("GEN_OK", { userId, kind, file: fileName, model: GEMINI_MODEL });
-  return sendJson(req, res, 200, {
+
+  const result = {
     remoteUrl: `${PUBLIC_URL}/assets/${fileName}`,
     width: dims.width ?? body.width,
     height: dims.height ?? body.height,
     model: GEMINI_MODEL,
-    quota: after,
-  });
+  };
+  let settled;
+  try {
+    settled = await settleGeneration(userId, idempotencyKey, result);
+  } catch (err) {
+    // Do not release: the reservation expires and a same-key retry
+    // reclaims it. The charge is written atomically with the settle,
+    // so this path can never double-charge.
+    log("GEN_ERROR", { userId, kind, stage: "settle", error: String(err?.message ?? err) });
+    return {
+      status: 500,
+      body: {
+        error: "The image was generated but its allowance record could not be written. The image was not saved to your library.",
+        code: "meter_write_failed",
+      },
+    };
+  }
+  if (settled?.outcome !== "settled" && settled?.outcome !== "completed") {
+    log("GEN_ERROR", { userId, kind, stage: "settle", error: `unexpected outcome ${settled?.outcome}` });
+    return {
+      status: 500,
+      body: {
+        error: "The image was generated but its allowance record could not be written. The image was not saved to your library.",
+        code: "meter_write_failed",
+      },
+    };
+  }
+  const finalResult = settled.result ?? result;
+  log("METER_RECORD", { userId, unit: "images_generated", poolFunded: settled.pool_funded === true });
+  if (settled.pool_funded === true && settled.outcome === "settled") {
+    await drawPromoPool(userId, idempotencyKey);
+  }
+  const after = await quotaFor(userId).catch(() => quota);
+  log("GEN_OK", { userId, kind, file: fileName, model: GEMINI_MODEL });
+  return { status: 200, body: { ...finalResult, quota: after } };
 }
 
 // ---------------------------------------------------------------------------
@@ -631,14 +846,14 @@ const server = createServer(async (req, res) => {
         return sendJson(req, res, 404, { error: "not found", code: "not_found" });
       }
       try {
-        const bytes = await readFile(`${DATA_DIR}/${name}`);
+        const info = await stat(`${DATA_DIR}/${name}`);
         res.writeHead(200, {
           "content-type": name.endsWith(".png") ? "image/png" : "image/jpeg",
-          "content-length": bytes.length,
+          "content-length": info.size,
           "access-control-allow-origin": "*",
           "cache-control": "public, max-age=31536000, immutable",
         });
-        res.end(bytes);
+        createReadStream(`${DATA_DIR}/${name}`).on("error", () => res.destroy()).pipe(res);
       } catch {
         return sendJson(req, res, 404, { error: "not found", code: "not_found" });
       }

@@ -44,6 +44,9 @@ Errors are JSON `{ error, code, ... }`:
   unmetered.
 - `502 generation_failed` — model error, timeout, or output that is
   not a usable image. Failed generations are never charged.
+- `409 idempotency_conflict` / `idempotency_key_used` /
+  `generation_in_progress`: key reuse rules above; a fresh key is
+  required for a new generation after a completed one.
 
 ## Metering
 
@@ -65,9 +68,26 @@ for the `images_generated` unit:
   `promo_consume_topup` after the ledger write.
 - The charge is one `ai_usage` row (`unit = images_generated`)
   written once, on a validated success only, idempotent on the
-  caller's `idempotencyKey` (unique on user + unit + key). A repeat
-  call with the same key continues the already-metered generation
-  and does not charge again.
+  caller's `idempotencyKey` (unique on user + unit + key).
+- Admission is atomic (Studio #620, migration
+  `0108_ai_generation_reservations.sql`): before any provider call,
+  `reserve_ai_generation` serializes per account, counts usage plus
+  active reservations against the allowance, and binds the key to a
+  hash of the request. A repeat call with the same key and request
+  returns the stored result with no provider call and no second
+  charge, even after the allowance is exhausted; the same key with
+  a different request is `409 idempotency_conflict`; a duplicate
+  still in flight elsewhere is `409 generation_in_progress` (retry
+  with the same key). Concurrent duplicates in this process
+  coalesce onto one provider call. `settle_ai_generation` writes
+  the charge and stored result in one transaction;
+  `release_ai_generation` frees the reservation after a failed
+  generation so the key may retry uncharged. Reservations expire
+  after 10 minutes if the process dies mid-generation.
+- Deploy order matters: apply migration 0108 BEFORE deploying this
+  service build. Without the reservation RPC the service fails
+  closed with `503 metering_unavailable` and generates nothing,
+  rather than running unmetered.
 
 ## Configuration (host env only)
 

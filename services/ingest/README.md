@@ -49,8 +49,12 @@ Metadata includes sourceR2Key (label only), contentHash and kind.
   the job is done.
 - `GET /health`
 
-Caps: one job at a time, 10 minute job timeout, 2 GB source cap,
-finished job files swept after 24 hours.
+Caps: one job at a time, 10 minute job timeout, 2 GB source cap
+streamed to a private file under total (15 minute) and idle
+(60 second) upload deadlines, 2 active jobs or uploads per account
+and 16 per process, 4 hour source duration cap, waveform peaks
+aggregated incrementally from the bounded decode, finished job
+files swept after 24 hours.
 
 ## Deploy (VPS, Ubuntu 24.04, alongside finch-render)
 

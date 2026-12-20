@@ -14,7 +14,14 @@ import {
   sampleProperty,
   type LottieAnimationData,
 } from "../lottie/lottieCore";
-import { extractDotLottie, parseZipEntries } from "../lottie/dotLottie";
+import {
+  extractDotLottie,
+  loadLottieFromBytes,
+  MAX_LOTTIE_INPUT_BYTES,
+  MAX_LOTTIE_MEMBER_BYTES,
+  MAX_LOTTIE_MEMBERS,
+  parseZipEntries,
+} from "../lottie/dotLottie";
 import {
   LOTTIE_PACK,
   LOTTIE_PACK_BLOCKED,
@@ -341,5 +348,118 @@ describe("browse result mapping (#100)", () => {
     expect(mapGenerativeIconsResponse(null)).toEqual([]);
     expect(mapGenerativeIconsResponse({ results: "nope" })).toEqual([]);
     expect(mapGenerativeIconsResponse(42)).toEqual([]);
+  });
+});
+
+describe("dotLottie resource limits (#620)", () => {
+  // Compact zip builder with control over method and the declared
+  // expanded size, so limit tests do not allocate archive-sized data.
+  function zipOf(
+    files: { name: string; data: Uint8Array; method?: number; declared?: number }[],
+  ): Uint8Array {
+    const enc = new TextEncoder();
+    const chunks: Uint8Array[] = [];
+    const central: Uint8Array[] = [];
+    let offset = 0;
+    const u16 = (v: number) => new Uint8Array([v & 255, (v >> 8) & 255]);
+    const u32 = (v: number) =>
+      new Uint8Array([v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >> 24) & 255]);
+    const join = (parts: Uint8Array[]) => {
+      const out = new Uint8Array(parts.reduce((n, c) => n + c.length, 0));
+      let at = 0;
+      for (const part of parts) {
+        out.set(part, at);
+        at += part.length;
+      }
+      return out;
+    };
+    for (const file of files) {
+      const name = enc.encode(file.name);
+      const method = file.method ?? 0;
+      const declared = file.declared ?? file.data.length;
+      const local = join([
+        u32(0x04034b50), u16(20), u16(0), u16(method), u16(0), u16(0),
+        u32(0), u32(file.data.length), u32(declared), u16(name.length), u16(0),
+        name, file.data,
+      ]);
+      central.push(join([
+        u32(0x02014b50), u16(20), u16(20), u16(0), u16(method), u16(0), u16(0),
+        u32(0), u32(file.data.length), u32(declared), u16(name.length), u16(0),
+        u16(0), u16(0), u16(0), u32(0), u32(offset), name,
+      ]));
+      chunks.push(local);
+      offset += local.length;
+    }
+    const cd = join(central);
+    const eocd = join([
+      u32(0x06054b50), u16(0), u16(0), u16(files.length), u16(files.length),
+      u32(cd.length), u32(offset), u16(0),
+    ]);
+    return join([...chunks, cd, eocd]);
+  }
+
+  const enc = new TextEncoder();
+  const manifest = {
+    name: "manifest.json",
+    data: enc.encode(JSON.stringify({ initial: { animation: "demo" }, animations: [{ id: "demo" }] })),
+  };
+  const animation = {
+    name: "a/demo.json",
+    data: enc.encode(JSON.stringify({ fr: 60, ip: 0, op: 144, w: 32, h: 32, layers: [] })),
+  };
+
+  it("rejects input over the file size cap before parsing", async () => {
+    const bytes = new Uint8Array(MAX_LOTTIE_INPUT_BYTES + 1);
+    bytes.set([0x50, 0x4b, 0x03, 0x04]);
+    await expect(loadLottieFromBytes(bytes)).rejects.toThrow(/too large/);
+  });
+
+  it("rejects archives with too many members", () => {
+    const files = Array.from({ length: MAX_LOTTIE_MEMBERS + 1 }, (_, i) => ({
+      name: `t/theme-${i}.json`,
+      data: enc.encode("{}"),
+    }));
+    expect(() => parseZipEntries(zipOf(files))).toThrow(/too large/);
+  });
+
+  it("rejects a member whose declared expanded size exceeds the cap", async () => {
+    const bytes = zipOf([
+      manifest,
+      { ...animation, method: 8, declared: MAX_LOTTIE_MEMBER_BYTES + 1 },
+    ]);
+    await expect(
+      extractDotLottie(bytes, async () => animation.data),
+    ).rejects.toThrow(/too large/);
+  });
+
+  it("rejects inflated output over the cap even when the header lies", async () => {
+    const bytes = zipOf([manifest, { ...animation, method: 8, declared: 10 }]);
+    await expect(
+      extractDotLottie(bytes, async (_data, maxBytes) => new Uint8Array(maxBytes + 1)),
+    ).rejects.toThrow(/too large/);
+  });
+
+  it("enforces the cumulative expanded budget across themes", async () => {
+    // Animation at the per-member cap leaves 16 MiB of the 32 MiB
+    // cumulative budget; seventeen 1 MiB themes must trip it.
+    const bigAnimation = new Uint8Array(MAX_LOTTIE_MEMBER_BYTES);
+    const animJson = enc.encode(JSON.stringify({ fr: 60, ip: 0, op: 144, w: 32, h: 32, layers: [] }));
+    bigAnimation.set(animJson);
+    // Pad with trailing spaces: still valid JSON whitespace.
+    bigAnimation.fill(0x20, animJson.length);
+    const theme = new Uint8Array(1024 * 1024);
+    const themeJson = enc.encode(JSON.stringify({ rules: [] }));
+    theme.set(themeJson);
+    theme.fill(0x20, themeJson.length);
+    const files = [
+      manifest,
+      { name: "a/demo.json", data: bigAnimation },
+      ...Array.from({ length: 17 }, (_, i) => ({ name: `t/theme-${i}.json`, data: theme })),
+    ];
+    await expect(
+      extractDotLottie(zipOf(files), async () => {
+        throw new Error("stored entries must not need inflate");
+      }),
+    ).rejects.toThrow(/too large/);
   });
 });

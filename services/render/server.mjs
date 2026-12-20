@@ -1,8 +1,9 @@
-import { account, full, owns } from "../jobAccess.mjs";
+import { account, full, owns, receive } from "../jobAccess.mjs";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdir, writeFile, readFile, stat, rm } from "node:fs/promises";
-import { randomUUID, randomBytes } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { mkdir, rename, stat, rm } from "node:fs/promises";
+import { randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
 import puppeteer from "puppeteer-core";
 import { runMatteJob, validateMatteRequest } from "./matting.mjs";
 
@@ -13,6 +14,27 @@ const JOB_DIR = process.env.JOB_DIR ?? "/var/lib/finch-render/jobs";
 const PUBLIC_URL = (process.env.PUBLIC_URL ?? `http://127.0.0.1:${PORT}`).replace(/\/$/, "");
 const MAX_TOTAL_MS = 600_000;
 const RENDER_TIMEOUT_MS = 12 * 60_000;
+// Studio #620: the result upload is a single-use worker credential,
+// separate from the owner-authenticated download. Its byte cap is
+// derived from the job length: the render page encodes at 8 Mbps
+// video + 128 kbps audio, so 2 MiB per second of project (about
+// 16 Mbps) plus slack is a strict bound with headroom, never the
+// flat 1 GiB buffer the old handler accepted for any job.
+const RESULT_BYTES_PER_SECOND = 2 * 1024 * 1024;
+const RESULT_SLACK_BYTES = 16 * 1024 * 1024;
+const RESULT_UPLOAD_TIMEOUT_MS = 5 * 60_000;
+
+function resultByteCap(job) {
+  const seconds = Math.ceil((job.totalMs ?? MAX_TOTAL_MS) / 1000);
+  return seconds * RESULT_BYTES_PER_SECOND + RESULT_SLACK_BYTES;
+}
+
+function tokenMatches(given, expected) {
+  if (typeof given !== "string" || !expected) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 const ALLOWED_ORIGINS = new Set([
   "https://studio.finchlearn.com",
   // The Studio dev build (issue #573): without this origin the
@@ -51,21 +73,37 @@ function sendJson(req, res, status, body) {
   res.end(text);
 }
 
-function readBody(req, limitBytes) {
+function readBody(req, limitBytes, timeoutMs = 60_000) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    const timer = setTimeout(() => {
+      const error = new Error("body timed out");
+      error.status = 408;
+      reject(error);
+      req.destroy();
+    }, timeoutMs);
+    timer.unref?.();
     req.on("data", (chunk) => {
       size += chunk.length;
       if (size > limitBytes) {
-        reject(new Error("body too large"));
+        clearTimeout(timer);
+        const error = new Error("body too large");
+        error.status = 413;
+        reject(error);
         req.destroy();
         return;
       }
       chunks.push(chunk);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
+    req.on("end", () => {
+      clearTimeout(timer);
+      resolve(Buffer.concat(chunks));
+    });
+    req.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
   });
 }
 
@@ -124,16 +162,23 @@ async function processJob(job) {
     }, JSON.stringify(job.project));
     await page.goto(`${STUDIO_URL}/?render=1`, { waitUntil: "domcontentloaded", timeout: 60_000 });
     await page.waitForFunction("window.__studioRenderReady === true", { timeout: 60_000 });
-    const result = await page.evaluate(
-      (req) => window.__runStudioRender(req),
-      {
-        callbackUrl: `${PUBLIC_URL}/jobs/${job.id}/result`,
-        token: job.token,
-        width: job.width,
-        height: job.height,
-        captions: job.captions,
-      },
-    );
+    // Bounded so the single-use upload credential cannot stay live
+    // indefinitely behind a hung render page (Studio #620).
+    const result = await Promise.race([
+      page.evaluate(
+        (req) => window.__runStudioRender(req),
+        {
+          callbackUrl: `${PUBLIC_URL}/jobs/${job.id}/result`,
+        token: job.uploadToken,
+          width: job.width,
+          height: job.height,
+          captions: job.captions,
+        },
+      ),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("the render page timed out")), RENDER_TIMEOUT_MS).unref?.(),
+      ),
+    ]);
     if (!result?.ok) throw new Error(result?.error ?? "the render page reported failure");
     job.state = "processing";
     const rawPath = `${dir}/raw.${job.rawExt ?? "mp4"}`;
@@ -166,6 +211,8 @@ async function processJob(job) {
     job.error = err instanceof Error ? err.message : String(err);
     console.error(`job ${job.id} failed:`, job.error);
   } finally {
+    // The upload credential dies with the render attempt either way.
+    job.uploadToken = null;
     if (browser) await browser.close().catch(() => {});
   }
 }
@@ -231,7 +278,6 @@ const server = createServer(async (req, res) => {
       const job = {
         owner,
         id: randomUUID(),
-        token: randomBytes(18).toString("hex"),
         kind: "matte",
         sourceAssetId: body.sourceAssetId,
         sourceContentHash: body.sourceContentHash,
@@ -272,8 +318,10 @@ const server = createServer(async (req, res) => {
       if (full(jobs, owner)) return sendJson(req, res, 429, { error: "job limit reached" });
       const job = {
         owner,
+        totalMs,
+        resultState: null,
         id: randomUUID(),
-        token: randomBytes(18).toString("hex"),
+        uploadToken: randomBytes(32).toString("hex"),
         project,
         width,
         height,
@@ -293,16 +341,39 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && resultMatch) {
       const job = jobs.get(resultMatch[1]);
       if (!job) return sendJson(req, res, 404, { error: "no such job" });
-      if (job.state !== "rendering" || req.headers["x-render-token"] !== job.token) {
+      // Single-use worker credential (Studio #620): only the render
+      // page holds uploadToken, downloads use owner auth instead, and
+      // the claim below is taken synchronously before any await so a
+      // second upload can never race or repeat the first. A failed
+      // transfer releases the claim for one legitimate retry; a
+      // successful one revokes the credential permanently.
+      if (!tokenMatches(req.headers["x-render-token"], job.uploadToken)) {
         return sendJson(req, res, 401, { error: "job token required" });
       }
-      const data = await readBody(req, 1024 * 1024 * 1024);
-      if (data.length === 0) return sendJson(req, res, 400, { error: "empty render" });
-      job.rawExt = req.headers["x-render-format"] === "webm" ? "webm" : "mp4";
-      const dir = `${JOB_DIR}/${job.id}`;
-      await mkdir(dir, { recursive: true });
-      await writeFile(`${dir}/raw.${job.rawExt}`, data);
-      return sendJson(req, res, 200, { ok: true, bytes: data.length });
+      if (job.state !== "rendering" || job.resultState) {
+        return sendJson(req, res, 409, { error: "result already accepted or job not rendering" });
+      }
+      job.resultState = "uploading";
+      try {
+        const dir = `${JOB_DIR}/${job.id}`;
+        await mkdir(dir, { recursive: true });
+        const upload = await receive(req, dir, resultByteCap(job), {
+          timeoutMs: RESULT_UPLOAD_TIMEOUT_MS,
+        });
+        if (upload.size === 0) {
+          await rm(upload.path, { force: true }).catch(() => {});
+          job.resultState = null;
+          return sendJson(req, res, 400, { error: "empty render" });
+        }
+        job.rawExt = req.headers["x-render-format"] === "webm" ? "webm" : "mp4";
+        await rename(upload.path, `${dir}/raw.${job.rawExt}`);
+        job.resultState = "accepted";
+        job.uploadToken = null;
+        return sendJson(req, res, 200, { ok: true, bytes: upload.size });
+      } catch (err) {
+        if (job.resultState === "uploading") job.resultState = null;
+        throw err;
+      }
     }
 
     const jobMatch = url.pathname.match(/^\/jobs\/([\w-]+)$/);
@@ -325,14 +396,14 @@ const server = createServer(async (req, res) => {
       const job = jobs.get(fileMatch[1]);
       if (!owns(job, owner)) return sendJson(req, res, 404, { error: "no such job" });
       if (job.state !== "done") return sendJson(req, res, 409, { error: `job is ${job.state}` });
-      const data = await readFile(`${JOB_DIR}/${job.id}/final.mp4`);
+      const info = await stat(`${JOB_DIR}/${job.id}/final.mp4`);
       res.writeHead(200, {
         "content-type": "video/mp4",
-        "content-length": data.length,
+        "content-length": info.size,
         "content-disposition": 'attachment; filename="studio-video.mp4"',
         ...corsHeaders(req),
       });
-      res.end(data);
+      createReadStream(`${JOB_DIR}/${job.id}/final.mp4`).on("error", () => res.destroy()).pipe(res);
       return;
     }
 
@@ -341,7 +412,8 @@ const server = createServer(async (req, res) => {
     }
     return sendJson(req, res, 404, { error: "not found" });
   } catch (err) {
-    return sendJson(req, res, 500, { error: err instanceof Error ? err.message : "internal error" });
+    const status = Number.isInteger(err?.status) ? err.status : 500;
+    return sendJson(req, res, status, { error: err instanceof Error ? err.message : "internal error" });
   }
 });
 

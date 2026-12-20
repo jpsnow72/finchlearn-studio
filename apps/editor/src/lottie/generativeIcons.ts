@@ -14,7 +14,12 @@
  * Failures propagate as errors: the Browse tab shows the failure and
  * never substitutes local or invented results.
  */
-import { loadLottieFromBytes, type InflateFn } from "./dotLottie";
+import {
+  loadLottieFromBytes,
+  MAX_LOTTIE_INPUT_BYTES,
+  readBoundedLottieBytes,
+  type InflateFn,
+} from "./dotLottie";
 import { browserInflate } from "./dotLottie";
 import type { LottieAnimationData } from "./lottieCore";
 
@@ -35,6 +40,8 @@ type FetchFn = (url: string) => Promise<{
   status: number;
   json: () => Promise<unknown>;
   arrayBuffer: () => Promise<ArrayBuffer>;
+  headers?: { get(name: string): string | null };
+  body?: ReadableStream<Uint8Array> | null;
 }>;
 
 const defaultFetch: FetchFn = (url) => fetch(url);
@@ -116,5 +123,15 @@ export async function fetchGenerativeIconAnimation(
   if (!res.ok) {
     throw new Error(`Could not fetch "${result.label}" from Generative Icons (${res.status}).`);
   }
-  return loadLottieFromBytes(new Uint8Array(await res.arrayBuffer()), inflate);
+  // Bounded read: a hostile or broken asset host cannot buffer an
+  // unbounded body in the tab before the parser cap applies (#620).
+  const bytes = await readBoundedLottieBytes(
+    {
+      headers: res.headers ?? { get: () => null },
+      body: res.body ?? null,
+      arrayBuffer: res.arrayBuffer,
+    },
+    MAX_LOTTIE_INPUT_BYTES,
+  );
+  return loadLottieFromBytes(bytes, inflate);
 }

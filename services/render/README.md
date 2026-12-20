@@ -9,13 +9,25 @@ FFmpeg finishes it (loudnorm to -16 LUFS when audio exists, faststart).
 All job routes require the owner's Supabase bearer access token except the internal callback.
 - POST /jobs accepts project, width, height and captions and returns jobId.
 - POST /matting/jobs accepts matte parameters and returns jobId.
-- POST /jobs/:id/result requires the render page's private x-render-token callback grant.
+- POST /jobs/:id/result requires the render page's private
+  x-render-token callback grant. That credential is single-use and
+  worker-only: it is issued to the headless render page, never to
+  the downloading client (downloads use owner auth), it is claimed
+  synchronously on first upload, revoked on acceptance, and the
+  body streams to disk under a byte cap derived from the project
+  length (2 MiB per second plus 16 MiB slack) with a 5 minute
+  deadline. A failed transfer releases the claim for one retry.
 - GET /jobs/:id returns state and metadata.
 - GET /jobs/:id/file returns the finished MP4.
 - `GET /health`
 
-Caps: project ≤ 10 min, ≤ 1920×1080, one job at a time, job files
-swept after 2 hours. Premium (Google) voices need a signed-in session
+Caps: project ≤ 10 min, ≤ 1920×1080, one job at a time, result
+upload capped by project length as above, downloads streamed, job
+files swept after 2 hours. Deploy note (Studio #620): the render
+service and the editor build carrying the render page must deploy
+together; the callback contract (x-render-token header, single
+upload) is unchanged for the page, but older service builds accept
+repeat buffered uploads. Premium (Google) voices need a signed-in session
 the render browser does not have, so jobs narrate with basic voices;
 a premium-voiced project fails the job with that error, never a
 silent voice swap.

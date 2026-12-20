@@ -1,13 +1,24 @@
-import { account, full, owns, inputOptions, receive, uploadMetadata, ingestId } from "../jobAccess.mjs";
+import {
+  account, full, owns, inputOptions, receive, uploadMetadata, ingestId,
+  createPeakAggregator, MAX_ACTIVE_PER_ACCOUNT, MAX_ACTIVE_PER_PROCESS,
+} from "../jobAccess.mjs";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdir, writeFile, readFile, stat, rm } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { mkdir, writeFile, stat, rm } from "node:fs/promises";
 
 const PORT = Number(process.env.PORT ?? 8799);
 const JOB_DIR = process.env.JOB_DIR ?? "/var/lib/finch-ingest/jobs";
 const MAX_ATTEMPTS = 3;
 const JOB_TIMEOUT_MS = 10 * 60_000;
 const MAX_SOURCE_BYTES = 2 * 1024 * 1024 * 1024;
+// Studio #620 bounds: uploads stream to disk under byte, total-time and
+// idle-time limits; decode duration and child output are capped; the
+// waveform aggregates incrementally instead of buffering the decode.
+const UPLOAD_TIMEOUT_MS = 15 * 60_000;
+const MAX_DURATION_MS = 4 * 3600_000;
+const WAVEFORM_SAMPLE_RATE = 8000;
+const MAX_PROBE_BYTES = 16 * 1024 * 1024;
 const ALLOWED_ORIGINS = new Set([
   "https://studio.finchlearn.com",
   "https://finchlearn-studio.pages.dev",
@@ -19,6 +30,11 @@ const ALLOWED_ORIGINS = new Set([
 const jobs = new Map();
 const queue = [];
 let running = false;
+// In-flight uploads count against the #617 bounds (2 per account, 16
+// per process) before any job exists, so concurrent senders cannot
+// park unbounded partial files on disk ahead of the queue check.
+const uploadsByOwner = new Map();
+let uploadsTotal = 0;
 
 // ---------------------------------------------------------------------------
 // Contract mirrors. The canonical contract lives in
@@ -54,34 +70,6 @@ function peaksBucketCount(durationMs) {
   return Math.max(20, Math.min(2000, Math.round(durationMs / 100)));
 }
 
-/** Mirrors computePeaks in packages/media/src/media.ts exactly:
- * one normalized { min, max } pair per bucket over the samples. */
-function computePeaks(samples, buckets) {
-  const out = [];
-  if (buckets <= 0 || samples.length === 0) return out;
-  const per = samples.length / buckets;
-  let peak = 0;
-  const mins = [];
-  const maxs = [];
-  for (let b = 0; b < buckets; b++) {
-    const start = Math.floor(b * per);
-    const end = Math.max(start + 1, Math.floor((b + 1) * per));
-    let min = Infinity;
-    let max = -Infinity;
-    for (let i = start; i < end && i < samples.length; i++) {
-      const v = samples[i];
-      if (v < min) min = v;
-      if (v > max) max = v;
-    }
-    mins.push(min === Infinity ? 0 : min);
-    maxs.push(max === -Infinity ? 0 : max);
-    peak = Math.max(peak, Math.abs(maxs[b]), Math.abs(mins[b]));
-  }
-  const norm = peak > 0 ? 1 / peak : 1;
-  for (let b = 0; b < buckets; b++) out.push({ min: mins[b] * norm, max: maxs[b] * norm });
-  return out;
-}
-
 // ---------------------------------------------------------------------------
 // HTTP helpers (finch-render pattern)
 // ---------------------------------------------------------------------------
@@ -107,27 +95,43 @@ function sendJson(req, res, status, body) {
   res.end(text);
 }
 
-function run(cmd, args, timeoutMs, { binary = false } = {}) {
+function run(cmd, args, timeoutMs, { maxOutputBytes = MAX_PROBE_BYTES, onStdout = null } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stderr = "";
     const chunks = [];
+    let outputBytes = 0;
+    let settled = false;
+    let timer;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.kill("SIGKILL");
+      reject(err);
+    };
     child.stdout.on("data", (d) => {
-      if (binary) chunks.push(d);
-      else chunks.push(d);
+      outputBytes += d.length;
+      if (outputBytes > maxOutputBytes) {
+        fail(new Error(`${cmd} output exceeds the size limit`));
+        return;
+      }
+      if (onStdout) {
+        try {
+          onStdout(d);
+        } catch (err) {
+          fail(err);
+        }
+      } else chunks.push(d);
     });
     child.stderr.on("data", (d) => {
       stderr = (stderr + d.toString()).slice(-4000);
     });
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error(`${cmd} timed out`));
-    }, timeoutMs);
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
+    timer = setTimeout(() => fail(new Error(`${cmd} timed out`)), timeoutMs);
+    child.on("error", fail);
     child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       if (code === 0) resolve(Buffer.concat(chunks));
       else reject(new Error(`${cmd} exited ${code}: ${stderr.slice(-500)}`));
@@ -162,6 +166,9 @@ async function processJob(job) {
       height: videoStream?.height ?? input.height,
       durationMs: probe?.format?.duration ? Math.round(Number(probe.format.duration) * 1000) : input.durationMs,
     };
+    if (probed.durationMs && probed.durationMs > MAX_DURATION_MS) {
+      throw new Error(`source duration exceeds the ${MAX_DURATION_MS / 3600_000} hour ingest limit`);
+    }
     const plan = planIngest({ ...input, width: probed.width, durationMs: probed.durationMs });
     const outputs = { probed };
 
@@ -210,17 +217,34 @@ async function processJob(job) {
       };
     }
 
-    // 2. Waveform peaks: decode mono PCM, bucket with the canonical math.
+    // 2. Waveform peaks: decode mono PCM and aggregate buckets as the
+    // samples stream past (O(buckets) memory, Studio #620). The decode
+    // is bounded three ways: ffmpeg -t, the sample cap in the
+    // aggregator, and the byte cap on child output.
     if (plan.waveform && hasAudio) {
-      const pcm = await run(
-        "ffmpeg",
-        ["-v", "error", ...inputOptions, "-i", sourcePath, "-vn", "-ac", "1", "-ar", "8000", "-f", "f32le", "pipe:1"],
-        JOB_TIMEOUT_MS,
-        { binary: true },
-      );
-      const samples = new Float32Array(pcm.buffer, pcm.byteOffset, Math.floor(pcm.byteLength / 4));
       const buckets = peaksBucketCount(probed.durationMs);
-      const peaks = computePeaks(samples, buckets);
+      const maxSamples = (MAX_DURATION_MS / 1000) * WAVEFORM_SAMPLE_RATE;
+      const decodeArgs = ["-v", "error", ...inputOptions, "-i", sourcePath, "-vn", "-ac", "1", "-ar", String(WAVEFORM_SAMPLE_RATE), "-t", String(MAX_DURATION_MS / 1000), "-f", "f32le", "pipe:1"];
+      let expectedSamples = probed.durationMs
+        ? Math.round((probed.durationMs / 1000) * WAVEFORM_SAMPLE_RATE)
+        : 0;
+      if (!expectedSamples) {
+        // No probed duration: one bounded counting pass so bucket
+        // assignment still spans the whole decode, never a guess.
+        let counted = 0;
+        await run("ffmpeg", decodeArgs, JOB_TIMEOUT_MS, {
+          maxOutputBytes: maxSamples * 4,
+          onStdout: (chunk) => { counted += chunk.length; },
+        });
+        expectedSamples = Math.floor(counted / 4);
+        if (!expectedSamples) throw new Error("the source decoded to no audio samples");
+      }
+      const aggregator = createPeakAggregator(buckets, expectedSamples, maxSamples);
+      await run("ffmpeg", decodeArgs, JOB_TIMEOUT_MS, {
+        maxOutputBytes: maxSamples * 4,
+        onStdout: (chunk) => aggregator.pushBytes(chunk),
+      });
+      const peaks = aggregator.finish();
       const peaksOutput = {
         version: 1,
         buckets: peaks.length,
@@ -302,7 +326,20 @@ const server = createServer(async (req, res) => {
         return sendJson(req, res, 400, { error: "kind must be video, audio, or image" });
       }
 
-      upload = await receive(req, JOB_DIR, MAX_SOURCE_BYTES);
+      if (
+        uploadsTotal >= MAX_ACTIVE_PER_PROCESS ||
+        (uploadsByOwner.get(owner) ?? 0) >= MAX_ACTIVE_PER_ACCOUNT
+      ) {
+        return sendJson(req, res, 429, { error: "job limit reached" });
+      }
+      uploadsTotal++;
+      uploadsByOwner.set(owner, (uploadsByOwner.get(owner) ?? 0) + 1);
+      try {
+        upload = await receive(req, JOB_DIR, MAX_SOURCE_BYTES, { timeoutMs: UPLOAD_TIMEOUT_MS });
+      } finally {
+        uploadsTotal--;
+        uploadsByOwner.set(owner, uploadsByOwner.get(owner) - 1);
+      }
       if (!upload.hash || upload.hash !== contentHash) {
         return sendJson(req, res, 400, { error: "source SHA-256 mismatch" });
       }
@@ -364,18 +401,18 @@ const server = createServer(async (req, res) => {
       const name = fileMatch[2];
       if (!ARTEFACT_FILES.has(name)) return sendJson(req, res, 404, { error: "no such artefact" });
       if (job.status !== "done") return sendJson(req, res, 409, { error: `job is ${job.status}` });
+      let info;
       try {
-        await stat(`${JOB_DIR}/${job.id}/${name}`);
+        info = await stat(`${JOB_DIR}/${job.id}/${name}`);
       } catch {
         return sendJson(req, res, 404, { error: "this job did not produce that artefact" });
       }
-      const data = await readFile(`${JOB_DIR}/${job.id}/${name}`);
       res.writeHead(200, {
         "content-type": ARTEFACT_TYPES[name],
-        "content-length": data.length,
+        "content-length": info.size,
         ...corsHeaders(req),
       });
-      res.end(data);
+      createReadStream(`${JOB_DIR}/${job.id}/${name}`).on("error", () => res.destroy()).pipe(res);
       return;
     }
 
@@ -397,7 +434,8 @@ const server = createServer(async (req, res) => {
     }
     return sendJson(req, res, 404, { error: "not found" });
   } catch (err) {
-    return sendJson(req, res, 500, { error: err instanceof Error ? err.message : "internal error" });
+    const status = Number.isInteger(err?.status) ? err.status : 500;
+    return sendJson(req, res, status, { error: err instanceof Error ? err.message : "internal error" });
   } finally {
     if (upload) await rm(upload.path, { force: true }).catch(() => {});
   }

@@ -20,7 +20,7 @@ import {
   type LottiePackEntry,
 } from "../lottie/lottiePack";
 import { renderLottieSvg } from "../lottie/lottieCore";
-import { loadLottieFromBytes } from "../lottie/dotLottie";
+import { loadLottieFromBytes, MAX_LOTTIE_INPUT_BYTES } from "../lottie/dotLottie";
 import { makeImportedLottieObject } from "../lottie/lottieObject";
 import {
   fetchGenerativeIconAnimation,
@@ -231,6 +231,12 @@ export function MediaPanel() {
 
   const onLottieUpload = async (file: File) => {
     try {
+      // Size gate before reading the file into the tab (Studio #620).
+      if (file.size > MAX_LOTTIE_INPUT_BYTES) {
+        throw new Error(
+          `That Lottie file is too large: the file exceeds the ${Math.round(MAX_LOTTIE_INPUT_BYTES / (1024 * 1024))} MB import limit.`,
+        );
+      }
       const bytes = new Uint8Array(await file.arrayBuffer());
       const anim = await loadLottieFromBytes(bytes);
       addObject(makeImportedLottieObject(anim, file.name, "import"));
