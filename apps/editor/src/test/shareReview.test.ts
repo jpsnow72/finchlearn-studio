@@ -52,6 +52,21 @@ describe("shareReview (#35)", () => {
     expect(getProjectReview(p2).share?.token).toBe(rev1.share?.token);
   });
 
+  it("rotates the token when a disabled link is re-enabled so former holders stay locked out (#621)", () => {
+    const p0 = makeProject("Demo");
+    const p1 = enableShareLink(p0);
+    const firstToken = getProjectReview(p1).share!.token;
+
+    const p2 = disableShareLink(p1);
+    expect(getProjectReview(p2).share?.token).toBe(firstToken);
+
+    const p3 = enableShareLink(p2);
+    const secondToken = getProjectReview(p3).share!.token;
+    expect(secondToken).toBeTruthy();
+    expect(secondToken).not.toBe(firstToken);
+    expect(getProjectReview(p3).share?.enabled).toBe(true);
+  });
+
   it("adds, sorts, resolves, and deletes timestamped comments", () => {
     let p = makeProject("Demo");
     p = addReviewComment(p, { timeMs: 5200, body: "Second note" });
@@ -209,6 +224,19 @@ describe("shareReviewBackend (#35)", () => {
     await expect(
       postTokenReviewComment("tok-live", { authorName: "Pat", body: "After revoke" }, client),
     ).rejects.toThrow("invalid_or_revoked_share_token");
+  });
+
+  it("keeps a revoked token revoked after a fresh re-enable (#621)", async () => {
+    const { client } = createMockBackendClient();
+    await syncShareLinkRegistry("proj-1", "tok-old", true, client);
+    await syncShareLinkRegistry("proj-1", "tok-old", false, client);
+
+    // Re-enable mints a fresh token (see enableShareLink); the old URL dies.
+    await syncShareLinkRegistry("proj-1", "tok-new", true, client);
+    await expect(listTokenReviewComments("tok-old", client)).rejects.toThrow(
+      "invalid_or_revoked_share_token",
+    );
+    await expect(listTokenReviewComments("tok-new", client)).resolves.toEqual([]);
   });
 
   it("enforces the 2000-character comment body cap", async () => {

@@ -42,6 +42,14 @@ export function scormPackageFileName(projectName: string, version: ScormVersion)
 function playerPage(input: StandaloneVideoInput, version: ScormVersion): string {
   const title = xmlEscape(input.name);
   const api12 = version === "1.2";
+  const apiName = api12 ? '"API"' : '"API_1484_11"';
+  const initCall = api12
+    ? 'api.LMSInitialize("") === "true"'
+    : 'api.Initialize("") === "true"';
+  const setCompletionCall = api12
+    ? 'api.LMSSetValue("cmi.core.lesson_status", "completed") === "true" && api.LMSCommit("") === "true"'
+    : 'api.SetValue("cmi.completion_status", "completed") === "true" && api.SetValue("cmi.success_status", "passed") === "true" && api.Commit("") === "true"';
+  const finishCall = api12 ? 'api.LMSFinish("")' : 'api.Terminate("")';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -52,15 +60,24 @@ function playerPage(input: StandaloneVideoInput, version: ScormVersion): string 
   html, body { margin: 0; padding: 0; background: #111; height: 100%; }
   body { display: flex; align-items: center; justify-content: center; }
   video { width: 100%; height: 100%; max-height: 100vh; background: #000; }
+  #completion-status { position: fixed; left: 16px; right: 16px; bottom: 16px; background: #7f1d1d; color: #fff; padding: 12px 16px; border-radius: 8px; font: 14px/1.4 system-ui, sans-serif; }
+  #completion-status[hidden] { display: none; }
 </style>
 </head>
 <body>
 <video id="lesson" controls playsinline preload="auto" poster="${scormPosterPath(input)}" src="${SCORM_VIDEO_PATH}"></video>
+<div id="completion-status" role="alert" hidden></div>
 <script>
 "use strict";
 // Completion rule: report completion when the video ends, or once
 // playback passes 95 percent (fallback for unreliable ended events).
+// The reported flag is set only after the LMS acknowledges every write;
+// failed writes are retried (bounded) and surfaced, never swallowed.
 var reported = false;
+var completionAttempts = 0;
+var maxCompletionAttempts = 5;
+var completionRetryDelayMs = 2000;
+var completionRetryScheduled = false;
 function findApi(win, name) {
   var depth = 0;
   while (win && depth < 500) {
@@ -76,19 +93,46 @@ function findAnyApi(name) {
   if (!api && window.opener && typeof window.opener !== "undefined") api = findApi(window.opener, name);
   return api;
 }
-var api = findAnyApi(${api12 ? '"API"' : '"API_1484_11"'});
+var api = findAnyApi(${apiName});
 var initialized = false;
 if (api) {
-  try { initialized = ${api12 ? 'api.LMSInitialize("") === "true"' : 'api.Initialize("") === "true"'}; } catch (e) { initialized = false; }
+  try { initialized = ${initCall}; } catch (e) { initialized = false; }
+}
+function setCompletionValues() {
+  // True only when every LMS write acknowledges success.
+  return ${setCompletionCall};
+}
+function showCompletionStatus(message) {
+  var el = document.getElementById("completion-status");
+  if (!el) return;
+  el.textContent = message;
+  el.hidden = message === "";
+}
+function attemptCompletion() {
+  if (reported || !api || !initialized) return true;
+  if (completionAttempts >= maxCompletionAttempts) return false;
+  completionRetryScheduled = false;
+  completionAttempts++;
+  var ok = false;
+  try { ok = setCompletionValues(); } catch (e) { ok = false; }
+  if (ok) {
+    reported = true;
+    showCompletionStatus("");
+    return true;
+  }
+  if (completionAttempts < maxCompletionAttempts) {
+    completionRetryScheduled = true;
+    showCompletionStatus("Reporting completion to the LMS...");
+    setTimeout(attemptCompletion, completionRetryDelayMs);
+  } else {
+    showCompletionStatus("Completion could not be reported to the LMS.");
+  }
+  return false;
 }
 function reportComplete() {
   if (reported || !api || !initialized) return;
-  reported = true;
-  try {
-${api12
-  ? '    api.LMSSetValue("cmi.core.lesson_status", "completed");\n    api.LMSCommit("");'
-  : '    api.SetValue("cmi.completion_status", "completed");\n    api.SetValue("cmi.success_status", "passed");\n    api.Commit("");'}
-  } catch (e) { /* The video keeps playing even if the LMS write fails. */ }
+  if (completionRetryScheduled) return;
+  attemptCompletion();
 }
 var video = document.getElementById("lesson");
 video.addEventListener("ended", reportComplete);
@@ -97,7 +141,7 @@ video.addEventListener("timeupdate", function () {
 });
 window.addEventListener("beforeunload", function () {
   if (!api || !initialized) return;
-  try { ${api12 ? 'api.LMSFinish("");' : 'api.Terminate("");'} } catch (e) {}
+  try { ${finishCall}; } catch (e) {}
 });
 </script>
 </body>

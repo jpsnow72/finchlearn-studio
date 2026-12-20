@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+// The concurrency and revocation fixes for issue #621 live in SQL, which this
+// lane cannot run against a live database. These assertions pin the security
+// critical structure of the migration so a future edit cannot silently drop
+// the advisory locks or the revoked-token guard.
+const MIGRATION = readFileSync(
+  fileURLToPath(
+    new URL(
+      "../../../../supabase/migrations/0046_share_review_revocation_and_rate_limit.sql",
+      import.meta.url,
+    ),
+  ),
+  "utf8",
+);
+
+describe("share review migration hardening (#621)", () => {
+  it("serializes comment admission with advisory locks taken before the rate-limit counts", () => {
+    const tokenLock = MIGRATION.indexOf("pg_advisory_xact_lock(1, hashtext(v_hash))");
+    const ipLock = MIGRATION.indexOf("pg_advisory_xact_lock(2, hashtext(v_ip_hash))");
+    const tokenCount = MIGRATION.indexOf("select count(*) into v_token_recent");
+    const ipCount = MIGRATION.indexOf("select count(*) into v_ip_recent");
+
+    expect(tokenLock).toBeGreaterThan(-1);
+    expect(ipLock).toBeGreaterThan(-1);
+    expect(tokenCount).toBeGreaterThan(-1);
+    expect(ipCount).toBeGreaterThan(-1);
+
+    // Locks must be acquired before either count to close the race.
+    expect(tokenLock).toBeLessThan(tokenCount);
+    expect(tokenLock).toBeLessThan(ipCount);
+    expect(ipLock).toBeLessThan(tokenCount);
+    expect(ipLock).toBeLessThan(ipCount);
+  });
+
+  it("refuses to re-enable a previously revoked token", () => {
+    expect(MIGRATION).toContain("v_existing_revoked_at");
+    expect(MIGRATION).toContain("p_enabled and v_existing_revoked_at is not null");
+    expect(MIGRATION).toContain("raise exception 'revoked_share_token'");
+  });
+});

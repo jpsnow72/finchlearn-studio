@@ -73,13 +73,17 @@ export function parseShareReviewToken(search: string): string | null {
 
 export function enableShareLink(project: VideoProject): VideoProject {
   const current = getProjectReview(project);
-  const token = current.share?.token || generateShareToken();
+  // Always mint a fresh token on enable (issue #621). Reusing the prior
+  // token after a disable would let former URL holders back into the
+  // thread, because the registry would clear its revocation for that same
+  // token. A new link gets a new token; the old one stays revoked.
+  const token = generateShareToken();
   return setProjectReview(project, {
     ...current,
     share: {
       token,
       enabled: true,
-      createdAt: current.share?.createdAt ?? new Date().toISOString(),
+      createdAt: new Date().toISOString(),
     },
   });
 }

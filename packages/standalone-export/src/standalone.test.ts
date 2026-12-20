@@ -186,6 +186,92 @@ describe("png", () => {
 // SCORM
 // ---------------------------------------------------------------------------
 
+// Execute the generated SCORM player script against stub window, document,
+// and timers, so the completion acknowledgement and retry behaviour are
+// tested as the LMS runtime would see them, not just as strings.
+function runScormPlayer(version: "1.2" | "2004") {
+  const entries = readZip(buildScormPackage(videoProject(), version));
+  const player = decode(entries.find((e) => e.name === "index.html")!.data);
+  const script = player.split("<script>")[1].split("</script>")[0];
+  const listeners = new Map<string, () => void>();
+  const video = {
+    duration: 100,
+    currentTime: 100,
+    addEventListener: (event: string, handler: () => void) => {
+      listeners.set(event, handler);
+    },
+  };
+  const status = { hidden: true, textContent: "" };
+  const behavior = { writeResult: "true", commitResult: "true", throwOnWrite: false };
+  const calls: string[] = [];
+  const api: Record<string, (...args: unknown[]) => unknown> = {};
+  const apiName = version === "1.2" ? "API" : "API_1484_11";
+  if (version === "1.2") {
+    api.LMSInitialize = () => {
+      calls.push("init");
+      return "true";
+    };
+    api.LMSSetValue = () => {
+      calls.push("setValue");
+      if (behavior.throwOnWrite) throw new Error("LMS write failed");
+      return behavior.writeResult;
+    };
+    api.LMSCommit = () => {
+      calls.push("commit");
+      return behavior.commitResult;
+    };
+    api.LMSFinish = () => "true";
+  } else {
+    api.Initialize = () => {
+      calls.push("init");
+      return "true";
+    };
+    api.SetValue = () => {
+      calls.push("setValue");
+      if (behavior.throwOnWrite) throw new Error("LMS write failed");
+      return behavior.writeResult;
+    };
+    api.Commit = () => {
+      calls.push("commit");
+      return behavior.commitResult;
+    };
+    api.Terminate = () => "true";
+  }
+  const timers: Array<() => void> = [];
+  const windowObj: Record<string, unknown> = {
+    [apiName]: api,
+    parent: null,
+    opener: undefined,
+    addEventListener: () => undefined,
+  };
+  const run = new Function("window", "document", "setTimeout", "console", script) as (
+    windowArg: unknown,
+    documentArg: unknown,
+    setTimeoutArg: (cb: () => void) => number,
+    consoleArg: unknown,
+  ) => void;
+  run(
+    windowObj,
+    { getElementById: (id: string) => (id === "lesson" ? video : status) },
+    (cb: () => void) => {
+      timers.push(cb);
+      return 0;
+    },
+    { error: () => undefined },
+  );
+  return {
+    fire: (event: string) => listeners.get(event)?.(),
+    runTimer: () => {
+      const cb = timers.shift();
+      if (cb) cb();
+    },
+    pendingTimers: () => timers.length,
+    status,
+    calls,
+    behavior,
+  };
+}
+
 describe.each(["1.2", "2004"] as const)("scorm %s", (version) => {
   it("builds a package whose manifest references all resolve", () => {
     const input = videoProject();
@@ -236,6 +322,73 @@ describe.each(["1.2", "2004"] as const)("scorm %s", (version) => {
     const input = videoProject();
     expect(buildScormPackage(input, version)).toEqual(buildScormPackage(input, version));
     expect(() => buildScormPackage({ ...input, videoBytes: new Uint8Array(0) }, version)).toThrow(/video is missing/);
+  });
+
+  it("marks completion reported only after the LMS acknowledges every write (#621)", () => {
+    const run = runScormPlayer(version);
+    run.behavior.writeResult = "false";
+    run.fire("ended");
+    // A rejected SetValue short-circuits the commit and leaves completion
+    // unreported: no commit, a retry is scheduled, and a banner is shown.
+    expect(run.calls).not.toContain("commit");
+    expect(run.pendingTimers()).toBe(1);
+    expect(run.status.hidden).toBe(false);
+
+    run.behavior.writeResult = "true";
+    run.runTimer();
+    // The retry acknowledged every write, cleared the banner, and stopped.
+    expect(run.calls.filter((c) => c === "commit").length).toBe(1);
+    expect(run.status.hidden).toBe(true);
+    expect(run.pendingTimers()).toBe(0);
+
+    // Once reported, later completion events are no-ops.
+    run.fire("ended");
+    expect(run.calls.filter((c) => c === "commit").length).toBe(1);
+  });
+
+  it("keeps retrying when the LMS commit is not acknowledged (#621)", () => {
+    const run = runScormPlayer(version);
+    run.behavior.commitResult = "false";
+    run.fire("ended");
+    // SetValue succeeded but Commit was not acknowledged: still unreported.
+    expect(run.calls.filter((c) => c === "setValue").length).toBeGreaterThan(0);
+    expect(run.calls.filter((c) => c === "commit").length).toBe(1);
+    expect(run.status.hidden).toBe(false);
+    expect(run.pendingTimers()).toBe(1);
+
+    run.behavior.commitResult = "true";
+    run.runTimer();
+    expect(run.status.hidden).toBe(true);
+    expect(run.calls.filter((c) => c === "commit").length).toBe(2);
+    expect(run.pendingTimers()).toBe(0);
+  });
+
+  it("treats a throwing LMS write as a failure and retries (#621)", () => {
+    const run = runScormPlayer(version);
+    run.behavior.throwOnWrite = true;
+    run.fire("ended");
+    expect(run.status.hidden).toBe(false);
+    expect(run.pendingTimers()).toBe(1);
+
+    run.behavior.throwOnWrite = false;
+    run.runTimer();
+    expect(run.status.hidden).toBe(true);
+    expect(run.calls.filter((c) => c === "commit").length).toBe(1);
+  });
+
+  it("surfaces a visible failure and stops after bounded retries (#621)", () => {
+    const run = runScormPlayer(version);
+    run.behavior.writeResult = "false";
+    run.fire("ended");
+    let guard = 0;
+    while (run.pendingTimers() > 0 && guard < 20) {
+      run.runTimer();
+      guard++;
+    }
+    expect(run.pendingTimers()).toBe(0);
+    expect(run.status.hidden).toBe(false);
+    expect(run.status.textContent).toContain("could not be reported");
+    expect(run.calls.filter((c) => c === "setValue").length).toBe(5);
   });
 });
 
