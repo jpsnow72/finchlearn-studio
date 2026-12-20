@@ -55,6 +55,24 @@ describe("chart elements", () => {
     expect(bar.type).toBe("chart");
   });
 
+  it("neutralizes crafted chart colors and values from imported JSON (#619 review)", () => {
+    const bar = makeStudioChart("bar") as Extract<ReturnType<typeof makeStudioChart>, { type: "chart" }>;
+    const crafted = {
+      ...bar,
+      chart: {
+        chartType: "bar",
+        labels: ["<svg onload=alert(1)>"],
+        datasets: [{ label: "x", values: ["</title><svg onload=alert(2)>"] }],
+        colors: ['"><svg onload=alert(3)>'],
+      },
+    } as unknown as typeof bar;
+    const svg = chartSvg(crafted, 1);
+    expect(svg).not.toContain("<svg onload");
+    expect(svg).not.toContain('fill="">');
+    expect(svg).toContain("&lt;svg onload=alert(1)&gt;");
+    expect(svg).toContain("var(--accent)");
+  });
+
   it("renders all chart types and reveals over playback time", () => {
     const bar = makeStudioChart("bar") as Extract<ReturnType<typeof makeStudioChart>, { type: "chart" }>;
     expect(chartSvg(bar, 0.5)).toContain("<rect");

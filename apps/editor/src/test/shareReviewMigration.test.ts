@@ -35,6 +35,14 @@ describe("share review migration hardening (#621)", () => {
     expect(ipLock).toBeLessThan(ipCount);
   });
 
+  it("serializes enable/disable per token and revalidates the link under a row lock", () => {
+    expect(MIGRATION).toContain("pg_advisory_xact_lock(3, hashtext(v_hash))");
+    expect(MIGRATION).toContain("for update;");
+    expect(MIGRATION).toContain(
+      "grant execute on function public.post_share_review_comment(text, text, text, integer, text) to anon, authenticated;",
+    );
+  });
+
   it("refuses to re-enable a previously revoked token", () => {
     expect(MIGRATION).toContain("v_existing_revoked_at");
     expect(MIGRATION).toContain("p_enabled and v_existing_revoked_at is not null");

@@ -455,8 +455,10 @@ export function sanitizeProjectText<T>(project: T): T {
   return projectChanged ? ({ ...project, scenes } as T) : project;
 }
 
-function sanitizeObjectText(object: unknown): unknown {
-  if (!isRecord(object)) return object;
+const MAX_OBJECT_NESTING = 32;
+
+function sanitizeObjectText(object: unknown, depth = 0): unknown {
+  if (!isRecord(object) || depth > MAX_OBJECT_NESTING) return object;
   let next: UnknownRecord = object;
   if (object.type === "text" && typeof object.content === "string") {
     const content = sanitizeRichText(object.content);
@@ -468,7 +470,7 @@ function sanitizeObjectText(object: unknown): unknown {
   if (Array.isArray(object.objects)) {
     let changed = false;
     const nested = object.objects.map((child: unknown) => {
-      const sanitized = sanitizeObjectText(child);
+      const sanitized = sanitizeObjectText(child, depth + 1);
       if (sanitized !== child) changed = true;
       return sanitized;
     });
@@ -477,8 +479,8 @@ function sanitizeObjectText(object: unknown): unknown {
   return next;
 }
 
-function isValidImportedObject(object: unknown): boolean {
-  if (!isRecord(object)) return false;
+function isValidImportedObject(object: unknown, depth = 0): boolean {
+  if (!isRecord(object) || depth > MAX_OBJECT_NESTING) return false;
   if (typeof object.id !== "string" || object.id === "") return false;
   if (typeof object.type !== "string" || object.type === "") return false;
   if (
@@ -490,7 +492,7 @@ function isValidImportedObject(object: unknown): boolean {
   }
   if (object.objects !== undefined) {
     if (!Array.isArray(object.objects)) return false;
-    if (!object.objects.every(isValidImportedObject)) return false;
+    if (!object.objects.every((child) => isValidImportedObject(child, depth + 1))) return false;
   }
   return true;
 }

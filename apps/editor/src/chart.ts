@@ -38,13 +38,35 @@ export function parseChartTable(csv: string): ChartData {
 
 export function chartDataOf(object: ChartObject): ChartData {
   if (object.chart?.csv) return parseChartTable(object.chart.csv);
+  // Imported project JSON is untrusted (Studio #619 review): coerce
+  // labels to strings and values to finite numbers so a crafted chart
+  // cannot smuggle markup into the SVG title or text nodes.
+  const labels = Array.isArray(object.chart?.labels) ? object.chart.labels : [];
+  const datasets = Array.isArray(object.chart?.datasets) ? object.chart.datasets : [];
   return {
-    labels: object.chart?.labels ?? [],
-    datasets: (object.chart?.datasets ?? []).map((dataset) => ({
-      label: dataset.label ?? "",
-      values: dataset.values ?? [],
+    labels: labels.map((label) => (typeof label === "string" ? label : String(label ?? ""))),
+    datasets: datasets.map((dataset) => ({
+      label: typeof dataset?.label === "string" ? dataset.label : String(dataset?.label ?? ""),
+      values: (Array.isArray(dataset?.values) ? dataset.values : []).map((value) =>
+        typeof value === "number" && Number.isFinite(value) ? value : 0,
+      ),
     })),
   };
+}
+
+const SAFE_CHART_COLOR =
+  /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{1,30}|var\(--[a-zA-Z0-9-]+\)|rgba?\(\s*[0-9]{1,3}\s*,\s*[0-9]{1,3}\s*,\s*[0-9]{1,3}\s*(,\s*(0|1|0?\.[0-9]+)\s*)?\)|hsla?\(\s*[0-9]{1,3}(deg)?\s*,\s*[0-9]{1,3}%\s*,\s*[0-9]{1,3}%\s*(,\s*(0|1|0?\.[0-9]+)\s*)?\))$/;
+
+/** Chart colors land inside SVG fill/stroke attributes rendered as HTML,
+ * so only strictly shaped color values survive; anything else falls
+ * back to the palette (Studio #619 review). */
+export function safeChartColors(colors: readonly string[] | undefined): string[] {
+  const list = Array.isArray(colors) && colors.length ? colors : [...CHART_COLORS];
+  return list.map((color, index) =>
+    typeof color === "string" && SAFE_CHART_COLOR.test(color.trim())
+      ? color.trim()
+      : CHART_COLORS[index % CHART_COLORS.length],
+  );
 }
 
 export function chartProgress(object: CourseObject, sceneTimeMs: number): number {
@@ -78,7 +100,7 @@ export function chartSvg(object: ChartObject, progress: number): string {
   const type = object.chart?.chartType ?? "bar";
   const w = 640;
   const h = 360;
-  const colors = object.chart?.colors?.length ? object.chart.colors : [...CHART_COLORS];
+  const colors = safeChartColors(object.chart?.colors);
   if (!data.labels.length || !data.datasets.length) {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" aria-label="Chart with no data"><rect width="${w}" height="${h}" rx="12" fill="var(--bg2)" stroke="var(--line)"/><text x="${w / 2}" y="${h / 2}" text-anchor="middle" fill="var(--muted)" font-family="system-ui">Paste chart data</text></svg>`;
   }
@@ -193,8 +215,7 @@ export function drawChartCanvas(ctx: CanvasRenderingContext2D, object: ChartObje
   const h = pos.h ?? 360;
   const x = pos.x ?? 0;
   const y = pos.y ?? 0;
-  const colors = (object.chart?.colors?.length ? object.chart.colors : [...CHART_COLORS])
-    .map(resolveChartColor);
+  const colors = safeChartColors(object.chart?.colors).map(resolveChartColor);
   const textColor = resolveChartColor("var(--text)");
   const mutedColor = resolveChartColor("var(--muted)");
   const lineColor = resolveChartColor("var(--line)");

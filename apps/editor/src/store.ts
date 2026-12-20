@@ -487,13 +487,13 @@ function loadStored(): VideoProject | null {
       const raw = localStorage.getItem(`ocf.video-studio.embed.${embedId}`);
       if (raw) {
         const p = JSON.parse(raw) as VideoProject;
-        if (p && Array.isArray(p.scenes)) return p;
+        if (p && Array.isArray(p.scenes)) return sanitizeProjectText(p);
       }
     }
     const raw = localStorage.getItem(storageKey());
     if (raw) {
       const p = JSON.parse(raw) as VideoProject;
-      if (p && Array.isArray(p.scenes) && p.scenes.length > 0) return p;
+      if (p && Array.isArray(p.scenes) && p.scenes.length > 0) return sanitizeProjectText(p);
     }
   } catch {
     // ignore
@@ -646,12 +646,15 @@ export function removeProjectFromLibrary(id: string): void {
   if (durableKvAvailable()) {
     idbProjectLibrary = kept;
     void idbPut(libraryKey(), kept);
-    void idbGet<DurableProjectRecord | VideoProject>(storageKey()).then((rec) => {
+    // Capture the scoped key now: evaluating it after the await could
+    // delete the next account active record after a scope switch.
+    const activeKey = storageKey();
+    void idbGet<DurableProjectRecord | VideoProject>(activeKey).then((rec) => {
       const stored =
         rec && typeof rec === "object" && "project" in rec
           ? (rec as DurableProjectRecord).project
           : (rec as VideoProject | undefined);
-      if (stored?.id === id) void idbDelete(storageKey());
+      if (stored?.id === id) void idbDelete(activeKey);
     });
   }
   try {

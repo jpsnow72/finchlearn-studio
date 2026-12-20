@@ -138,6 +138,11 @@ export function LibraryPanel() {
   };
 
   const importFile = async (file: File) => {
+    // Bound the untrusted file before reading it into memory (#619/#620).
+    if (file.size > 64 * 1024 * 1024) {
+      showNote("That project file is too large to import (64 MB limit).");
+      return;
+    }
     try {
       const parsed: unknown = JSON.parse(await file.text());
       // Issue #619: an imported file is untrusted. Validate the scene

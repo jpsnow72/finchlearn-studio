@@ -115,7 +115,7 @@ begin
     select count(*) into reserved_count
       from public.ai_generation_reservations
      where user_id = p_user_id
-       and unit = p_unit
+       and unit = any (p_units)
        and state = 'reserved'
        and expires_at > now();
 
@@ -149,6 +149,7 @@ create or replace function public.settle_ai_generation(
   p_user_id uuid,
   p_unit text,
   p_idempotency_key text,
+  p_request_hash text,
   p_result jsonb
 )
 returns jsonb
@@ -167,6 +168,12 @@ begin
    for update;
 
   if not found then
+    return jsonb_build_object('outcome', 'missing');
+  end if;
+  -- Bound to the reserving request: a stale settler whose reservation
+  -- expired and was reclaimed by a different request must not settle
+  -- (or charge) the new reservation with its own result.
+  if existing.request_hash <> p_request_hash then
     return jsonb_build_object('outcome', 'missing');
   end if;
   if existing.state = 'completed' then
@@ -204,7 +211,8 @@ $$;
 create or replace function public.release_ai_generation(
   p_user_id uuid,
   p_unit text,
-  p_idempotency_key text
+  p_idempotency_key text,
+  p_request_hash text
 )
 returns jsonb
 language plpgsql
@@ -220,14 +228,15 @@ begin
    where user_id = p_user_id
      and unit = p_unit
      and idempotency_key = p_idempotency_key
+     and request_hash = p_request_hash
      and state = 'reserved';
   return jsonb_build_object('outcome', 'released');
 end;
 $$;
 
 revoke all on function public.reserve_ai_generation(uuid, text, text, text, text[], integer, integer, timestamptz) from public, anon, authenticated;
-revoke all on function public.settle_ai_generation(uuid, text, text, jsonb) from public, anon, authenticated;
-revoke all on function public.release_ai_generation(uuid, text, text) from public, anon, authenticated;
+revoke all on function public.settle_ai_generation(uuid, text, text, text, jsonb) from public, anon, authenticated;
+revoke all on function public.release_ai_generation(uuid, text, text, text) from public, anon, authenticated;
 grant execute on function public.reserve_ai_generation(uuid, text, text, text, text[], integer, integer, timestamptz) to service_role;
-grant execute on function public.settle_ai_generation(uuid, text, text, jsonb) to service_role;
-grant execute on function public.release_ai_generation(uuid, text, text) to service_role;
+grant execute on function public.settle_ai_generation(uuid, text, text, text, jsonb) to service_role;
+grant execute on function public.release_ai_generation(uuid, text, text, text) to service_role;

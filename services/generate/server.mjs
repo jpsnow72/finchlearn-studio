@@ -356,21 +356,23 @@ async function reserveGeneration(userId, idempotencyKey, requestHash, quota) {
   });
 }
 
-async function settleGeneration(userId, idempotencyKey, result) {
+async function settleGeneration(userId, idempotencyKey, requestHash, result) {
   return sbRpc("settle_ai_generation", {
     p_user_id: userId,
     p_unit: "images_generated",
     p_idempotency_key: idempotencyKey,
+    p_request_hash: requestHash,
     p_result: result,
   });
 }
 
-async function releaseGeneration(userId, idempotencyKey) {
+async function releaseGeneration(userId, idempotencyKey, requestHash) {
   try {
     await sbRpc("release_ai_generation", {
       p_user_id: userId,
       p_unit: "images_generated",
       p_idempotency_key: idempotencyKey,
+      p_request_hash: requestHash,
     });
   } catch (err) {
     // The reservation expires on its own; a failed release only
@@ -722,7 +724,7 @@ async function executeGeneration({ userId, kind, body, idempotencyKey, requestHa
   try {
     image = await callGeminiImage(prompt, aspectRatio);
   } catch (err) {
-    await releaseGeneration(userId, idempotencyKey);
+    await releaseGeneration(userId, idempotencyKey, requestHash);
     log("GEN_ERROR", { userId, kind, stage: "gemini", error: String(err?.message ?? err) });
     return {
       status: 502,
@@ -734,7 +736,7 @@ async function executeGeneration({ userId, kind, body, idempotencyKey, requestHa
   }
   const dims = imageDimensions(image.bytes);
   if (!dims) {
-    await releaseGeneration(userId, idempotencyKey);
+    await releaseGeneration(userId, idempotencyKey, requestHash);
     log("GEN_ERROR", { userId, kind, stage: "validate", error: "model output was not a PNG or JPEG image" });
     return {
       status: 502,
@@ -756,7 +758,7 @@ async function executeGeneration({ userId, kind, body, idempotencyKey, requestHa
   try {
     await writeFile(`${DATA_DIR}/${fileName}`, image.bytes);
   } catch (err) {
-    await releaseGeneration(userId, idempotencyKey);
+    await releaseGeneration(userId, idempotencyKey, requestHash);
     log("GEN_ERROR", { userId, kind, stage: "store", error: String(err?.message ?? err) });
     return {
       status: 500,
@@ -775,7 +777,7 @@ async function executeGeneration({ userId, kind, body, idempotencyKey, requestHa
   };
   let settled;
   try {
-    settled = await settleGeneration(userId, idempotencyKey, result);
+    settled = await settleGeneration(userId, idempotencyKey, requestHash, result);
   } catch (err) {
     // Do not release: the reservation expires and a same-key retry
     // reclaims it. The charge is written atomically with the settle,

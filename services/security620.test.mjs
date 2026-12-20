@@ -145,7 +145,9 @@ const fetchFixture = vi.fn(async (url, init = {}) => {
     if (name === "settle_ai_generation") {
       const key = `${args.p_user_id}|${args.p_idempotency_key}`;
       const existing = state.reservations.get(key);
-      if (!existing) return Response.json({ outcome: "missing" });
+      if (!existing || existing.requestHash !== args.p_request_hash) {
+        return Response.json({ outcome: "missing" });
+      }
       if (existing.state === "completed") {
         return Response.json({ outcome: "completed", result: existing.result, pool_funded: false });
       }
@@ -158,7 +160,9 @@ const fetchFixture = vi.fn(async (url, init = {}) => {
     }
     if (name === "release_ai_generation") {
       const existing = state.reservations.get(`${args.p_user_id}|${args.p_idempotency_key}`);
-      if (existing?.state === "reserved") existing.state = "released";
+      if (existing?.state === "reserved" && existing.requestHash === args.p_request_hash) {
+        existing.state = "released";
+      }
       return Response.json({ outcome: "released" });
     }
     return Response.json({ ok: true });

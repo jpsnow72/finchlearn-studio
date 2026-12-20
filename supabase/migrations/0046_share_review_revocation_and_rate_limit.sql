@@ -1,6 +1,7 @@
 -- Hardening for share-link review (issue #621).
 -- Do NOT apply from the editor lane; applied by the coordinator with read-back verification.
--- Idempotent: create or replace keeps this safe whether 0045 is already applied or not.
+-- Requires the 0045 tables. Create or replace plus explicit grants keep
+-- re-applying this file safe.
 
 -- 1) A revoked share link must stay revoked. Re-enabling previously reused the
 --    same token and cleared revoked_at, so former URL holders regained access.
@@ -35,6 +36,10 @@ begin
   end if;
 
   v_hash := encode(sha256(convert_to(trim(p_token), 'UTF8')), 'hex');
+
+  -- Serialize enable/disable for one token so a concurrent disable
+  -- cannot be overwritten by an enable that read the pre-revoke row.
+  perform pg_advisory_xact_lock(3, hashtext(v_hash));
 
   select id, owner_id, revoked_at into v_id, v_existing_owner, v_existing_revoked_at
   from public.studio_share_links
@@ -160,6 +165,20 @@ begin
     perform pg_advisory_xact_lock(2, hashtext(v_ip_hash));
   end if;
 
+  -- Revalidate under a row lock after taking the advisory locks, so a
+  -- revoke that commits while this post waits cannot be slipped past:
+  -- the row lock serializes against the upsert update either way.
+  select l.id, l.project_id into v_share_id, v_project_id
+  from public.studio_share_links l
+  where l.token_hash = v_hash
+    and l.revoked_at is null
+    and (l.expires_at is null or l.expires_at > now())
+  for update;
+
+  if v_share_id is null then
+    raise exception 'invalid_or_revoked_share_token';
+  end if;
+
   -- Rate limit: max 20 comments per 10 minutes per share token.
   select count(*) into v_token_recent
   from public.studio_share_comments c
@@ -212,3 +231,8 @@ begin
     studio_share_comments.resolved;
 end;
 $$;
+
+revoke all on function public.upsert_share_review_link(text, text, boolean, timestamptz) from public;
+grant execute on function public.upsert_share_review_link(text, text, boolean, timestamptz) to authenticated;
+revoke all on function public.post_share_review_comment(text, text, text, integer, text) from public;
+grant execute on function public.post_share_review_comment(text, text, text, integer, text) to anon, authenticated;
