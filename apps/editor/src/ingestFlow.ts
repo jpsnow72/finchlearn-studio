@@ -15,8 +15,7 @@
  *
  * URL-added media has no R2 original yet, so the input's sourceR2Key
  * records the content identity under the url-source/ prefix and the
- * service fetches the bytes through sourceUrl (the public URL itself,
- * which is the short-lived https GET the contract asks for).
+ * editor uploads the same bytes it hashed.
  *
  * When ingest is not configured in the build, or anything along the
  * way fails, the object simply keeps its original source; the outcome
@@ -132,14 +131,16 @@ export async function ingestVideoObjectByUrl(
       ...(probed.height ? { height: probed.height } : {}),
       ...(probed.durationMs ? { durationMs: probed.durationMs } : {}),
     };
+    let jobId: string | undefined;
     const stamp = (state: IngestJobState, proxyUrl?: string) => {
-      let next = stampIngestState(object, input, state);
+      let next = stampIngestState(object, input, state, jobId);
       if (proxyUrl) next = stampIngestProxyUrl(next, proxyUrl);
       updateObject(object.id, { extensions: next.extensions });
     };
     try {
-      const handle = await d.request({ ...input, sourceUrl: url });
+      const handle = await d.request({ ...input, bytes });
       if (!handle) return { status: "unconfigured" };
+      jobId = handle.jobId;
       stamp({ status: "queued", attempts: 0, error: null, outputs: null });
       let lastStatus = "queued";
       const final = await d.poll(handle, {

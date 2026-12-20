@@ -1,3 +1,4 @@
+vi.mock("../jobAuth", () => ({ jobAuth: async () => ({ authorization: "Bearer test" }) }));
 // @vitest-environment jsdom
 /**
  * S35 FinchVideo editor fixes (issues #569 to #574).
@@ -191,7 +192,6 @@ describe("#571 tablists carry tab children", () => {
 describe("#573 server render fetch failure wording", () => {
   it("reports an unreachable render service in plain language, not a raw fetch error", async () => {
     vi.stubEnv("VITE_RENDER_URL", "https://render.example.invalid");
-    vi.stubEnv("VITE_RENDER_KEY", "test-key");
     vi.resetModules();
     vi.stubGlobal(
       "fetch",

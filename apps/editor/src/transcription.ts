@@ -1,3 +1,4 @@
+import { jobAuth, uploadHeaders } from "./jobAuth";
 /**
  * transcription.ts — editor bridge for the ASR pipeline (issue #43).
  *
@@ -9,8 +10,6 @@
  * over CourseObjects plus the client for the finch-asr service
  * (services/asr), which does the actual recognition server side.
  *
- * Secret handling: the service key is read from the Vite env names
- * VITE_ASR_URL / VITE_ASR_KEY at build time. No values live in code.
  */
 import type { CourseObject, Extensions } from "@finch-studio/core";
 import type { ClipTranscript, TranscriptStatus } from "@finch-studio/media";
@@ -132,9 +131,6 @@ export function retryObjectTranscription(
 export interface AsrServiceConfig {
   /** Base URL of the finch-asr service (env name VITE_ASR_URL). */
   baseUrl: string;
-  /** Shared service key (env name VITE_ASR_KEY). Value comes from the
-   * build environment only, never from code. */
-  key: string;
   fetchFn?: typeof fetch;
 }
 
@@ -151,23 +147,21 @@ export interface AsrJobState {
 export function asrConfigFromEnv(): AsrServiceConfig | null {
   const env = (import.meta as { env?: Record<string, string | undefined> }).env ?? {};
   const baseUrl = env.VITE_ASR_URL;
-  const key = env.VITE_ASR_KEY;
-  if (!baseUrl || !key) return null;
-  return { baseUrl: baseUrl.replace(/\/$/, ""), key };
+  if (!baseUrl) return null;
+  return { baseUrl: baseUrl.replace(/\/$/, "") };
 }
 
-/** Queue one clip with the ASR service. The service fetches the clip
- * bytes itself (by r2Key or source URL), extracts audio with FFmpeg
- * for footage, and runs the engine; the editor only polls status. */
 export async function requestTranscription(
   config: AsrServiceConfig,
-  input: { clipId: string; contentHash: string; r2Key?: string; sourceUrl?: string; language?: string },
+  input: { clipId: string; contentHash: string; bytes: ArrayBuffer; language?: string },
 ): Promise<{ jobId: string }> {
   const fetchFn = config.fetchFn ?? fetch;
+  const { bytes, ...metadata } = input;
   const res = await fetchFn(`${config.baseUrl}/jobs`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-asr-key": config.key },
-    body: JSON.stringify(input),
+    headers: await uploadHeaders(metadata),
+    body: bytes,
+    redirect: "error",
   });
   if (!res.ok) throw new Error(`ASR service returned ${res.status}`);
   return (await res.json()) as { jobId: string };
@@ -181,7 +175,7 @@ export async function pollTranscription(
 ): Promise<AsrJobState> {
   const fetchFn = config.fetchFn ?? fetch;
   const res = await fetchFn(`${config.baseUrl}/jobs/${encodeURIComponent(jobId)}`, {
-    headers: { "x-asr-key": config.key },
+    headers: await jobAuth(), redirect: "error",
   });
   if (!res.ok) throw new Error(`ASR service returned ${res.status}`);
   return (await res.json()) as AsrJobState;

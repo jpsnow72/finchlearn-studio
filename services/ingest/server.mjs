@@ -1,46 +1,9 @@
-/**
- * finch-ingest — the FinchLearn Studio ingest worker (issue #7).
- *
- * A deliberately small job service in the finch-render shape:
- *   POST /jobs              (x-ingest-key)  {sourceR2Key, sourceUrl,
- *                          contentHash, kind, width, height, durationMs}
- *                         -> {jobId, token, status, deduped}
- *   GET  /jobs/:id          (key or token)  -> {jobId, status, attempts,
- *                          error, outputs}
- *   GET  /jobs/:id/file/:name (?token=)     -> one artefact file
- *                          (proxy-720p.mp4 | peaks.json | thumbs-strip.jpg)
- *   GET  /health
- *
- * For each job FFmpeg produces, from the ORIGINAL source bytes:
- *   1. proxy-720p.mp4  a 720p H.264/AAC proxy for editor scrubbing
- *      (video only; never used for export, see the contract in
- *      packages/media/src/ingest.ts),
- *   2. peaks.json      waveform peaks in the canonical packages/media
- *      shape ({ min, max } pairs from computePeaks, normalized 0..1),
- *   3. thumbs-strip.jpg  one sprite strip for timeline/scrubber display.
- *
- * Identity is the content hash: the job id and every derived key derive
- * from it, so re-ingesting unchanged media returns the existing job
- * instead of re-running (dedupe). Jobs run one at a time; the box is
- * small and FFmpeg is CPU-bound, so a queue beats contention (the same
- * call finch-render makes).
- *
- * The service never holds R2 credentials. The caller (editor via the
- * finch-media Worker, or the media worker itself at upload time) passes
- * a short-lived signed sourceUrl for the original; finished artefacts
- * are served back under their derived R2 keys (see derivedIngestKey in
- * the contract) for the caller / ship-point sync to store in R2.
- *
- * Env: INGEST_KEY (required), PORT (8799), JOB_DIR
- * (/var/lib/finch-ingest/jobs), PUBLIC_URL (https://ingest.finchlearn.com).
- */
+import { account, full, owns, inputOptions, receive, uploadMetadata, ingestId } from "../jobAccess.mjs";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { mkdir, writeFile, readFile, stat, rm } from "node:fs/promises";
-import { randomBytes } from "node:crypto";
 
 const PORT = Number(process.env.PORT ?? 8799);
-const INGEST_KEY = process.env.INGEST_KEY ?? "";
 const JOB_DIR = process.env.JOB_DIR ?? "/var/lib/finch-ingest/jobs";
 const MAX_ATTEMPTS = 3;
 const JOB_TIMEOUT_MS = 10 * 60_000;
@@ -52,10 +15,6 @@ const ALLOWED_ORIGINS = new Set([
   "http://localhost:5173",
 ]);
 
-if (!INGEST_KEY) {
-  console.error("INGEST_KEY is required");
-  process.exit(1);
-}
 
 const jobs = new Map();
 const queue = [];
@@ -68,10 +27,6 @@ let running = false;
 // pieces are mirrored here and kept in step with it. The media package
 // tests pin the canonical behaviour.
 // ---------------------------------------------------------------------------
-
-function ingestJobId(contentHash) {
-  return `ingest-${contentHash.slice(0, 32)}`;
-}
 
 function derivedIngestKey(contentHash, artefact) {
   return `derived/${contentHash.slice(0, 2)}/${contentHash}/${artefact}`;
@@ -137,7 +92,7 @@ function corsHeaders(req) {
   return {
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET, POST, OPTIONS",
-    "access-control-allow-headers": "content-type, x-ingest-key, x-ingest-token",
+    "access-control-allow-headers": "content-type, authorization, x-job-metadata",
     vary: "Origin",
   };
 }
@@ -150,24 +105,6 @@ function sendJson(req, res, status, body) {
     ...corsHeaders(req),
   });
   res.end(text);
-}
-
-function readBody(req, limitBytes) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    req.on("data", (chunk) => {
-      size += chunk.length;
-      if (size > limitBytes) {
-        reject(new Error("body too large"));
-        req.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
-  });
 }
 
 function run(cmd, args, timeoutMs, { binary = false } = {}) {
@@ -204,26 +141,18 @@ function run(cmd, args, timeoutMs, { binary = false } = {}) {
 
 async function processJob(job) {
   const dir = `${JOB_DIR}/${job.id}`;
-  await mkdir(dir, { recursive: true });
   const input = job.input;
+  const sourcePath = job.sourcePath;
   try {
+    await mkdir(dir, { recursive: true });
     job.status = "running";
     job.attempts += 1;
     job.updatedAt = new Date().toISOString();
     job.error = undefined;
 
-    // Fetch the ORIGINAL bytes via the caller's short-lived signed URL.
-    const res = await fetch(input.sourceUrl);
-    if (!res.ok) throw new Error(`the source could not be fetched (${res.status})`);
-    const sourceBuf = Buffer.from(await res.arrayBuffer());
-    if (sourceBuf.length === 0) throw new Error("the source is empty");
-    if (sourceBuf.length > MAX_SOURCE_BYTES) throw new Error("the source is too large");
-    const sourcePath = `${dir}/source`;
-    await writeFile(sourcePath, sourceBuf);
-
     // Probe the real dimensions and duration; claims at ingest can lie.
     const probe = JSON.parse(
-      (await run("ffprobe", ["-v", "quiet", "-print_format", "json", "-show_streams", "-show_format", sourcePath], 30_000)).toString("utf8"),
+      (await run("ffprobe", ["-v", "quiet", "-print_format", "json", "-show_streams", "-show_format", ...inputOptions, sourcePath], 30_000)).toString("utf8"),
     );
     const streams = probe?.streams ?? [];
     const videoStream = streams.find((s) => s.codec_type === "video");
@@ -239,7 +168,7 @@ async function processJob(job) {
     if (input.kind === "video") {
       // 1. Proxy: 720p, downscale only, H.264 + AAC, faststart.
       const proxyPath = `${dir}/proxy-720p.mp4`;
-      const ffArgs = ["-y", "-i", sourcePath, "-vf", "scale='min(1280,iw)':-2", "-c:v", "libx264", "-crf", "23", "-preset", "veryfast"];
+      const ffArgs = ["-y", ...inputOptions, "-i", sourcePath, "-vf", "scale='min(1280,iw)':-2", "-c:v", "libx264", "-crf", "23", "-preset", "veryfast"];
       if (hasAudio) ffArgs.push("-c:a", "aac", "-b:a", "128k");
       else ffArgs.push("-an");
       ffArgs.push("-movflags", "+faststart", proxyPath);
@@ -262,7 +191,7 @@ async function processJob(job) {
       const durationSec = Math.max(1, (probed.durationMs ?? 10_000) / 1000);
       await run(
         "ffmpeg",
-        ["-y", "-i", sourcePath, "-vf", `fps=${(count / durationSec).toFixed(6)},scale=${plan.thumbnailStrip.width}:-1,tile=${count}x1`, "-frames:v", "1", `${dir}/thumbs-strip.jpg`],
+        ["-y", ...inputOptions, "-i", sourcePath, "-vf", `fps=${(count / durationSec).toFixed(6)},scale=${plan.thumbnailStrip.width}:-1,tile=${count}x1`, "-frames:v", "1", `${dir}/thumbs-strip.jpg`],
         JOB_TIMEOUT_MS,
       );
       outputs.thumbnails = {
@@ -273,7 +202,7 @@ async function processJob(job) {
     }
 
     if (input.kind === "image") {
-      await run("ffmpeg", ["-y", "-i", sourcePath, "-vf", `scale=${plan.thumbnailStrip.width}:-1`, "-frames:v", "1", `${dir}/thumbs-strip.jpg`], 60_000);
+      await run("ffmpeg", ["-y", ...inputOptions, "-i", sourcePath, "-vf", `scale=${plan.thumbnailStrip.width}:-1`, "-frames:v", "1", `${dir}/thumbs-strip.jpg`], 60_000);
       outputs.thumbnails = {
         stripR2Key: derivedIngestKey(input.contentHash, "thumbs-strip.jpg"),
         frameWidth: plan.thumbnailStrip.width,
@@ -285,7 +214,7 @@ async function processJob(job) {
     if (plan.waveform && hasAudio) {
       const pcm = await run(
         "ffmpeg",
-        ["-v", "error", "-i", sourcePath, "-vn", "-ac", "1", "-ar", "8000", "-f", "f32le", "pipe:1"],
+        ["-v", "error", ...inputOptions, "-i", sourcePath, "-vn", "-ac", "1", "-ar", "8000", "-f", "f32le", "pipe:1"],
         JOB_TIMEOUT_MS,
         { binary: true },
       );
@@ -315,6 +244,8 @@ async function processJob(job) {
     job.error = err instanceof Error ? err.message : String(err);
     job.updatedAt = new Date().toISOString();
     console.error(`job ${job.id} failed (attempt ${job.attempts}):`, job.error);
+  } finally {
+    await rm(sourcePath, { force: true }).catch(() => {});
   }
 }
 
@@ -347,6 +278,8 @@ const ARTEFACT_FILES = new Set(["proxy-720p.mp4", "peaks.json", "thumbs-strip.jp
 const ARTEFACT_TYPES = { "proxy-720p.mp4": "video/mp4", "peaks.json": "application/json", "thumbs-strip.jpg": "image/jpeg" };
 
 const server = createServer(async (req, res) => {
+  let upload;
+  res.setHeader("Cache-Control", "private, no-store");
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
     if (req.method === "OPTIONS") {
@@ -355,37 +288,40 @@ const server = createServer(async (req, res) => {
       return;
     }
 
+    const owner = url.pathname === "/health" ? null : await account(req, "ingest");
+    if (url.pathname !== "/health" && !owner) {
+      return sendJson(req, res, 401, { error: "authorized account required" });
+    }
+
     if (req.method === "POST" && url.pathname === "/jobs") {
-      if (req.headers["x-ingest-key"] !== INGEST_KEY) {
-        return sendJson(req, res, 401, { error: "ingest key required" });
-      }
-      const body = JSON.parse((await readBody(req, 1024 * 1024)).toString("utf8"));
-      const { sourceR2Key, sourceUrl, contentHash, kind } = body ?? {};
+      const body = uploadMetadata(req.headers);
+      if (!body) return sendJson(req, res, 400, { error: "binary upload required" });
+      const { sourceR2Key, contentHash, kind } = body ?? {};
       if (!sourceR2Key || typeof sourceR2Key !== "string") return sendJson(req, res, 400, { error: "sourceR2Key is required" });
-      if (!sourceUrl || typeof sourceUrl !== "string" || !sourceUrl.startsWith("https://")) {
-        return sendJson(req, res, 400, { error: "a signed https sourceUrl is required" });
-      }
-      if (!contentHash || !/^[a-f0-9]{32,64}$/.test(contentHash)) {
-        return sendJson(req, res, 400, { error: "contentHash must be hex, 32 to 64 chars" });
-      }
       if (kind !== "video" && kind !== "audio" && kind !== "image") {
         return sendJson(req, res, 400, { error: "kind must be video, audio, or image" });
       }
 
-      // Dedupe by content hash: unchanged media never re-runs.
-      const id = ingestJobId(contentHash);
+      upload = await receive(req, JOB_DIR, MAX_SOURCE_BYTES);
+      if (!upload.hash || upload.hash !== contentHash) {
+        return sendJson(req, res, 400, { error: "source SHA-256 mismatch" });
+      }
+      const id = ingestId(owner, contentHash);
       const existing = jobs.get(id);
       if (existing && existing.input.contentHash === contentHash) {
         if (existing.status === "done" || existing.status === "queued" || existing.status === "running") {
-          return sendJson(req, res, 200, { jobId: existing.id, token: existing.token, status: existing.status, deduped: true });
+          return sendJson(req, res, 200, { jobId: existing.id, status: existing.status, deduped: true });
         }
         if (existing.status === "failed" && existing.attempts < MAX_ATTEMPTS) {
+          if (full(jobs, owner)) return sendJson(req, res, 429, { error: "job limit reached" });
+          existing.sourcePath = upload.path;
+          upload = null;
           existing.status = "queued";
           existing.error = undefined;
           existing.updatedAt = new Date().toISOString();
           queue.push(existing);
           void pump();
-          return sendJson(req, res, 202, { jobId: existing.id, token: existing.token, status: existing.status, deduped: true, retried: true });
+          return sendJson(req, res, 202, { jobId: existing.id, status: existing.status, deduped: true, retried: true });
         }
         if (existing.status === "failed") {
           return sendJson(req, res, 409, { error: `ingest for this content has failed ${MAX_ATTEMPTS} times`, jobId: existing.id, status: existing.status });
@@ -393,9 +329,11 @@ const server = createServer(async (req, res) => {
       }
 
       const now = new Date().toISOString();
+      if (full(jobs, owner)) return sendJson(req, res, 429, { error: "job limit reached" });
       const job = {
+        owner,
+        sourcePath: upload.path,
         id,
-        token: randomBytes(18).toString("hex"),
         status: "queued",
         attempts: 0,
         createdAt: now,
@@ -405,7 +343,6 @@ const server = createServer(async (req, res) => {
         input: {
           assetId: body.assetId,
           sourceR2Key,
-          sourceUrl,
           contentHash,
           kind,
           width: Number.isFinite(body.width) ? body.width : undefined,
@@ -413,19 +350,17 @@ const server = createServer(async (req, res) => {
           durationMs: Number.isFinite(body.durationMs) ? body.durationMs : undefined,
         },
       };
+      upload = null;
       jobs.set(job.id, job);
       queue.push(job);
       void pump();
-      return sendJson(req, res, 202, { jobId: job.id, token: job.token, status: job.status, deduped: false });
+      return sendJson(req, res, 202, { jobId: job.id, status: job.status, deduped: false });
     }
 
     const fileMatch = url.pathname.match(/^\/jobs\/([\w-]+)\/file\/([\w.-]+)$/);
     if (req.method === "GET" && fileMatch) {
       const job = jobs.get(fileMatch[1]);
-      if (!job) return sendJson(req, res, 404, { error: "no such job" });
-      if (url.searchParams.get("token") !== job.token && req.headers["x-ingest-token"] !== job.token) {
-        return sendJson(req, res, 401, { error: "job token required" });
-      }
+      if (!owns(job, owner)) return sendJson(req, res, 404, { error: "no such job" });
       const name = fileMatch[2];
       if (!ARTEFACT_FILES.has(name)) return sendJson(req, res, 404, { error: "no such artefact" });
       if (job.status !== "done") return sendJson(req, res, 409, { error: `job is ${job.status}` });
@@ -447,10 +382,7 @@ const server = createServer(async (req, res) => {
     const jobMatch = url.pathname.match(/^\/jobs\/([\w-]+)$/);
     if (req.method === "GET" && jobMatch) {
       const job = jobs.get(jobMatch[1]);
-      if (!job) return sendJson(req, res, 404, { error: "no such job" });
-      if (req.headers["x-ingest-key"] !== INGEST_KEY && req.headers["x-ingest-token"] !== job.token && url.searchParams.get("token") !== job.token) {
-        return sendJson(req, res, 401, { error: "ingest key or job token required" });
-      }
+      if (!owns(job, owner)) return sendJson(req, res, 404, { error: "no such job" });
       return sendJson(req, res, 200, {
         jobId: job.id,
         status: job.status,
@@ -466,6 +398,8 @@ const server = createServer(async (req, res) => {
     return sendJson(req, res, 404, { error: "not found" });
   } catch (err) {
     return sendJson(req, res, 500, { error: err instanceof Error ? err.message : "internal error" });
+  } finally {
+    if (upload) await rm(upload.path, { force: true }).catch(() => {});
   }
 });
 

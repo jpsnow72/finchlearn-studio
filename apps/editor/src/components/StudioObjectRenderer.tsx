@@ -51,7 +51,7 @@ import {
   getProjectBrandKit,
 } from "../brandKit";
 import { getStoredIngest } from "@finch-studio/media";
-import { previewSourceFor, storedIngestProxyUrl } from "../ingestClient";
+import { proxyBlobUrl, previewSourceFor, storedIngestProxyUrl } from "../ingestClient";
 import { fetchSameOriginBlobUrl, fetchStageProxyUrl, mattedStageBlobNeeded } from "../stageBlobSource";
 import {
   animalExpressionOfObject,
@@ -289,10 +289,27 @@ function FootageView({ object }: { object: VideoObject }) {
   // the original stays the export source and the fallback here when
   // the proxy artefact can no longer be loaded.
   const storedIngest = getStoredIngest(object);
+  const proxy = storedIngestProxyUrl(object);
+  const [localProxy, setLocalProxy] = useState<string | null>(null);
+  useEffect(() => {
+    setLocalProxy(null);
+    if (!proxy) return;
+    let live = true;
+    let blob: string | undefined;
+    void proxyBlobUrl(proxy).then((url) => {
+      if (!live) return URL.revokeObjectURL(url);
+      blob = url;
+      setLocalProxy(url);
+    }).catch(() => {});
+    return () => {
+      live = false;
+      if (blob) URL.revokeObjectURL(blob);
+    };
+  }, [proxy]);
   const preview = previewSourceFor({
     originalUrl: object.resource ?? "",
     ingestOutputs: storedIngest?.outputs ?? null,
-    proxyUrl: storedIngestProxyUrl(object),
+    proxyUrl: localProxy,
   });
   const [proxyFailed, setProxyFailed] = useState(false);
   // The CORS drop is recorded per source URL, not as a blanket flag

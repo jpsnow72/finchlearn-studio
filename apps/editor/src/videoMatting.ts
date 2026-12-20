@@ -1,3 +1,4 @@
+import { jobAuth } from "./jobAuth";
 /**
  * videoMatting: editor glue for footage background removal (issue
  * #122, gap G-7), following the footageEditing.ts pattern. The setting
@@ -35,12 +36,11 @@ export type BackgroundRemovalSetting = FootageBackgroundRemoval;
 export type { MatteReplacement };
 
 const EXT = "x-finch-studio";
-const RENDER_KEY = (import.meta.env.VITE_RENDER_KEY as string | undefined) ?? "";
 const MATTE_URL = ((import.meta.env.VITE_MATTE_URL as string | undefined) ?? "").replace(/\/$/, "");
 const MATTE_ASSET_BASE = ((import.meta.env.VITE_MATTE_ASSET_BASE as string | undefined) ?? "").replace(/\/$/, "");
 /** Model version string the live finch-matte service reports. */
 export const MATTE_SERVICE_MODEL_VERSION = "rvm_mobilenetv3_fp32@v1.0.0";
-export const matteRenderConfigured = Boolean(MATTE_URL && RENDER_KEY);
+export const matteRenderConfigured = Boolean(MATTE_URL);
 export const matteJobConfigured = matteRenderConfigured;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -305,13 +305,13 @@ export async function requestMatteJob(
   if (request.sourceBlob) {
     beginInit = {
       method: "POST",
-      headers: { "x-render-key": RENDER_KEY, "content-type": request.sourceBlob.type || "video/mp4" },
+      headers: { ...await jobAuth(), "content-type": request.sourceBlob.type || "video/mp4" },
       body: request.sourceBlob,
     };
   } else if (sourceUrl) {
     beginInit = {
       method: "POST",
-      headers: { "x-render-key": RENDER_KEY, "content-type": "application/json" },
+      headers: { ...await jobAuth(), "content-type": "application/json" },
       body: JSON.stringify({ sourceUrl }),
     };
   } else {
@@ -329,7 +329,7 @@ export async function requestMatteJob(
   for (;;) {
     if (Date.now() > deadline) throw new Error("the matte job timed out (30 minutes)");
     await sleep(3000);
-    const poll = await fetchFn(`${baseUrl}/matte-jobs/${encodeURIComponent(jobId)}`, { headers: { "x-render-token": token } });
+    const poll = await fetchFn(`${baseUrl}/matte-jobs/${encodeURIComponent(jobId)}`, { headers: { ...await jobAuth(), "x-render-token": token } });
     if (!poll.ok) continue;
     const state = (await poll.json()) as MatteJobState;
     if (state.state === "done") return { jobId, token, matte: buildMatteDescriptorFromJobState(request, jobId, state, token) };

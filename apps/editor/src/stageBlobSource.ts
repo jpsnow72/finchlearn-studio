@@ -15,15 +15,8 @@
  * 1. Blob: fetch the preview bytes with a normal CORS fetch and play
  *    them through a blob object URL. A blob URL is same-origin, so
  *    its frames are always canvas-readable.
- * 2. Ingest fetch-through: when the host refuses CORS, ask the ingest
- *    service to fetch the source server-side (its job contract takes
- *    a sourceUrl) and play the finished proxy artefact, which the
- *    service serves with CORS for the Studio origins. The job
- *    identity here is a SHA-256 of the source URL, not of the content:
- *    the browser cannot hash bytes it cannot read. The service
- *    dedupes on that identity, a later true ingest (which hashes the
- *    real bytes) creates its own job, and nothing from this path is
- *    stamped onto the project.
+ * 2. Ingest can transcode readable uploads. A host that denies CORS
+ *    requires a local import before the user can request a proxy.
  *
  * A no-cors opaque fetch is NOT a route: verified firsthand in
  * headless Chromium (session 69) that an opaque response body reads
@@ -34,7 +27,7 @@
  * worse than before and the composite failure stays honest.
  */
 import {
-  ingestArtefactUrl,
+  ingestArtefactUrl, proxyBlobUrl,
   ingestConfigured,
   pollIngestJob,
   requestIngestJob,
@@ -61,8 +54,8 @@ export async function fetchSameOriginBlobUrl(
   }
 }
 
-export async function hashSourceUrl(url: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(url));
+export async function hashSourceBytes(bytes: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -70,7 +63,7 @@ export async function hashSourceUrl(url: string): Promise<string> {
  * One-shot readable-source resolution for the export path, which
  * preloads every footage element before its frame loop: for footage
  * with a ready matte, resolve the blob route, then the ingest
- * fetch-through, then the original URL. Non-matted footage and
+ * proxy, then the original URL. Non-matted footage and
  * non-http sources keep the original untouched, exactly as before.
  */
 export async function resolveReadableFootageSrc(
@@ -90,18 +83,23 @@ export async function resolveReadableFootageSrc(
 
 export interface StageProxyDeps {
   configured: boolean;
-  hash: (url: string) => Promise<string>;
+  source: (url: string) => Promise<{ contentHash: string; bytes: ArrayBuffer }>;
   request: typeof requestIngestJob;
   poll: typeof pollIngestJob;
-  artefactUrl: typeof ingestArtefactUrl;
+  artefactUrl: (...args: Parameters<typeof ingestArtefactUrl>) => string | Promise<string>;
 }
 
 const defaultStageProxyDeps: StageProxyDeps = {
   configured: ingestConfigured,
-  hash: hashSourceUrl,
+  source: async (url) => {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("Source unavailable");
+    const bytes = await response.arrayBuffer();
+    return { bytes, contentHash: await hashSourceBytes(bytes) };
+  },
   request: requestIngestJob,
   poll: pollIngestJob,
-  artefactUrl: ingestArtefactUrl,
+  artefactUrl: (...args) => proxyBlobUrl(ingestArtefactUrl(...args)),
 };
 
 export async function fetchStageProxyUrl(
@@ -110,17 +108,17 @@ export async function fetchStageProxyUrl(
 ): Promise<string | null> {
   if (!deps.configured || !src.startsWith("https://")) return null;
   try {
-    const contentHash = await deps.hash(src);
+    const { contentHash, bytes } = await deps.source(src);
     const handle = await deps.request({
       sourceR2Key: `url-source/${contentHash}`,
       contentHash,
       kind: "video",
-      sourceUrl: src,
+      bytes,
     });
     if (!handle) return null;
     const final = await deps.poll(handle, { intervalMs: 2000, timeoutMs: 180_000 });
     if (final.status !== "done" || !final.outputs?.proxy) return null;
-    return deps.artefactUrl(handle, "proxy-720p.mp4");
+    return await deps.artefactUrl(handle, "proxy-720p.mp4");
   } catch {
     return null;
   }

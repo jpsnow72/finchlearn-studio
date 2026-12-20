@@ -6,10 +6,12 @@ narration mix, burned captions), the page POSTs the MP4 back, and
 FFmpeg finishes it (loudnorm to -16 LUFS when audio exists, faststart).
 
 ## API
-- `POST /jobs` — header `x-render-key`; body `{project, width, height, captions}` → `{jobId, token}`
-- `POST /jobs/:id/result` — header `x-render-token`; raw MP4 body (render page callback)
-- `GET /jobs/:id` — key or token → `{state, error, sizeBytes}` (queued/rendering/processing/done/error)
-- `GET /jobs/:id/file?token=` — the finished MP4
+All job routes require the owner's Supabase bearer access token except the internal callback.
+- POST /jobs accepts project, width, height and captions and returns jobId.
+- POST /matting/jobs accepts matte parameters and returns jobId.
+- POST /jobs/:id/result requires the render page's private x-render-token callback grant.
+- GET /jobs/:id returns state and metadata.
+- GET /jobs/:id/file returns the finished MP4.
 - `GET /health`
 
 Caps: project ≤ 10 min, ≤ 1920×1080, one job at a time, job files
@@ -24,9 +26,11 @@ silent voice swap.
    sources were switched to ftp.halifax.rwth-aachen.de, backup at
    /root/ubuntu.sources.bak.)
 2. Copy this directory to `/opt/finch-render`, `npm install --omit=dev`.
-3. `/opt/finch-render/render.env` with `RENDER_KEY=<random>` (600 perms).
-   The same value goes into the editor build as `VITE_RENDER_KEY`
-   alongside `VITE_RENDER_URL=https://render.finchlearn.com`.
+3. Copy services/jobAccess.mjs to /opt/jobAccess.mjs alongside the service directories.
+   Set SUPABASE_URL and SUPABASE_ANON_KEY in the server environment for the
+   Studio project. Configure VITE_RENDER_URL in the editor.
+   Grant studio_render=true in server-managed app_metadata only to eligible users.
+   Both /jobs and /matting/jobs count toward two active jobs per user and 16 per process.
 4. `finch-render.service` → `/etc/systemd/system/`, enable + start.
 5. TLS/reverse proxy: the VPS already runs nginx on 80/443, so use
    `nginx-render.conf` → `/etc/nginx/sites-available/render` and

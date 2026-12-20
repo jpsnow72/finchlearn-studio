@@ -4,7 +4,7 @@
  * frames. Hosts that serve no CORS headers fail the CORS-mode element
  * load and taint the canvas on the plain fallback. Route 1 fetches
  * the preview bytes into a same-origin blob URL. Route 2 asks the
- * ingest service to fetch the source server-side and plays its
+ * ingest service to process uploaded bytes and plays its
  * CORS-served proxy artefact. A no-cors opaque fetch is not a route:
  * its body reads back as zero bytes to script (verified firsthand).
  */
@@ -13,7 +13,7 @@ import {
   fetchSameOriginBlobUrl,
   resolveReadableFootageSrc,
   fetchStageProxyUrl,
-  hashSourceUrl,
+  hashSourceBytes,
   mattedStageBlobNeeded,
   type StageFetch,
   type StageProxyDeps,
@@ -54,10 +54,10 @@ describe("fetchSameOriginBlobUrl (issue #122)", () => {
   });
 });
 
-describe("hashSourceUrl (issue #122)", () => {
-  it("is the SHA-256 hex of the URL text", async () => {
-    expect(await hashSourceUrl("https://www.w3schools.com/html/mov_bbb.mp4")).toBe(
-      "c85178e8c7cc127da9b5a6602a59c4486a9b78e749475fbb8be4cef236dd6cb8",
+describe("hashSourceBytes (issue #122)", () => {
+  it("is the SHA-256 hex of the original bytes", async () => {
+    expect(await hashSourceBytes(new Uint8Array([97, 98, 99]).buffer)).toBe(
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
     );
   });
 });
@@ -66,7 +66,7 @@ describe("fetchStageProxyUrl (issue #122)", () => {
   const handle = { jobId: "ingest-abc", token: "tok", deduped: false };
   const deps = (patch: Partial<StageProxyDeps> = {}): StageProxyDeps => ({
     configured: true,
-    hash: async () => "ab12",
+    source: async () => ({ contentHash: "ab12", bytes: new ArrayBuffer(1) }),
     request: vi.fn(async () => handle) as StageProxyDeps["request"],
     poll: vi.fn(async () => ({
       status: "done", attempts: 1, error: null,
@@ -77,7 +77,7 @@ describe("fetchStageProxyUrl (issue #122)", () => {
     ...patch,
   });
 
-  it("requests a URL-identity job and returns the proxy artefact URL", async () => {
+  it("requests a byte upload and returns the proxy artefact URL", async () => {
     const d = deps();
     const url = await fetchStageProxyUrl("https://w.example/v.mp4", d);
     expect(url).toBe("https://ingest.example/jobs/ingest-abc/file/proxy-720p.mp4");
@@ -85,7 +85,7 @@ describe("fetchStageProxyUrl (issue #122)", () => {
       sourceR2Key: "url-source/ab12",
       contentHash: "ab12",
       kind: "video",
-      sourceUrl: "https://w.example/v.mp4",
+      bytes: new ArrayBuffer(1),
     });
   });
 

@@ -1,3 +1,5 @@
+vi.mock("../supabase", () => ({ currentSession: async () => ({ access_token: "test" }) }));
+import { vi } from "vitest";
 import { describe, expect, it } from "vitest";
 import { computePeaks, derivedIngestKey } from "@finch-studio/media";
 import {
@@ -14,7 +16,7 @@ const HASH = "c".repeat(64);
 
 const input = {
   sourceR2Key: "u/user1/take1.mp4",
-  sourceUrl: "https://media.example/signed/take1.mp4",
+  bytes: new ArrayBuffer(1),
   contentHash: HASH,
   kind: "video" as const,
   width: 1920,
@@ -34,7 +36,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 describe("ingest client", () => {
   it("no-ops when the ingest service is not configured in this build", async () => {
-    // Vitest runs without VITE_INGEST_URL / VITE_INGEST_KEY.
+    // Vitest runs without VITE_INGEST_URL.
     await expect(requestIngestJob(input)).resolves.toBeNull();
   });
 
@@ -59,18 +61,18 @@ describe("ingest client", () => {
     expect(final.error).toBe("ffmpeg exited 1");
   });
 
-  it("reads job state with the job token", async () => {
+  it("reads job state with session authorization", async () => {
     let seenUrl = "";
     let seenToken: string | null = null;
     const fetchFn: IngestFetch = async (url, init) => {
       seenUrl = url;
-      seenToken = new Headers(init?.headers).get("x-ingest-token");
+      seenToken = new Headers(init?.headers).get("authorization");
       return jsonResponse({ status: "running", attempts: 1, error: null, outputs: null });
     };
     const state = await fetchIngestJobState({ jobId: "ingest-abc", token: "sek", deduped: false }, fetchFn);
     expect(state.status).toBe("running");
     expect(seenUrl).toContain("/jobs/ingest-abc");
-    expect(seenToken).toBe("sek");
+    expect(seenToken).toBe("Bearer test");
   });
 });
 

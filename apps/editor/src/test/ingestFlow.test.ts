@@ -84,7 +84,7 @@ describe("ingest flow for a video added by URL", () => {
     }));
     expect(outcome).toEqual({ status: "done", jobId: `ingest-${HASH.slice(0, 32)}` });
     expect(seenInput).toMatchObject({
-      sourceUrl: URL,
+      bytes: expect.any(ArrayBuffer),
       contentHash: HASH,
       kind: "video",
       sourceR2Key: `url-source/${HASH}`,
@@ -95,7 +95,7 @@ describe("ingest flow for a video added by URL", () => {
     const statuses = patches.map((p) => ingestOf(p).status);
     expect(statuses).toEqual(["queued", "running", "done"]);
     const finalExt = patches.at(-1)?.extensions?.["x-finch-studio"] as { ingestProxyUrl?: string };
-    expect(finalExt.ingestProxyUrl).toContain("/file/proxy-720p.mp4?token=tok");
+    expect(finalExt.ingestProxyUrl).toContain("/file/proxy-720p.mp4");
   });
 
   it("stamps the failure and reports it when the job fails", async () => {

@@ -1,50 +1,10 @@
-/**
- * finch-asr — the FinchLearn Studio speech recognition service (#43).
- *
- * TARGET LOCATION (ship point): the InterServer VPS, alongside
- * finch-render, at /opt/finch-asr, public name asr.finchlearn.com.
- * This directory is the source of truth in the Studio repo; it is NOT
- * deployed by this lane. See README.md in this directory for the
- * deploy steps and the secret names that must be set.
- *
- * A deliberately small job service, shaped like finch-render:
- *   POST /jobs        (x-asr-key)  {clipId, contentHash, r2Key?,
- *                                   sourceUrl?, language?}
- *                     -> 202 {jobId}
- *   GET  /jobs/:id    (x-asr-key)  -> {jobId, state, error, transcript}
- *   GET  /health      -> {ok, queued, running}
- *
- * Job flow: fetch the clip bytes (sourceUrl, which in production is a
- * short lived signed URL the media worker mints for the r2Key), extract
- * a 16 kHz mono WAV with FFmpeg when the source is footage or a
- * container FFmpeg understands better than the engine, then call the
- * recognition engine behind the same port the client package defines
- * (@finch-studio/media transcript.ts, TranscriptionEngine). The first
- * binding is an OpenAI Whisper style endpoint (verbose_json with word
- * timestamps). One job at a time: the box is small and ASR is
- * CPU and network bound, so a queue beats contention.
- *
- * The transcript returned on a finished job is the canonical
- * ClipTranscript (word level start/end in ms into the source clip,
- * confidence only where the engine reports it, plus the content hash
- * the job was queued with, so the caller can verify it still matches
- * the clip before storing it).
- *
- * Env (values come from the service env file, never from code):
- *   ASR_KEY            (required) shared key the editor / media worker present
- *   OPENAI_API_KEY     (required for the whisper-api binding) engine key
- *   WHISPER_API_URL    engine base URL, default https://api.openai.com/v1
- *   WHISPER_MODEL      default whisper-1
- *   PORT               default 8799
- *   JOB_DIR            default /var/lib/finch-asr/jobs
- */
+import { account, full, owns, inputOptions, receive, uploadMetadata } from "../jobAccess.mjs";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdir, writeFile, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 
 const PORT = Number(process.env.PORT ?? 8799);
-const ASR_KEY = process.env.ASR_KEY ?? "";
 const ENGINE_BASE = (process.env.WHISPER_API_URL ?? "https://api.openai.com/v1").replace(/\/$/, "");
 const ENGINE_KEY = process.env.OPENAI_API_KEY ?? "";
 const ENGINE_MODEL = process.env.WHISPER_MODEL ?? "whisper-1";
@@ -58,10 +18,6 @@ const ALLOWED_ORIGINS = new Set([
   "http://localhost:5173",
 ]);
 
-if (!ASR_KEY) {
-  console.error("ASR_KEY is required");
-  process.exit(1);
-}
 if (!ENGINE_KEY) {
   console.error("OPENAI_API_KEY is required for the whisper-api binding");
   process.exit(1);
@@ -77,7 +33,7 @@ function corsHeaders(req) {
   return {
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET, POST, OPTIONS",
-    "access-control-allow-headers": "content-type, x-asr-key",
+    "access-control-allow-headers": "content-type, authorization, x-job-metadata",
     vary: "Origin",
   };
 }
@@ -90,24 +46,6 @@ function sendJson(req, res, status, body) {
     ...corsHeaders(req),
   });
   res.end(text);
-}
-
-function readBody(req, limitBytes) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    req.on("data", (chunk) => {
-      size += chunk.length;
-      if (size > limitBytes) {
-        reject(new Error("body too large"));
-        req.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
-  });
 }
 
 function run(cmd, args, timeoutMs) {
@@ -226,25 +164,16 @@ async function transcribeWithWhisper(audioPath, fileName, language) {
 
 async function processJob(job) {
   const dir = `${JOB_DIR}/${job.id}`;
-  await mkdir(dir, { recursive: true });
   try {
+    await mkdir(dir, { recursive: true });
     job.state = "transcribing";
-    if (!job.sourceUrl) {
-      throw new Error("job has no sourceUrl: the caller must mint a signed URL for the r2Key");
-    }
-    const res = await fetch(job.sourceUrl);
-    if (!res.ok) throw new Error(`clip fetch returned ${res.status}`);
-    const bytes = Buffer.from(await res.arrayBuffer());
-    if (bytes.length === 0) throw new Error("clip is empty");
-    if (bytes.length > MAX_CLIP_BYTES) throw new Error("clip exceeds the ASR size cap");
-    const sourcePath = `${dir}/source`;
-    await writeFile(sourcePath, bytes);
+    const sourcePath = job.sourcePath;
     // Normalize to 16 kHz mono WAV: footage containers become plain
     // audio, and the engine gets the format Whisper handles best.
     const audioPath = `${dir}/audio.wav`;
     await run(
       "ffmpeg",
-      ["-y", "-v", "error", "-i", sourcePath, "-vn", "-ar", "16000", "-ac", "1", audioPath],
+      ["-y", "-v", "error", ...inputOptions, "-i", sourcePath, "-vn", "-ar", "16000", "-ac", "1", audioPath],
       JOB_TIMEOUT_MS,
     );
     await stat(audioPath);
@@ -256,6 +185,7 @@ async function processJob(job) {
     job.error = err instanceof Error ? err.message : String(err);
     console.error(`job ${job.id} failed:`, job.error);
   } finally {
+    await rm(job.sourcePath, { force: true }).catch(() => {});
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
@@ -283,6 +213,8 @@ setInterval(() => {
 }, 600_000).unref();
 
 const server = createServer(async (req, res) => {
+  let upload;
+  res.setHeader("Cache-Control", "private, no-store");
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
     if (req.method === "OPTIONS") {
@@ -291,24 +223,28 @@ const server = createServer(async (req, res) => {
       return;
     }
 
+    const owner = url.pathname === "/health" ? null : await account(req, "asr");
+    if (url.pathname !== "/health" && !owner) {
+      return sendJson(req, res, 401, { error: "authorized account required" });
+    }
+
     if (req.method === "POST" && url.pathname === "/jobs") {
-      if (req.headers["x-asr-key"] !== ASR_KEY) {
-        return sendJson(req, res, 401, { error: "asr key required" });
-      }
-      const body = JSON.parse((await readBody(req, 1024 * 1024)).toString("utf8"));
+      const body = uploadMetadata(req.headers);
+      if (!body) return sendJson(req, res, 400, { error: "binary upload required" });
       const clipId = typeof body?.clipId === "string" ? body.clipId : "";
       const contentHash = typeof body?.contentHash === "string" ? body.contentHash : "";
       if (!clipId || !contentHash) {
         return sendJson(req, res, 400, { error: "clipId and contentHash are required" });
       }
-      if (!body?.r2Key && !body?.sourceUrl) {
-        return sendJson(req, res, 400, { error: "r2Key or sourceUrl is required" });
-      }
+      upload = await receive(req, JOB_DIR, MAX_CLIP_BYTES);
+      if (!upload.hash) return sendJson(req, res, 400, { error: "empty clip" });
+      const hash = upload.hash;
       // Idempotent queueing: an identical in-flight job is returned,
       // never duplicated. A ready result is the caller's to store; a
       // changed clip arrives with a different contentHash and queues.
       for (const existing of jobs.values()) {
         if (
+          owns(existing, owner) && existing.hash === hash && existing.language === body.language &&
           existing.clipId === clipId &&
           existing.contentHash === contentHash &&
           (existing.state === "queued" || existing.state === "transcribing")
@@ -316,18 +252,21 @@ const server = createServer(async (req, res) => {
           return sendJson(req, res, 202, { jobId: existing.id });
         }
       }
+      if (full(jobs, owner)) return sendJson(req, res, 429, { error: "job limit reached" });
       const job = {
+        owner,
         id: randomUUID(),
         clipId,
         contentHash,
-        r2Key: typeof body.r2Key === "string" ? body.r2Key : undefined,
-        sourceUrl: typeof body.sourceUrl === "string" ? body.sourceUrl : undefined,
+        sourcePath: upload.path,
+        hash,
         language: typeof body.language === "string" ? body.language : undefined,
         state: "queued",
         error: null,
         transcript: null,
         createdAt: Date.now(),
       };
+      upload = null;
       jobs.set(job.id, job);
       queue.push(job);
       void pump();
@@ -336,11 +275,8 @@ const server = createServer(async (req, res) => {
 
     const jobMatch = url.pathname.match(/^\/jobs\/([\w-]+)$/);
     if (req.method === "GET" && jobMatch) {
-      if (req.headers["x-asr-key"] !== ASR_KEY) {
-        return sendJson(req, res, 401, { error: "asr key required" });
-      }
       const job = jobs.get(jobMatch[1]);
-      if (!job) return sendJson(req, res, 404, { error: "no such job" });
+      if (!owns(job, owner)) return sendJson(req, res, 404, { error: "no such job" });
       return sendJson(req, res, 200, {
         jobId: job.id,
         state: job.state,
@@ -355,6 +291,8 @@ const server = createServer(async (req, res) => {
     return sendJson(req, res, 404, { error: "not found" });
   } catch (err) {
     return sendJson(req, res, 500, { error: err instanceof Error ? err.message : "internal error" });
+  } finally {
+    if (upload) await rm(upload.path, { force: true }).catch(() => {});
   }
 });
 

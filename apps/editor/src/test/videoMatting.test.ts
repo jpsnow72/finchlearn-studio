@@ -1,3 +1,5 @@
+vi.mock("../supabase", () => ({ currentSession: async () => ({ access_token: "test" }) }));
+import { vi } from "vitest";
 /**
  * Video matting editor glue (issue #122): metadata round trip through
  * the x-finch-studio extension, the finch-matte job client
@@ -66,7 +68,7 @@ describe("matte pipeline with a fake adapter", () => {
 
 describe("finch-matte job client (live service contract)", () => {
   const base = "https://render.finchlearn.com";
-  it("posts raw source bytes to /matte-jobs, polls with the job token, and builds the descriptor from the job response", async () => {
+  it("posts raw source bytes to /matte-jobs, polls with session authorization, and builds the descriptor from the job response", async () => {
     const calls: { url: string; init?: Record<string, unknown> }[] = [];
     let polls = 0;
     const fetchFn = async (url: string, init?: Record<string, unknown>) => {
@@ -90,7 +92,7 @@ describe("finch-matte job client (live service contract)", () => {
     expect(calls[0].url).toBe(`${base}/matte-jobs`);
     const post = calls[0].init as { method: string; headers: Record<string, string>; body: unknown };
     expect(post.method).toBe("POST");
-    expect(post.headers["x-render-key"]).toBeDefined();
+    expect(post.headers["authorization"]).toBeDefined();
     expect(post.headers["content-type"]).toBe("video/mp4");
     expect(post.body).toBe(blob);
     expect(calls[1].url).toBe(`${base}/matte-jobs/job-1`);

@@ -13,7 +13,7 @@ import {
   embedPendingStorageKey,
   embedReturnStorageKey,
   loadPendingReturn,
-  mintHandoff,
+  matchesHandoffAccount,
   parseFinishPayload,
   resolveEmbed,
   verifyHandoff,
@@ -22,7 +22,17 @@ import {
   type HandoffClaims,
 } from "../embed";
 
-const SECRET = "test-handoff-secret";
+const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+const PUBLIC = JSON.stringify(await crypto.subtle.exportKey("jwk", keys.publicKey));
+
+async function mintHandoff(payload: HandoffClaims) {
+  const encode = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const json = (value: unknown) => encode(new TextEncoder().encode(JSON.stringify(value)));
+  const input = json({alg: "ES256"}) + "." + json(payload);
+  const signature = await crypto.subtle.sign({name: "ECDSA", hash: "SHA-256"}, keys.privateKey, new TextEncoder().encode(input));
+  return input + "." + encode(new Uint8Array(signature));
+}
+
 const NOW = 1_800_000_000;
 
 function claims(overrides: Partial<HandoffClaims> = {}): HandoffClaims {
@@ -88,8 +98,8 @@ const renderResult: FinishRenderResult = {
 
 describe("handoff verification", () => {
   it("accepts a correctly signed, in-window handoff", async () => {
-    const token = await mintHandoff(claims(), SECRET);
-    const result = await verifyHandoff(token, { secret: SECRET, nowSeconds: NOW });
+    const token = await mintHandoff(claims());
+    const result = await verifyHandoff(token, { publicKey: PUBLIC, nowSeconds: NOW });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.context.userId).toBe("user-1");
@@ -99,45 +109,28 @@ describe("handoff verification", () => {
     expect(result.context.returnOrigin).toBe("https://finchlearn.com");
   });
 
-  it("accepts the two part token form when minted as two parts", async () => {
-    // A two part token signs the payload segment alone; it is a
-    // different minting, not a three part token with the header cut off.
-    const payloadSegment = await mintHandoff(claims(), SECRET).then(
-      (t) => t.split(".")[1]!,
-    );
-    const key = await crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode(SECRET),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"],
-    );
-    const signature = new Uint8Array(
-      await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payloadSegment)),
-    );
-    let binary = "";
-    for (const byte of signature) binary += String.fromCharCode(byte);
-    const signatureSegment = btoa(binary)
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_")
-      .replace(/=+$/, "");
-    const result = await verifyHandoff(`${payloadSegment}.${signatureSegment}`, {
-      secret: SECRET,
-      nowSeconds: NOW,
-    });
-    expect(result.ok).toBe(true);
+  it("rejects legacy tokens and unapproved return origins", async () => {
+    const token = await mintHandoff(claims({ returnOrigin: "https://other.example" }));
+    expect((await verifyHandoff(token, { publicKey: PUBLIC, nowSeconds: NOW })).ok).toBe(false);
+    expect((await verifyHandoff("a.b", { publicKey: PUBLIC })).ok).toBe(false);
+  });
+
+  it("requires the verified subject", () => {
+    expect(matchesHandoffAccount(context, undefined)).toBe(false);
+    expect(matchesHandoffAccount(context, "another")).toBe(false);
+    expect(matchesHandoffAccount(context, context.userId)).toBe(true);
   });
 
   it("accepts a userId claim as the sub alias", async () => {
     const { sub: _sub, ...rest } = claims();
-    const token = await mintHandoff({ ...rest, userId: "user-9" }, SECRET);
-    const result = await verifyHandoff(token, { secret: SECRET, nowSeconds: NOW });
+    const token = await mintHandoff({ ...rest, userId: "user-9" });
+    const result = await verifyHandoff(token, { publicKey: PUBLIC, nowSeconds: NOW });
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.context.userId).toBe("user-9");
   });
 
   it("rejects a tampered payload", async () => {
-    const token = await mintHandoff(claims(), SECRET);
+    const token = await mintHandoff(claims());
     const [header, , signature] = token.split(".");
     const forgedBytes = new TextEncoder().encode(
       JSON.stringify(claims({ courseId: "course-2" })),
@@ -149,32 +142,32 @@ describe("handoff verification", () => {
       .replace(/\//g, "_")
       .replace(/=+$/, "");
     const forged = `${header}.${forgedPayload}.${signature}`;
-    const result = await verifyHandoff(forged, { secret: SECRET, nowSeconds: NOW });
+    const result = await verifyHandoff(forged, { publicKey: PUBLIC, nowSeconds: NOW });
     expect(result).toEqual({ ok: false, reason: "bad_signature" });
   });
 
-  it("rejects the wrong secret and a garbage token", async () => {
-    const token = await mintHandoff(claims(), SECRET);
+  it("rejects the invalid public key and a garbage token", async () => {
+    const token = await mintHandoff(claims());
     expect(
-      await verifyHandoff(token, { secret: "other-secret", nowSeconds: NOW }),
+      await verifyHandoff(token, { publicKey: "other-secret", nowSeconds: NOW }),
     ).toEqual({ ok: false, reason: "bad_signature" });
-    expect(await verifyHandoff("not-a-token", { secret: SECRET, nowSeconds: NOW })).toEqual({
+    expect(await verifyHandoff("not-a-token", { publicKey: PUBLIC, nowSeconds: NOW })).toEqual({
       ok: false,
       reason: "malformed",
     });
   });
 
   it("rejects an expired handoff", async () => {
-    const token = await mintHandoff(claims({ iat: NOW - 1200, exp: NOW - 600 }), SECRET);
-    expect(await verifyHandoff(token, { secret: SECRET, nowSeconds: NOW })).toEqual({
+    const token = await mintHandoff(claims({ iat: NOW - 1200, exp: NOW - 600 }));
+    expect(await verifyHandoff(token, { publicKey: PUBLIC, nowSeconds: NOW })).toEqual({
       ok: false,
       reason: "expired",
     });
   });
 
   it("rejects a handoff addressed to someone else", async () => {
-    const token = await mintHandoff(claims({ aud: "someone-else" }), SECRET);
-    expect(await verifyHandoff(token, { secret: SECRET, nowSeconds: NOW })).toEqual({
+    const token = await mintHandoff(claims({ aud: "someone-else" }));
+    expect(await verifyHandoff(token, { publicKey: PUBLIC, nowSeconds: NOW })).toEqual({
       ok: false,
       reason: "wrong_audience",
     });
@@ -182,24 +175,24 @@ describe("handoff verification", () => {
 
   it("rejects a handoff with a missing course or block claim", async () => {
     const { blockId: _blockId, ...rest } = claims();
-    const token = await mintHandoff(rest as HandoffClaims, SECRET);
-    expect(await verifyHandoff(token, { secret: SECRET, nowSeconds: NOW })).toEqual({
+    const token = await mintHandoff(rest as HandoffClaims);
+    expect(await verifyHandoff(token, { publicKey: PUBLIC, nowSeconds: NOW })).toEqual({
       ok: false,
       reason: "missing_claim",
     });
   });
 
   it("rejects an over-long handoff lifetime", async () => {
-    const token = await mintHandoff(claims({ exp: NOW + 7200 }), SECRET);
-    expect(await verifyHandoff(token, { secret: SECRET, nowSeconds: NOW })).toEqual({
+    const token = await mintHandoff(claims({ exp: NOW + 7200 }));
+    expect(await verifyHandoff(token, { publicKey: PUBLIC, nowSeconds: NOW })).toEqual({
       ok: false,
       reason: "lifetime_too_long",
     });
   });
 
-  it("fails closed when no secret is configured", async () => {
-    const token = await mintHandoff(claims(), SECRET);
-    expect(await verifyHandoff(token, { secret: "", nowSeconds: NOW })).toEqual({
+  it("fails closed when no public key is configured", async () => {
+    const token = await mintHandoff(claims());
+    expect(await verifyHandoff(token, { publicKey: "", nowSeconds: NOW })).toEqual({
       ok: false,
       reason: "not_configured",
     });
@@ -208,9 +201,9 @@ describe("handoff verification", () => {
 
 describe("embed resolution: create vs edit mode", () => {
   it("opens create mode from a create handoff", async () => {
-    const token = await mintHandoff(claims({ mode: "create" }), SECRET);
+    const token = await mintHandoff(claims({ mode: "create" }));
     const resolved = await resolveEmbed(`?embed=finchlearn&handoff=${token}`, {
-      secret: SECRET,
+      publicKey: PUBLIC,
       nowSeconds: NOW,
     });
     expect(resolved.kind).toBe("handoff");
@@ -220,9 +213,9 @@ describe("embed resolution: create vs edit mode", () => {
   });
 
   it("opens edit mode with the bound project id", async () => {
-    const token = await mintHandoff(claims({ mode: "edit", projectId: "proj-1" }), SECRET);
+    const token = await mintHandoff(claims({ mode: "edit", projectId: "proj-1" }));
     const resolved = await resolveEmbed(`?embed=finchlearn&handoff=${token}`, {
-      secret: SECRET,
+      publicKey: PUBLIC,
       nowSeconds: NOW,
     });
     expect(resolved.kind).toBe("handoff");
@@ -232,9 +225,9 @@ describe("embed resolution: create vs edit mode", () => {
   });
 
   it("rejects an edit handoff with no project id", async () => {
-    const token = await mintHandoff(claims({ mode: "edit" }), SECRET);
+    const token = await mintHandoff(claims({ mode: "edit" }));
     const resolved = await resolveEmbed(`?handoff=${token}`, {
-      secret: SECRET,
+      publicKey: PUBLIC,
       nowSeconds: NOW,
     });
     expect(resolved).toEqual({ kind: "invalid", reason: "missing_claim" });
@@ -242,18 +235,18 @@ describe("embed resolution: create vs edit mode", () => {
 
   it("fails closed on an embed surface with no handoff", async () => {
     const resolved = await resolveEmbed("?embed=finchlearn&courseId=c&blockId=b", {
-      secret: SECRET,
+      publicKey: PUBLIC,
       nowSeconds: NOW,
     });
     expect(resolved.kind).toBe("invalid");
   });
 
   it("keeps the legacy local bridge and the standalone surface", async () => {
-    expect(await resolveEmbed("?embed=obj-7", { secret: SECRET })).toEqual({
+    expect(await resolveEmbed("?embed=obj-7", { publicKey: PUBLIC })).toEqual({
       kind: "legacy",
       objectId: "obj-7",
     });
-    expect(await resolveEmbed("", { secret: SECRET })).toEqual({ kind: "none" });
+    expect(await resolveEmbed("", { publicKey: PUBLIC })).toEqual({ kind: "none" });
   });
 });
 

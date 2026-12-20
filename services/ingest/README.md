@@ -23,9 +23,9 @@ by its tests. This service mirrors the small pure pieces (job id,
 derived keys, plan, peaks math) because it is plain Node outside the
 workspace; keep them in step with the package.
 
-Identity is the content hash (SHA-256 hex of the source bytes):
+Jobs are scoped to the authenticated owner and verified SHA-256 of the source bytes.
 
-- Job id: `ingest-<hash[0:32]>`
+- Job id: `ingest-<SHA256 of JSON array [owner, hash]>`
 - Derived keys: `derived/<hash[0:2]>/<hash>/proxy-720p.mp4`,
   `derived/<hash[0:2]>/<hash>/peaks.json`,
   `derived/<hash[0:2]>/<hash>/thumbs-strip.jpg`
@@ -36,15 +36,15 @@ failed job under the attempt cap is requeued on re-post.
 
 ## API
 
-- `POST /jobs` — header `x-ingest-key`; body `{sourceR2Key, sourceUrl,
-  contentHash, kind, width?, height?, durationMs?, assetId?}` returns
-  `{jobId, token, status, deduped}`. `sourceUrl` is a short-lived
-  signed https GET URL for the original, issued by the caller through
-  the finch-media Worker; this service holds no R2 credentials.
-- `GET /jobs/:id` — ingest key or job token returns `{jobId, status,
-  attempts, error, outputs}` where `outputs` is the manifest from the
-  media contract (proxy / peaks / thumbnails / probed).
-- `GET /jobs/:id/file/<artefact>?token=<token>` — one artefact file
+Use the owner's Supabase bearer access token for all job routes.
+POST /jobs takes application/octet-stream original bytes and x-job-metadata
+containing encodeURIComponent(JSON.stringify(metadata)). No source URLs.
+The editor must have read access to the original. Uploads use private
+temporary files, so reserve disk space and limit concurrent requests at the proxy.
+Metadata includes sourceR2Key (label only), contentHash and kind.
+- POST returns jobId, status and deduped.
+- GET /jobs/:id returns jobId, status, attempts, error and outputs.
+- GET /jobs/:id/file/<artefact> returns the file
   (`proxy-720p.mp4`, `peaks.json`, or `thumbs-strip.jpg`), only when
   the job is done.
 - `GET /health`
@@ -62,11 +62,9 @@ build and holds no database; no migration is involved.
 1. Install: `ffmpeg` (already present for finch-render), Node 22 at
    /opt/node22 (already present). No npm dependencies.
 2. Copy this directory to `/opt/finch-ingest`.
-3. `/opt/finch-ingest/ingest.env` with `INGEST_KEY=<random>` (600
-   perms). The same value goes into the editor build as
-   `VITE_INGEST_KEY` alongside
-   `VITE_INGEST_URL=https://ingest.finchlearn.com`. Secret names only:
-   `INGEST_KEY` / `VITE_INGEST_KEY`, `VITE_INGEST_URL`.
+3. Copy services/jobAccess.mjs to /opt/jobAccess.mjs alongside the service directories.
+   Set SUPABASE_URL and SUPABASE_ANON_KEY in the server environment for the
+   Studio project. Configure VITE_INGEST_URL in the editor.
 4. `finch-ingest.service` to `/etc/systemd/system/`, enable and start.
    The service listens on 127.0.0.1:8799 (verify the port is free on
    the box at deploy time; finch-render uses 8797).
@@ -74,11 +72,5 @@ build and holds no database; no migration is involved.
    `/etc/nginx/sites-available/ingest` and
    `certbot --nginx -d ingest.finchlearn.com`. DNS:
    `ingest.finchlearn.com` A record to the VPS, DNS-only.
-6. Ship-point R2 step: the worker returns artefacts under their
-   derived keys; storing them into R2 at those keys (so the editor can
-   resolve them through the finch-media Worker like other library
-   media) is wired at ship time, either by the media worker pulling
-   completed jobs or by adding an upload grant step. Until that step
-   lands, artefacts are served by this service's file route and the
-   editor falls back to the original for preview, never for export
-   correctness (export always uses the original anyway).
+6. Serve artifacts through the authenticated file route. Any future R2
+   publisher must namespace derived keys by account and enforce owner access.

@@ -25,15 +25,7 @@
  *     the return survives the popup closing early. The project itself
  *     is never lost: it autosaves locally and syncs to studio_projects.
  *
- * Token format: an HS256 compact JWS (JWT shape),
- *   base64url(header) "." base64url(payload) "." base64url(signature)
- * with header { alg: "HS256", typ: "JWT" }. A two part form
- * (base64url(payload) "." base64url(signature)) is also accepted so the
- * two sides can be reconciled at ship time without a flag day; the
- * signature is HMAC-SHA256 over the signing input either way. The
- * shared secret is build config (VITE_STUDIO_HANDOFF_SECRET), the same
- * trust class as the render and narration app keys already shipped in
- * this bundle. With no secret configured, every handoff is rejected.
+ * Token format: ES256 compact JWS. Only the issuer holds the private key.
  *
  * Payload claims (JSON, camelCase):
  *   v: 1, iss: "finchlearn", aud: "finchlearn-studio",
@@ -62,8 +54,11 @@ export const HANDOFF_CLOCK_SKEW_SECONDS = 60;
 /** Longest handoff lifetime this side accepts, in seconds. */
 export const HANDOFF_MAX_LIFETIME_SECONDS = 30 * 60;
 
-const HANDOFF_SECRET =
-  (import.meta.env.VITE_STUDIO_HANDOFF_SECRET as string | undefined) ?? "";
+const HANDOFF_PUBLIC_KEY = import.meta.env.VITE_STUDIO_HANDOFF_PUBLIC_JWK ?? "";
+
+export function matchesHandoffAccount(context: EmbedContext, id?: string): boolean {
+  return !!id && context.userId === id;
+}
 
 export type EmbedMode = "create" | "edit";
 
@@ -86,6 +81,7 @@ export type HandoffRejectReason =
   | "not_configured"
   | "malformed"
   | "unsupported_algorithm"
+  | "account_access"
   | "bad_signature"
   | "unsupported_version"
   | "wrong_issuer"
@@ -118,14 +114,8 @@ export interface HandoffClaims {
 }
 
 // ---------------------------------------------------------------------------
-// base64url + HMAC-SHA256 (WebCrypto, available in browsers and Node 18+)
+// base64url + ES256 (WebCrypto, available in browsers and Node 18+)
 // ---------------------------------------------------------------------------
-
-function base64UrlEncode(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
 
 function base64UrlDecode(text: string): Uint8Array | null {
   if (!/^[A-Za-z0-9_-]+$/.test(text)) return null;
@@ -140,10 +130,6 @@ function base64UrlDecode(text: string): Uint8Array | null {
   }
 }
 
-function encodeJson(value: unknown): string {
-  return base64UrlEncode(new TextEncoder().encode(JSON.stringify(value)));
-}
-
 function decodeJson(bytes: Uint8Array): Record<string, unknown> | null {
   try {
     const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
@@ -155,78 +141,44 @@ function decodeJson(bytes: Uint8Array): Record<string, unknown> | null {
   }
 }
 
-async function hmacSha256(secret: string, signingInput: string): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signingInput));
-  return new Uint8Array(signature);
-}
-
-function signaturesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
-  return diff === 0;
-}
-
-// ---------------------------------------------------------------------------
-// Minting (test support and contract documentation; FinchLearn mints in
-// production, with the same secret and shapes)
-// ---------------------------------------------------------------------------
-
-export async function mintHandoff(
-  claims: HandoffClaims,
-  secret: string,
-): Promise<string> {
-  const signingInput = `${encodeJson({ alg: "HS256", typ: "JWT" })}.${encodeJson(claims)}`;
-  const signature = await hmacSha256(secret, signingInput);
-  return `${signingInput}.${base64UrlEncode(signature)}`;
-}
-
-// ---------------------------------------------------------------------------
-// Verification (fail closed)
-// ---------------------------------------------------------------------------
-
 function nonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
 
 export async function verifyHandoff(
   token: string,
-  options: { secret?: string; nowSeconds?: number } = {},
+  options: { publicKey?: string; nowSeconds?: number } = {},
 ): Promise<HandoffVerification> {
-  const secret = options.secret ?? HANDOFF_SECRET;
-  if (!secret) return { ok: false, reason: "not_configured" };
+  const publicKey = options.publicKey ?? HANDOFF_PUBLIC_KEY;
+  if (!publicKey) return { ok: false, reason: "not_configured" };
   const now = options.nowSeconds ?? Math.floor(Date.now() / 1000);
 
   const parts = token.split(".");
-  if (parts.length !== 2 && parts.length !== 3) {
+  if (parts.length !== 3) {
     return { ok: false, reason: "malformed" };
   }
-  const payloadPart = parts.length === 3 ? parts[1]! : parts[0]!;
+  const payloadPart = parts[1]!;
   const signaturePart = parts[parts.length - 1]!;
   const signingInput = parts.slice(0, -1).join(".");
 
-  if (parts.length === 3) {
-    const headerBytes = base64UrlDecode(parts[0]!);
-    const header = headerBytes ? decodeJson(headerBytes) : null;
-    if (!header) return { ok: false, reason: "malformed" };
-    if (header["alg"] !== "HS256") {
-      return { ok: false, reason: "unsupported_algorithm" };
-    }
-  }
+  const headerBytes = base64UrlDecode(parts[0]!);
+  const header = headerBytes ? decodeJson(headerBytes) : null;
+  if (!header) return { ok: false, reason: "malformed" };
+  if (header["alg"] !== "ES256") return { ok: false, reason: "unsupported_algorithm" };
 
   const payloadBytes = base64UrlDecode(payloadPart);
   const signatureBytes = base64UrlDecode(signaturePart);
   if (!payloadBytes || !signatureBytes) return { ok: false, reason: "malformed" };
 
-  const expected = await hmacSha256(secret, signingInput);
-  if (!signaturesEqual(expected, signatureBytes)) {
+  try {
+    const key = await crypto.subtle.importKey(
+      "jwk", JSON.parse(publicKey), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"],
+    );
+    const valid = await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" }, key, new Uint8Array(signatureBytes), new TextEncoder().encode(signingInput),
+    );
+    if (!valid) return { ok: false, reason: "bad_signature" };
+  } catch {
     return { ok: false, reason: "bad_signature" };
   }
 
@@ -258,7 +210,7 @@ export async function verifyHandoff(
   } catch {
     return { ok: false, reason: "missing_claim" };
   }
-  if (returnOriginUrl.origin !== returnOrigin) {
+  if (returnOriginUrl.origin !== returnOrigin || returnOrigin !== "https://finchlearn.com") {
     // Must be a bare origin (scheme + host + port), never a path: Finish
     // payloads are posted to exactly this origin.
     return { ok: false, reason: "missing_claim" };
@@ -273,7 +225,7 @@ export async function verifyHandoff(
   if (typeof iat !== "number" || typeof exp !== "number" || !Number.isFinite(iat) || !Number.isFinite(exp)) {
     return { ok: false, reason: "missing_claim" };
   }
-  if (exp <= now) return { ok: false, reason: "expired" };
+  if (exp <= now || exp <= iat) return { ok: false, reason: "expired" };
   if (iat > now + HANDOFF_CLOCK_SKEW_SECONDS) {
     return { ok: false, reason: "not_yet_valid" };
   }
@@ -301,6 +253,8 @@ export async function verifyHandoff(
 /** Plain-language copy for a rejected handoff (no em dashes). */
 export function handoffRejectMessage(reason: HandoffRejectReason): string {
   switch (reason) {
+    case "account_access":
+      return "Sign in with the course account and reopen the block. Check that you have access to its project.";
     case "expired":
       return "This course link has expired. Close this window and open the video block again from your course.";
     case "not_configured":
@@ -323,7 +277,7 @@ export type EmbedResolution =
 
 export async function resolveEmbed(
   search: string,
-  options: { secret?: string; nowSeconds?: number } = {},
+  options: { publicKey?: string; nowSeconds?: number } = {},
 ): Promise<EmbedResolution> {
   const params = new URLSearchParams(search);
   const token = params.get("handoff");

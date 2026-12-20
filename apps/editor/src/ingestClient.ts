@@ -1,3 +1,4 @@
+import { jobAuth, uploadHeaders } from "./jobAuth";
 /**
  * ingestClient.ts — client for the finch-ingest service (issue #7).
  *
@@ -8,8 +9,7 @@
  * @finch-studio/media (ingest.ts); this file is only the HTTP client
  * plus the preview / export source resolution the editor calls.
  *
- * Configured by build env: VITE_INGEST_URL + VITE_INGEST_KEY (the key
- * ships in the bundle, the same trust class as the render key). When
+ * Configured by VITE_INGEST_URL. When
  * unconfigured, ingest requests no-op and the editor keeps using the
  * original media for preview, exactly as before this lane.
  *
@@ -31,13 +31,12 @@ import {
 } from "@finch-studio/media";
 
 const INGEST_URL = ((import.meta.env.VITE_INGEST_URL as string | undefined) ?? "").replace(/\/$/, "");
-const INGEST_KEY = (import.meta.env.VITE_INGEST_KEY as string | undefined) ?? "";
 
-export const ingestConfigured = Boolean(INGEST_URL && INGEST_KEY);
+export const ingestConfigured = Boolean(INGEST_URL);
 
 export interface IngestJobHandle {
   jobId: string;
-  token: string;
+  token?: string;
   deduped: boolean;
 }
 
@@ -47,22 +46,22 @@ export type IngestFetch = (url: string, init?: RequestInit) => Promise<Response>
 const defaultFetch: IngestFetch = (url, init) => fetch(url, init);
 
 /**
- * Request an ingest job for newly ingested media. `sourceUrl` is a
- * short-lived signed GET URL for the original bytes, issued through
- * the finch-media Worker; the ingest service holds no R2 credentials.
+ * Upload the original bytes for account-scoped processing.
  * Re-requesting unchanged media (same contentHash) dedupes server
  * side: the existing job comes back and nothing re-runs.
  * Returns null when ingest is not configured in this build.
  */
 export async function requestIngestJob(
-  input: IngestInput & { sourceUrl: string },
+  input: IngestInput & { bytes: ArrayBuffer },
   fetchFn: IngestFetch = defaultFetch,
 ): Promise<IngestJobHandle | null> {
   if (!ingestConfigured) return null;
+  const { bytes, ...metadata } = input;
   const res = await fetchFn(`${INGEST_URL}/jobs`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-ingest-key": INGEST_KEY },
-    body: JSON.stringify(input),
+    headers: await uploadHeaders(metadata),
+    body: bytes,
+    redirect: "error",
   });
   if (!res.ok) {
     let detail = "";
@@ -73,8 +72,8 @@ export async function requestIngestJob(
     }
     throw new Error(`the ingest service refused the job (${res.status})${detail ? `: ${detail}` : ""}`);
   }
-  const body = (await res.json()) as { jobId: string; token: string; deduped?: boolean };
-  return { jobId: body.jobId, token: body.token, deduped: body.deduped === true };
+  const body = (await res.json()) as { jobId: string; deduped?: boolean };
+  return { jobId: body.jobId, deduped: body.deduped === true };
 }
 
 export interface IngestJobState {
@@ -89,7 +88,7 @@ export async function fetchIngestJobState(
   fetchFn: IngestFetch = defaultFetch,
 ): Promise<IngestJobState> {
   const res = await fetchFn(`${INGEST_URL}/jobs/${handle.jobId}`, {
-    headers: { "x-ingest-token": handle.token },
+    headers: await jobAuth(), redirect: "error",
   });
   if (!res.ok) throw new Error(`the ingest job could not be read (${res.status})`);
   const body = (await res.json()) as IngestJobState;
@@ -118,8 +117,18 @@ export async function pollIngestJob(
 }
 
 /** Artefact download URL for a finished job (proxy, peaks, or strip). */
+export async function proxyBlobUrl(url: string): Promise<string> {
+  const prefix = INGEST_URL + "/jobs/";
+  if (!INGEST_URL || !url.startsWith(prefix) || !/^ingest-[a-f0-9]{64}\/file\/proxy-720p\.mp4$/.test(url.slice(prefix.length))) {
+    throw new Error("Invalid ingest proxy");
+  }
+  const response = await fetch(url, { headers: await jobAuth(), redirect: "error" });
+  if (!response.ok) throw new Error("Proxy unavailable");
+  return URL.createObjectURL(await response.blob());
+}
+
 export function ingestArtefactUrl(handle: IngestJobHandle, name: "proxy-720p.mp4" | "peaks.json" | "thumbs-strip.jpg"): string {
-  return `${INGEST_URL}/jobs/${handle.jobId}/file/${name}?token=${encodeURIComponent(handle.token)}`;
+  return `${INGEST_URL}/jobs/${handle.jobId}/file/${name}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -193,10 +202,11 @@ export function stampIngestState<T extends { extensions?: Record<string, Record<
   asset: T,
   input: IngestInput,
   state: IngestJobState,
+  jobId?: string,
 ): T {
   const existing = getStoredIngest(asset);
   const job: IngestJob = {
-    id: existing?.jobId ?? `ingest-${input.contentHash.slice(0, 32)}`,
+    id: jobId ?? existing?.jobId ?? `ingest-${input.contentHash.slice(0, 32)}`,
     status: state.status,
     input,
     plan: planIngest(input),

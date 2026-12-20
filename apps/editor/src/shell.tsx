@@ -17,7 +17,7 @@
 import { useEffect, useState } from "react";
 import { App } from "./App";
 import { FilmCraftStudioFrame } from "./components/FilmCraftStudioFrame";
-import { currentSession, signIn, signInWithGoogle, signOut, supabaseEnabled } from "./supabase";
+import { supabase, currentSession, signIn, signInWithGoogle, signOut, supabaseEnabled } from "./supabase";
 import {
   useStudioStore,
   makeStarterProject,
@@ -37,7 +37,7 @@ import {
 } from "./cloud";
 import {
   handoffRejectMessage,
-  resolveEmbed,
+  resolveEmbed, matchesHandoffAccount,
   type EmbedResolution,
   type HandoffRejectReason,
 } from "./embed";
@@ -640,25 +640,20 @@ export function Root() {
       if (!live) return;
       if (resolved.kind === "handoff") {
         const { context } = resolved;
-        const state = useStudioStore.getState();
-        state.setEmbedContext(context);
         try {
-          const openedKey = `finch-studio.embed-opened.${context.nonce}`;
-          if (!sessionStorage.getItem(openedKey)) {
-            sessionStorage.setItem(openedKey, "1");
-            if (context.mode === "create") {
-              state.newProject();
-            } else if (context.projectId) {
-              // Edit again: reopen the same project. The cloud copy is
-              // the durable one; a local copy with the same id is the
-              // fallback, and if neither exists the editor still opens
-              // bound to the block so the work is never lost.
-              const cloud = await fetchCloudProject(context.projectId);
-              if (cloud) useStudioStore.getState().loadProject(cloud);
-            }
-          }
+          const user = (await supabase?.auth.getUser())?.data.user;
+          if (!matchesHandoffAccount(context, user?.id)) throw new Error();
+          const project = context.mode === "edit" && context.projectId
+            ? await fetchCloudProject(context.projectId) : null;
+          if (context.mode === "edit" && (!project || project.id !== context.projectId)) throw new Error();
+          if (!live) return;
+          const state = useStudioStore.getState();
+          if (project) state.loadProject(project);
+          else state.newProject();
+          state.setEmbedContext(context);
         } catch {
-          // Storage unavailable: the verified context still stands.
+          if (live) setResolution({ kind: "invalid", reason: "account_access" });
+          return;
         }
         if (live) setInEditor(true);
       } else if (resolved.kind === "legacy") {
@@ -670,6 +665,17 @@ export function Root() {
       live = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (resolution?.kind !== "handoff" || !supabase) return;
+    const { data } = supabase.auth.onAuthStateChange((_event, next) => {
+      if (!matchesHandoffAccount(resolution.context, next?.user.id)) {
+        useStudioStore.getState().setEmbedContext(null);
+        setResolution({ kind: "invalid", reason: "account_access" });
+      }
+    });
+    return () => data.subscription.unsubscribe();
+  }, [resolution]);
 
   const embedded = resolution?.kind === "handoff" || resolution?.kind === "legacy";
 

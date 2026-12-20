@@ -1,11 +1,11 @@
 /**
  * finch-render matte jobs (Studio issue #122, gap G-7): Robust Video
  * Matting inference on the render host, following the render job
- * patterns in server.mjs (shared key auth, per job token, one job at
+ * patterns in server.mjs (verified account access, one job at
  * a time, honest error states).
  *
- * POST /matting/jobs (x-render-key) {sourceAssetId, sourceContentHash,
- * sourceR2Key, modelVersion, replacement} -> {jobId, token}
+ * POST /matting/jobs (bearer) {sourceAssetId, sourceContentHash,
+ * sourceR2Key, modelVersion, replacement} -> {jobId}
  * The job then rides the existing GET /jobs/:id polling route; when
  * done it carries the matte descriptor (id, r2Key, dimensions), which
  * the editor stores on the footage object. The matte is computed once

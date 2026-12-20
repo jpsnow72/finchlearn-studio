@@ -17,19 +17,19 @@ FinchLearn opens a popup (or embedded surface) at:
 https://studio.finchlearn.com/?embed=finchlearn&handoff=<token>
 ```
 
-The handoff token is an HS256 compact JWS (JWT shape):
+The handoff token is an ES256 compact JWS (JWT shape):
 
 ```
 base64url(header) "." base64url(payload) "." base64url(signature)
-header    = { "alg": "HS256", "typ": "JWT" }
-signature = HMAC-SHA256(signing input, shared secret)
+header    = { "alg": "ES256", "typ": "JWT" }
+signature = ECDSA P-256 SHA-256 over header.payload (64 raw signature bytes)
 ```
 
-A two part form (`base64url(payload) "." base64url(signature)`) is also
-accepted by the Studio verifier so the sides can reconcile without a
-flag day. The shared secret is build config on the Studio side
-(`VITE_STUDIO_HANDOFF_SECRET`), the same trust class as the render and
-narration app keys already in this bundle.
+FinchLearn signs on its server after checking the account's course,
+block and project permissions. Keep the P-256 private key there.
+Studio receives only the JSON public JWK in VITE_STUDIO_HANDOFF_PUBLIC_JWK.
+Require a verified Supabase user matching the subject. Only the three
+part form is accepted. The return origin must be https://finchlearn.com.
 
 Payload claims (JSON, camelCase):
 
@@ -51,7 +51,7 @@ Payload claims (JSON, camelCase):
 Verification fails closed. Studio rejects, and opens nothing for: a
 malformed token, a bad signature, an unsupported version, issuer, or
 audience, a missing required claim, an expired token, a token issued in
-the future, a lifetime over 30 minutes, and any handoff when no secret
+the future, a lifetime over 30 minutes, and any handoff when no public key
 is configured in the build. Minting guidance: 10 minute lifetime. The
 legacy local bridge (`?embed=<objectId>` with a project stashed in
 localStorage by the old in-course editor) is unchanged; the
@@ -62,7 +62,7 @@ Modes:
 - Create: Studio starts a fresh project bound to the block. The first
   Finish payload carries its project id, which becomes the binding.
 - Edit: Studio reopens the bound project (the `studio_projects` cloud
-  copy first, the local copy as fallback). Edit again from the block
+  copy must be accessible to the signed-in user). Edit again from the block
   mints a fresh handoff with the same project id.
 
 The editor chrome in embed mode: the primary action becomes "Save and

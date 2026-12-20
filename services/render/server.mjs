@@ -1,29 +1,4 @@
-/**
- * finch-render — the FinchLearn Studio server renderer (issue #33).
- *
- * A deliberately small job service:
- *   POST /jobs            (x-render-key)  {project, width, height, captions}
- *                         -> {jobId, token}
- *   POST /jobs/:id/result (x-render-token) raw MP4 from the render page
- *   GET  /jobs/:id        (key or token)  -> {state, error, sizeBytes}
- *   GET  /jobs/:id/file   (?token=)       -> finished MP4
- *
- * Each job drives headless Chrome to the Studio app's /?render=1 page
- * (the app's own exportMp4Project does the frame + narration work, so
- * server and client renders cannot drift), receives the MP4 back, and
- * finishes it with FFmpeg: loudness normalization to -16 LUFS and
- * faststart. Jobs run one at a time; the box is small and renders are
- * CPU-bound, so a queue beats contention.
- *
- * Auth is a shared key that ships in the Studio client bundle (the
- * same trust class as the narration app key), plus per-job tokens for
- * callbacks and downloads. Caps: 10 minutes of project, 1080p max.
- *
- * Env: RENDER_KEY (required), PORT (8791), STUDIO_URL
- * (https://studio.finchlearn.com), CHROME_PATH
- * (/usr/bin/google-chrome-stable), JOB_DIR (/var/lib/finch-render/jobs),
- * PUBLIC_URL (https://render.finchlearn.com).
- */
+import { account, full, owns } from "../jobAccess.mjs";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { mkdir, writeFile, readFile, stat, rm } from "node:fs/promises";
@@ -32,7 +7,6 @@ import puppeteer from "puppeteer-core";
 import { runMatteJob, validateMatteRequest } from "./matting.mjs";
 
 const PORT = Number(process.env.PORT ?? 8791);
-const RENDER_KEY = process.env.RENDER_KEY ?? "";
 const STUDIO_URL = (process.env.STUDIO_URL ?? "https://studio.finchlearn.com").replace(/\/$/, "");
 const CHROME_PATH = process.env.CHROME_PATH ?? "/usr/bin/google-chrome-stable";
 const JOB_DIR = process.env.JOB_DIR ?? "/var/lib/finch-render/jobs";
@@ -49,10 +23,6 @@ const ALLOWED_ORIGINS = new Set([
   "http://localhost:5173",
 ]);
 
-if (!RENDER_KEY) {
-  console.error("RENDER_KEY is required");
-  process.exit(1);
-}
 
 const jobs = new Map();
 const queue = [];
@@ -66,7 +36,7 @@ function corsHeaders(req) {
   return {
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET, POST, OPTIONS",
-    "access-control-allow-headers": "content-type, x-render-key, x-render-token, x-render-format",
+    "access-control-allow-headers": "content-type, authorization, x-render-token, x-render-format",
     vary: "Origin",
   };
 }
@@ -238,6 +208,7 @@ setInterval(async () => {
 }, 600_000).unref();
 
 const server = createServer(async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
     if (req.method === "OPTIONS") {
@@ -246,14 +217,19 @@ const server = createServer(async (req, res) => {
       return;
     }
 
+    const callback = req.method === "POST" && /^\/jobs\/[\w-]+\/result$/.test(url.pathname);
+    const owner = callback || url.pathname === "/health" ? null : await account(req, "render");
+    if (!callback && url.pathname !== "/health" && !owner) {
+      return sendJson(req, res, 401, { error: "authorized account required" });
+    }
+
     if (req.method === "POST" && url.pathname === "/matting/jobs") {
-      if (req.headers["x-render-key"] !== RENDER_KEY) {
-        return sendJson(req, res, 401, { error: "render key required" });
-      }
       const body = JSON.parse((await readBody(req, 1024 * 1024)).toString("utf8"));
       const invalid = validateMatteRequest(body);
       if (invalid) return sendJson(req, res, 400, { error: invalid });
+      if (full(jobs, owner)) return sendJson(req, res, 429, { error: "job limit reached" });
       const job = {
+        owner,
         id: randomUUID(),
         token: randomBytes(18).toString("hex"),
         kind: "matte",
@@ -275,13 +251,10 @@ const server = createServer(async (req, res) => {
       jobs.set(job.id, job);
       matteQueue.push(job);
       void pumpMatte();
-      return sendJson(req, res, 202, { jobId: job.id, token: job.token });
+      return sendJson(req, res, 202, { jobId: job.id });
     }
 
     if (req.method === "POST" && url.pathname === "/jobs") {
-      if (req.headers["x-render-key"] !== RENDER_KEY) {
-        return sendJson(req, res, 401, { error: "render key required" });
-      }
       const body = JSON.parse((await readBody(req, 32 * 1024 * 1024)).toString("utf8"));
       const project = body?.project;
       const width = Number(body?.width ?? 1280);
@@ -296,7 +269,9 @@ const server = createServer(async (req, res) => {
       if (!Number.isInteger(width) || !Number.isInteger(height) || width < 160 || height < 160 || width > 1920 || height > 1920 || width % 2 || height % 2 || width * height > 1920 * 1080) {
         return sendJson(req, res, 400, { error: "width/height must be even, max 1920 per side and 1080p in total pixels" });
       }
+      if (full(jobs, owner)) return sendJson(req, res, 429, { error: "job limit reached" });
       const job = {
+        owner,
         id: randomUUID(),
         token: randomBytes(18).toString("hex"),
         project,
@@ -311,14 +286,14 @@ const server = createServer(async (req, res) => {
       jobs.set(job.id, job);
       queue.push(job);
       void pump();
-      return sendJson(req, res, 202, { jobId: job.id, token: job.token });
+      return sendJson(req, res, 202, { jobId: job.id });
     }
 
     const resultMatch = url.pathname.match(/^\/jobs\/([\w-]+)\/result$/);
     if (req.method === "POST" && resultMatch) {
       const job = jobs.get(resultMatch[1]);
       if (!job) return sendJson(req, res, 404, { error: "no such job" });
-      if (req.headers["x-render-token"] !== job.token) {
+      if (job.state !== "rendering" || req.headers["x-render-token"] !== job.token) {
         return sendJson(req, res, 401, { error: "job token required" });
       }
       const data = await readBody(req, 1024 * 1024 * 1024);
@@ -333,10 +308,7 @@ const server = createServer(async (req, res) => {
     const jobMatch = url.pathname.match(/^\/jobs\/([\w-]+)$/);
     if (req.method === "GET" && jobMatch) {
       const job = jobs.get(jobMatch[1]);
-      if (!job) return sendJson(req, res, 404, { error: "no such job" });
-      if (req.headers["x-render-key"] !== RENDER_KEY && req.headers["x-render-token"] !== job.token && url.searchParams.get("token") !== job.token) {
-        return sendJson(req, res, 401, { error: "render key or job token required" });
-      }
+      if (!owns(job, owner)) return sendJson(req, res, 404, { error: "no such job" });
       return sendJson(req, res, 200, {
         jobId: job.id,
         kind: job.kind ?? "render",
@@ -351,10 +323,7 @@ const server = createServer(async (req, res) => {
     const fileMatch = url.pathname.match(/^\/jobs\/([\w-]+)\/file$/);
     if (req.method === "GET" && fileMatch) {
       const job = jobs.get(fileMatch[1]);
-      if (!job) return sendJson(req, res, 404, { error: "no such job" });
-      if (url.searchParams.get("token") !== job.token && req.headers["x-render-token"] !== job.token) {
-        return sendJson(req, res, 401, { error: "job token required" });
-      }
+      if (!owns(job, owner)) return sendJson(req, res, 404, { error: "no such job" });
       if (job.state !== "done") return sendJson(req, res, 409, { error: `job is ${job.state}` });
       const data = await readFile(`${JOB_DIR}/${job.id}/final.mp4`);
       res.writeHead(200, {

@@ -17,15 +17,15 @@ is ship point work (see the lane MANIFEST).
 
 ## API
 
-- `POST /jobs` — header `x-asr-key`; body `{clipId, contentHash, r2Key?, sourceUrl?, language?}` → `202 {jobId}`. Queueing is idempotent per (clipId, contentHash) while a job is in flight.
-- `GET /jobs/:id` — header `x-asr-key` → `{jobId, state, error, transcript}` where state is queued, transcribing, done, or error. `transcript` is the ready ClipTranscript on done, otherwise null.
-- `GET /health` → `{ok, queued, running}`
-
-Jobs run one at a time. The caller mints a short lived signed
-`sourceUrl` for the clip's `r2Key` (the finch-media Worker already
-mints HMAC download links for Studio exports; the same mechanism
-covers ASR fetches). The service verifies nothing about the URL
-beyond fetching it, and deletes job files as soon as a job settles.
+Use the owner's Supabase bearer access token for all job routes.
+POST /jobs takes application/octet-stream original bytes and x-job-metadata
+containing encodeURIComponent(JSON.stringify(metadata)). No source URLs.
+The editor must have read access to the original. Uploads use private
+temporary files, so reserve disk space and limit concurrent requests at the proxy.
+Metadata includes clipId, contentHash and optional language. In-flight reuse
+also requires matching account, language and server-computed byte digest.
+POST returns jobId. GET /jobs/:id returns state, error and transcript.
+GET /health is public.
 
 ## Engine
 
@@ -42,7 +42,9 @@ function behind the same job API.
 1. Install: `ffmpeg`, Node 22 at /opt/node22 (already present for finch-render).
 2. Copy this directory to `/opt/finch-asr`. No `npm install` needed; there are no dependencies.
 3. `/opt/finch-asr/asr.env` (600 perms) with the secret NAMES below set to real values. Values never live in this repo.
-   - `ASR_KEY` — shared key; the same value goes into the editor build as `VITE_ASR_KEY` alongside `VITE_ASR_URL=https://asr.finchlearn.com`.
+   - Copy services/jobAccess.mjs to /opt/jobAccess.mjs alongside the service directories.
+   Set SUPABASE_URL and SUPABASE_ANON_KEY in the server environment for the
+   Studio project. Configure VITE_ASR_URL in the editor.
    - `OPENAI_API_KEY` — engine key for the Whisper style binding.
    - Optional: `WHISPER_API_URL`, `WHISPER_MODEL`.
 4. `finch-asr.service` → `/etc/systemd/system/`, enable + start.

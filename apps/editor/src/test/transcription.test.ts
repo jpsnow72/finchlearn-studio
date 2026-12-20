@@ -1,3 +1,5 @@
+vi.mock("../supabase", () => ({ currentSession: async () => ({ access_token: "test" }) }));
+import { vi } from "vitest";
 import { describe, expect, it } from "vitest";
 import type { AudioObject, CourseObject } from "@finch-studio/core";
 import {
@@ -89,7 +91,7 @@ describe("editor ingest planning and retry", () => {
 });
 
 describe("finch-asr service client (mocked fetch)", () => {
-  it("queues a job with the service key header and polls for the transcript", async () => {
+  it("queues a job with the session header and polls for the transcript", async () => {
     const calls: { url: string; init?: RequestInit }[] = [];
     const fetchFn = (async (url: string, init?: RequestInit) => {
       calls.push({ url, init });
@@ -102,15 +104,15 @@ describe("finch-asr service client (mocked fetch)", () => {
         json: async () => ({ jobId: "job-1", state: "done", error: null, transcript: readyTranscript() }),
       } as Response;
     }) as typeof fetch;
-    const config = { baseUrl: "https://asr.example", key: "test-key-not-a-secret", fetchFn };
+    const config = { baseUrl: "https://asr.example", fetchFn };
     const { jobId } = await requestTranscription(config, {
       clipId: "au-1",
       contentHash: "hash-aaa",
-      r2Key: "u/a/p/take1.wav",
+      bytes: new ArrayBuffer(1),
     });
     expect(jobId).toBe("job-1");
     expect(calls[0].url).toBe("https://asr.example/jobs");
-    expect((calls[0].init?.headers as Record<string, string>)["x-asr-key"]).toBe("test-key-not-a-secret");
+    expect((calls[0].init?.headers as Record<string, string>)["authorization"]).toBe("Bearer test");
     const state = await pollTranscription(config, jobId);
     expect(state.state).toBe("done");
     expect(state.transcript?.words[0].word).toBe("Hello");
