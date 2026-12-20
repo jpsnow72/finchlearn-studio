@@ -158,7 +158,7 @@ describe("footage store actions", () => {
     store.addObject(clip());
     store.updateFootageMetadata("footage-1", { speed: 1.25, volume: 0.5 });
     const raw = JSON.parse(
-      localStorage.getItem("ocf.video-studio.project.v1") ?? "{}",
+      localStorage.getItem("ocf.video-studio.project.v1.acct.guest") ?? "{}",
     ) as { scenes: { objects: VideoObject[] }[] };
     const saved = raw.scenes[0].objects[0];
     expect(getFootageClipMetadata(saved).speed).toBe(1.25);

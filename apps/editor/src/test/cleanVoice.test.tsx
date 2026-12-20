@@ -94,7 +94,7 @@ describe("clean voice in the store and panel", () => {
     });
     const saved = useStudioStore.getState().project.scenes[0].objects[0] as AudioObject;
     expect(getCleanVoiceSettings(saved)).toEqual({ enabled: true, intensity: 0.6 });
-    expect(JSON.parse(localStorage.getItem("ocf.video-studio.project.v1")!)).toEqual(
+    expect(JSON.parse(localStorage.getItem("ocf.video-studio.project.v1.acct.guest")!)).toEqual(
       useStudioStore.getState().project,
     );
     store.setCleanVoiceOnAllClips({ enabled: false, intensity: 0.6 });

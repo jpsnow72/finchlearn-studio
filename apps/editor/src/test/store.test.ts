@@ -288,7 +288,7 @@ describe("captions", () => {
       size: 38,
       position: "top",
     });
-    expect(localStorage.getItem("ocf.video-studio.project.v1")).toContain("Edited captions");
+    expect(localStorage.getItem("ocf.video-studio.project.v1.acct.guest")).toContain("Edited captions");
   });
 
   it("keeps caption timing within the scene so exports retain the cue", () => {
@@ -559,7 +559,7 @@ describe("persistence", () => {
   it("round-trips the project through localStorage", () => {
     const s = useStudioStore.getState();
     s.setProjectName("Persist me");
-    const raw = localStorage.getItem("ocf.video-studio.project.v1");
+    const raw = localStorage.getItem("ocf.video-studio.project.v1.acct.guest");
     expect(raw).toContain("Persist me");
   });
 });
@@ -613,7 +613,7 @@ describe("aspect (issue #13)", () => {
   it("round-trips the aspect through localStorage persistence", () => {
     const s = useStudioStore.getState();
     s.setProjectAspect("9:16");
-    const raw = localStorage.getItem("ocf.video-studio.project.v1");
+    const raw = localStorage.getItem("ocf.video-studio.project.v1.acct.guest");
     expect(raw).toContain('"aspect":"9:16"');
   });
 
@@ -644,7 +644,7 @@ describe("whiteboard draw-on (#52)", () => {
       handStyle: "chalk",
     });
     // The treatment survives the localStorage persistence round trip.
-    const raw = localStorage.getItem("ocf.video-studio.project.v1") ?? "";
+    const raw = localStorage.getItem("ocf.video-studio.project.v1.acct.guest") ?? "";
     expect(JSON.parse(raw).scenes[0].objects[0].extensions["x-finch-studio"].drawOn)
       .toEqual({ durationMs: 1800, handStyle: "chalk" });
     s.setObjectDrawOn(shape.id, undefined);

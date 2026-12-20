@@ -24,6 +24,7 @@
  * Both ride the x-finch-studio extension conventions; no schema change.
  */
 import type { CourseObject, VideoProject, VideoScene } from "@finch-studio/core";
+import { scopedKey } from "./accountScope";
 import {
   assetProviderFromConfig,
   generateAndSaveAsset,
@@ -90,11 +91,12 @@ export function assetGenerationConfigured(): boolean {
 // ---------------------------------------------------------------------------
 
 export const GENERATED_MEDIA_KEY = "finch-studio.generated-media";
+const generatedMediaKey = () => scopedKey(GENERATED_MEDIA_KEY);
 
 export function loadGeneratedAssets(): GeneratedLibraryAsset[] {
   try {
     const parsed = JSON.parse(
-      localStorage.getItem(GENERATED_MEDIA_KEY) ?? "[]",
+      localStorage.getItem(generatedMediaKey()) ?? "[]",
     ) as GeneratedLibraryAsset[];
     return Array.isArray(parsed)
       ? parsed.filter((a) => a && a.generated?.origin === "ai-generated")
@@ -109,7 +111,7 @@ export const localGeneratedLibrary: MediaLibraryPort = {
   async save(asset: GeneratedLibraryAsset): Promise<GeneratedLibraryAsset> {
     const next = [asset, ...loadGeneratedAssets().filter((a) => a.id !== asset.id)];
     try {
-      localStorage.setItem(GENERATED_MEDIA_KEY, JSON.stringify(next));
+      localStorage.setItem(generatedMediaKey(), JSON.stringify(next));
     } catch {
       // Storage full or unavailable: the asset still lands on the stage
       // for this session, like user uploads in the media panel.

@@ -138,9 +138,13 @@ export async function uploadExportToCloud(
 
 export async function listCloudExports(): Promise<CloudExport[]> {
   if (!supabaseEnabled || !supabase) return [];
+  const { data: userData } = await supabase.auth.getUser();
+  const userId = userData.user?.id;
+  if (!userId) return [];
   const { data, error } = await supabase
     .from("studio_exports")
     .select("id,name,object_key,kind,duration_ms,created_at")
+    .eq("user_id", userId)
     .order("created_at", { ascending: false })
     .limit(12);
   if (error || !data) return [];
@@ -158,26 +162,106 @@ export async function listCloudExports(): Promise<CloudExport[]> {
   }));
 }
 
-/** Debounced by callers; safe to call on every project change. */
-export async function syncProjectToCloud(project: VideoProject): Promise<void> {
-  if (!supabaseEnabled || !supabase) return;
+export type CloudSyncResult =
+  | { status: "saved"; updatedAt: string }
+  | { status: "signed-out" }
+  | { status: "conflict"; cloudUpdatedAt: string | null }
+  | { status: "error"; message: string };
+
+/**
+ * Which copy should open when a project exists locally and in the
+ * cloud (Studio #618). The local entry records the cloud revision it
+ * is based on: cloud newer than that base with no local edits since
+ * means the cloud copy wins; both sides moved means a real conflict
+ * the author must resolve explicitly; otherwise the local copy is
+ * current. A local copy with no recorded base (pre-#618) is compared
+ * by timestamp and never silently overwrites a newer cloud copy.
+ */
+export function decideProjectOpen(input: {
+  localUpdatedAt: string;
+  localCloudBaseUpdatedAt: string | null;
+  cloudUpdatedAt: string | null;
+}): "local" | "cloud" | "conflict" {
+  const { localUpdatedAt, localCloudBaseUpdatedAt: base, cloudUpdatedAt } = input;
+  if (!cloudUpdatedAt) return "local";
+  if (base) {
+    if (cloudUpdatedAt <= base) return "local";
+    return localUpdatedAt > base ? "conflict" : "cloud";
+  }
+  return cloudUpdatedAt > localUpdatedAt ? "cloud" : "local";
+}
+
+/**
+ * Conditional cloud write (Studio #618). The caller passes the cloud
+ * revision its copy is based on; the write only lands when the cloud
+ * row is still at that revision, using an update filtered on
+ * updated_at so a newer save from another device is never silently
+ * overwritten. A mismatch returns "conflict" and writes nothing, so
+ * the author can recover explicitly. There is no server revision
+ * column in this checkout, so updated_at is the revision token; the
+ * residual risk is two writes inside the same timestamp tick from
+ * clients that ignore this guard.
+ */
+export async function syncProjectToCloud(
+  project: VideoProject,
+  options?: { expectedUpdatedAt?: string | null; expectedUserId?: string | null },
+): Promise<CloudSyncResult> {
+  if (!supabaseEnabled || !supabase) return { status: "signed-out" };
   const { data: userData } = await supabase.auth.getUser();
   const userId = userData.user?.id;
-  if (!userId) return;
-  await supabase.from("studio_projects").upsert({
-    id: project.id,
-    user_id: userId,
-    name: project.name,
-    data: project,
-    updated_at: new Date().toISOString(),
-  });
+  if (!userId) return { status: "signed-out" };
+  if (options?.expectedUserId && options.expectedUserId !== userId) {
+    return { status: "conflict", cloudUpdatedAt: null };
+  }
+  const expected = options?.expectedUpdatedAt ?? null;
+  const { data: existing, error: readError } = await supabase
+    .from("studio_projects")
+    .select("updated_at,user_id")
+    .eq("id", project.id)
+    .maybeSingle();
+  if (readError) return { status: "error", message: readError.message };
+  const cloudUpdatedAt = (existing?.updated_at as string | undefined) ?? null;
+  if (existing && existing.user_id !== userId) {
+    return { status: "conflict", cloudUpdatedAt };
+  }
+  if (cloudUpdatedAt !== expected) {
+    return { status: "conflict", cloudUpdatedAt };
+  }
+  const updatedAt = new Date().toISOString();
+  if (!existing) {
+    const { error } = await supabase.from("studio_projects").insert({
+      id: project.id,
+      user_id: userId,
+      name: project.name,
+      data: project,
+      updated_at: updatedAt,
+    });
+    if (error) return { status: "conflict", cloudUpdatedAt: null };
+    return { status: "saved", updatedAt };
+  }
+  const { data: updated, error } = await supabase
+    .from("studio_projects")
+    .update({ name: project.name, data: project, updated_at: updatedAt })
+    .eq("id", project.id)
+    .eq("user_id", userId)
+    .eq("updated_at", expected as string)
+    .select("updated_at");
+  if (error) return { status: "error", message: error.message };
+  if (!updated || updated.length === 0) {
+    return { status: "conflict", cloudUpdatedAt };
+  }
+  return { status: "saved", updatedAt };
 }
 
 export async function listCloudProjects(): Promise<CloudProjectSummary[]> {
   if (!supabaseEnabled || !supabase) return [];
+  const { data: userData } = await supabase.auth.getUser();
+  const userId = userData.user?.id;
+  if (!userId) return [];
   const { data, error } = await supabase
     .from("studio_projects")
     .select("id,name,updated_at")
+    .eq("user_id", userId)
     .order("updated_at", { ascending: false })
     .limit(12);
   if (error || !data) return [];
@@ -192,17 +276,34 @@ export async function listCloudProjects(): Promise<CloudProjectSummary[]> {
  * signed out or unconfigured, so local-only deletion still works. */
 export async function deleteCloudProject(id: string): Promise<boolean> {
   if (!supabaseEnabled || !supabase) return false;
-  const { error } = await supabase.from("studio_projects").delete().eq("id", id);
+  const { data: userData } = await supabase.auth.getUser();
+  const userId = userData.user?.id;
+  if (!userId) return false;
+  const { error } = await supabase
+    .from("studio_projects")
+    .delete()
+    .eq("id", id)
+    .eq("user_id", userId);
   return !error;
 }
 
-export async function fetchCloudProject(id: string): Promise<VideoProject | null> {
+export async function fetchCloudProjectRecord(
+  id: string,
+): Promise<{ project: VideoProject; updatedAt: string } | null> {
   if (!supabaseEnabled || !supabase) return null;
+  const { data: userData } = await supabase.auth.getUser();
+  const userId = userData.user?.id;
+  if (!userId) return null;
   const { data, error } = await supabase
     .from("studio_projects")
-    .select("data")
+    .select("data,updated_at")
     .eq("id", id)
+    .eq("user_id", userId)
     .single();
   if (error || !data) return null;
-  return data.data as VideoProject;
+  return { project: data.data as VideoProject, updatedAt: data.updated_at as string };
+}
+
+export async function fetchCloudProject(id: string): Promise<VideoProject | null> {
+  return (await fetchCloudProjectRecord(id))?.project ?? null;
 }

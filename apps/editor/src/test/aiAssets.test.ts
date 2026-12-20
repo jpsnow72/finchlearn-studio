@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
+import { scopedKey } from "../accountScope.js";
 import {
   buildLibraryAsset,
   makeGeneratedAssetObject,
@@ -84,7 +85,7 @@ describe("editor style contexts", () => {
 
 describe("editor library surface", () => {
   beforeEach(() => {
-    localStorage.removeItem(GENERATED_MEDIA_KEY);
+    localStorage.removeItem(scopedKey(GENERATED_MEDIA_KEY));
   });
 
   it("saves a generated asset and loads it back with provenance", async () => {

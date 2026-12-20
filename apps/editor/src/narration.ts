@@ -16,6 +16,7 @@
  */
 import { voiceById } from "@finch-studio/audio";
 import { supabase, supabaseEnabled } from "./supabase";
+import { getAccountScope } from "./accountScope";
 
 export const FINCH_NARRATION_URL = "https://finch-narration.jpsnow72.workers.dev";
 
@@ -73,7 +74,8 @@ async function idbPut(key: string, value: LineAudio): Promise<void> {
 }
 
 export async function narrationKey(text: string, voiceId: string): Promise<string> {
-  const bytes = new TextEncoder().encode(`${voiceId}|${text}`);
+  // Studio #618: cached line audio is account scoped.
+  const bytes = new TextEncoder().encode(`${getAccountScope()}|${voiceId}|${text}`);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }

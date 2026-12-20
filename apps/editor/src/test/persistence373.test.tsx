@@ -166,7 +166,7 @@ describe("Studio #373: second custom character persists across reload and new pr
       key: string,
       value: string,
     ) {
-      if (key === "finch-studio.user-characters") {
+      if (key === "finch-studio.user-characters.acct.guest") {
         if (firstCharLen === 0) {
           firstCharLen = value.length;
         } else if (value.length > firstCharLen + 100) {
@@ -299,7 +299,7 @@ describe("Studio #373: project scenes survive close and reopen under storage pre
 
     // Verify no stale 1-scene copy of "Gemini Rig Test" remained in localStorage library.
     const rawLsLib = JSON.parse(
-      localStorage.getItem("finch-studio.project-library.v1") ?? "[]",
+      localStorage.getItem("finch-studio.project-library.v1.acct.guest") ?? "[]",
     ) as { project: { id: string; scenes: unknown[] } }[];
     const staleLsEntry = rawLsLib.find((e) => e.project.id === rigProjectId);
     expect(staleLsEntry).toBeUndefined();

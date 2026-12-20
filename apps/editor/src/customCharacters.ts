@@ -28,9 +28,13 @@ import {
   type QuadrupedCharacterDef,
 } from "@finch-studio/characters";
 import { idbGet, idbPut } from "./localDb";
+import { scopedKey } from "./accountScope";
 
 export const CUSTOM_CHARACTERS_KEY = "finch-studio.user-characters";
 const CUSTOM_CHARACTERS_TS_KEY = "finch-studio.user-characters.ts";
+// Studio #618: scoped to the verified account (or guest scope).
+const charactersKey = () => scopedKey(CUSTOM_CHARACTERS_KEY);
+const charactersTsKey = () => scopedKey(CUSTOM_CHARACTERS_TS_KEY);
 export const STUDIO_EXTENSION = "x-finch-studio";
 
 interface StorageLike {
@@ -62,7 +66,7 @@ function defaultStorage(): StorageLike | null {
 function readLocalTs(storage: StorageLike | null): number {
   if (!storage) return 0;
   try {
-    const raw = storage.getItem(CUSTOM_CHARACTERS_TS_KEY);
+    const raw = storage.getItem(charactersTsKey());
     const parsed = raw ? Number(raw) : 0;
     return Number.isFinite(parsed) ? parsed : 0;
   } catch {
@@ -85,7 +89,7 @@ export function loadCustomCharacters(
 ): CustomCharacterDef[] {
   if (!storage) return [];
   try {
-    return parseCustomCharacterLibrary(storage.getItem(CUSTOM_CHARACTERS_KEY) ?? "[]");
+    return parseCustomCharacterLibrary(storage.getItem(charactersKey()) ?? "[]");
   } catch {
     return [];
   }
@@ -99,9 +103,9 @@ export function saveCustomCharacters(
 ): boolean {
   if (!storage) return false;
   try {
-    storage.setItem(CUSTOM_CHARACTERS_KEY, JSON.stringify(defs));
+    storage.setItem(charactersKey(), JSON.stringify(defs));
     try {
-      storage.setItem(CUSTOM_CHARACTERS_TS_KEY, String(updatedAt));
+      storage.setItem(charactersTsKey(), String(updatedAt));
     } catch {
       // Metadata timestamp is best-effort; primary write succeeded.
     }
@@ -124,7 +128,7 @@ export async function saveCustomCharactersDurable(
 ): Promise<boolean> {
   const updatedAt = nextTimestamp();
   const lsOk = saveCustomCharacters(defs, storage, updatedAt);
-  const idbOk = await idbPut(CUSTOM_CHARACTERS_KEY, {
+  const idbOk = await idbPut(charactersKey(), {
     defs,
     updatedAt,
   } satisfies DurableCharactersRecord);
@@ -132,8 +136,8 @@ export async function saveCustomCharactersDurable(
     // Drop any stale smaller localStorage snapshot now that IndexedDB
     // holds the authoritative full library, freeing origin quota too.
     try {
-      storage.removeItem(CUSTOM_CHARACTERS_KEY);
-      storage.removeItem(CUSTOM_CHARACTERS_TS_KEY);
+      storage.removeItem(charactersKey());
+      storage.removeItem(charactersTsKey());
     } catch {
       // ignore
     }
@@ -152,12 +156,12 @@ export async function loadCustomCharactersDurable(
   const lsDefs = loadCustomCharacters(storage);
   const lsTs = readLocalTs(storage);
   const rawIdb = await idbGet<DurableCharactersRecord | CustomCharacterDef[]>(
-    CUSTOM_CHARACTERS_KEY,
+    charactersKey(),
   );
   if (rawIdb === undefined) {
     if (lsDefs.length > 0) {
       // One-time migration of pre-existing localStorage characters to IndexedDB.
-      void idbPut(CUSTOM_CHARACTERS_KEY, {
+      void idbPut(charactersKey(), {
         defs: lsDefs,
         updatedAt: lsTs || nextTimestamp(),
       } satisfies DurableCharactersRecord);
@@ -229,6 +233,7 @@ export type CustomCharacterObject = CharacterObject;
 // ---------------------------------------------------------------------------
 
 export const CUSTOM_QUADRUPEDS_KEY = "finch-studio.user-quadrupeds";
+const quadrupedsKey = () => scopedKey(CUSTOM_QUADRUPEDS_KEY);
 
 /** Load saved custom quadruped characters from localStorage. */
 export function loadCustomQuadrupeds(
@@ -236,7 +241,7 @@ export function loadCustomQuadrupeds(
 ): CustomQuadrupedCharacterDef[] {
   if (!storage) return [];
   try {
-    const raw = JSON.parse(storage.getItem(CUSTOM_QUADRUPEDS_KEY) ?? "[]") as unknown;
+    const raw = JSON.parse(storage.getItem(quadrupedsKey()) ?? "[]") as unknown;
     if (!Array.isArray(raw)) return [];
     return raw.filter(isValidCustomQuadrupedDef);
   } catch {
@@ -251,7 +256,7 @@ export function saveCustomQuadrupeds(
 ): boolean {
   if (!storage) return false;
   try {
-    storage.setItem(CUSTOM_QUADRUPEDS_KEY, JSON.stringify(defs));
+    storage.setItem(quadrupedsKey(), JSON.stringify(defs));
     return true;
   } catch {
     return false;

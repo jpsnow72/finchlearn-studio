@@ -1,5 +1,6 @@
 /** Top bar for project naming, export, and embedded copy-back. */
 import { useState } from "react";
+import { scopedKey } from "../accountScope";
 import { useStudioStore } from "../store";
 import {
   exportDescriptionTrackFiles,
@@ -237,7 +238,8 @@ export function TopBar() {
 
   const recordExport = (name: string, downloadUrl?: string) => {
     try {
-      const key = "finch-studio-exports";
+      // Studio #618: export records (with signed links) are account scoped.
+      const key = scopedKey("finch-studio-exports");
       const list = JSON.parse(localStorage.getItem(key) ?? "[]") as unknown[];
       list.unshift({
         id: `exp-${Date.now()}`,

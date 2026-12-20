@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CourseObject } from "@finch-studio/core";
 import type { MediaAsset } from "@finch-studio/media";
 import { useStudioStore, makeStudioImage, makeStudioVideo } from "../store";
+import { scopedKey } from "../accountScope";
 import { ingestVideoObjectByUrl } from "../ingestFlow";
 import { RecordPanel } from "./RecordPanel";
 import { GenerateAssetPanel } from "./GenerateAssetPanel";
@@ -60,10 +61,13 @@ interface SceneGroupPreset {
 
 const LS_KEY = "finch-studio.user-media";
 const GROUPS_KEY = "finch-studio.user-scene-groups";
+// Studio #618: user media and scene groups are account scoped.
+const userMediaKey = () => scopedKey(LS_KEY);
+const sceneGroupsKey = () => scopedKey(GROUPS_KEY);
 
 function loadUserItems(): UserItem[] {
   try {
-    return JSON.parse(localStorage.getItem(LS_KEY) ?? "[]") as UserItem[];
+    return JSON.parse(localStorage.getItem(userMediaKey()) ?? "[]") as UserItem[];
   } catch {
     return [];
   }
@@ -71,7 +75,7 @@ function loadUserItems(): UserItem[] {
 
 function loadSceneGroups(): SceneGroupPreset[] {
   try {
-    const stored = JSON.parse(localStorage.getItem(GROUPS_KEY) ?? "[]") as SceneGroupPreset[];
+    const stored = JSON.parse(localStorage.getItem(sceneGroupsKey()) ?? "[]") as SceneGroupPreset[];
     return Array.isArray(stored)
       ? stored.filter((group) => group && typeof group.name === "string" && Array.isArray(group.objects))
       : [];
@@ -137,7 +141,7 @@ export function MediaPanel() {
   const persistGroups = (next: SceneGroupPreset[]): boolean => {
     setGroups(next);
     try {
-      localStorage.setItem(GROUPS_KEY, JSON.stringify(next));
+      localStorage.setItem(sceneGroupsKey(), JSON.stringify(next));
       return true;
     } catch {
       return false;
@@ -187,7 +191,7 @@ export function MediaPanel() {
     setMine(next);
     let persisted = false;
     try {
-      localStorage.setItem(LS_KEY, JSON.stringify(next));
+      localStorage.setItem(userMediaKey(), JSON.stringify(next));
       persisted = true;
     } catch {
       persisted = false;

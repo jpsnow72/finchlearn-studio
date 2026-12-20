@@ -89,7 +89,7 @@ describe("store integration", () => {
     useStudioStore.getState().setObjectColorCorrection(image.id, SAMPLE);
     let obj = useStudioStore.getState().project.scenes[0].objects[0];
     expect(getObjectColorCorrection(obj)).toEqual(SAMPLE);
-    const raw = localStorage.getItem("ocf.video-studio.project.v1");
+    const raw = localStorage.getItem("ocf.video-studio.project.v1.acct.guest");
     expect(raw).toContain("colorCorrection");
 
     useStudioStore.getState().undo();

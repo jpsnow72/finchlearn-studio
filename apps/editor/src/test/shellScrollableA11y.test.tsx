@@ -22,7 +22,7 @@ describe("workspace scrollable regions and Open buttons", () => {
   beforeEach(() => {
     localStorage.clear();
     localStorage.setItem(
-      "finch-studio-exports",
+      "finch-studio-exports.acct.u-u1",
       JSON.stringify([
         { id: "e1", name: "Launch Cut.mp4", savedAt: "2026-11-20T00:00:00.000Z" },
       ]),

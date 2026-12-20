@@ -13,7 +13,7 @@ describe("generate tab in the media panel", () => {
   let root: Root;
 
   beforeEach(() => {
-    localStorage.removeItem("finch-studio.generated-media");
+    localStorage.removeItem("finch-studio.generated-media.acct.guest");
     useStudioStore.getState().newProject();
     container = document.createElement("div");
     root = createRoot(container);

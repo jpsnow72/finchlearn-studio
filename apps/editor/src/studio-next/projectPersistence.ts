@@ -52,13 +52,69 @@ function openMediaDb(): Promise<IDBDatabase | null> {
   });
 }
 
-export async function storeLocalMediaBlob(assetId: string, blob: Blob): Promise<void> {
+function blobKey(assetId: string, namespace?: string | null): string {
+  return namespace ? `${namespace}:blob:${assetId}` : assetId;
+}
+
+async function idbPutValue(key: string, value: unknown): Promise<boolean> {
+  const db = await openMediaDb();
+  if (!db) return false;
+  return new Promise<boolean>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).put(value, key);
+      tx.oncomplete = () => {
+        db.close();
+        resolve(true);
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve(false);
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve(false);
+      };
+    } catch {
+      db.close();
+      resolve(false);
+    }
+  });
+}
+
+async function idbGetValue<T>(key: string): Promise<T | null> {
+  const db = await openMediaDb();
+  if (!db) return null;
+  return new Promise<T | null>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, "readonly");
+      const req = tx.objectStore(IDB_STORE).get(key);
+      req.onsuccess = () => {
+        db.close();
+        resolve((req.result as T | undefined) ?? null);
+      };
+      req.onerror = () => {
+        db.close();
+        resolve(null);
+      };
+    } catch {
+      db.close();
+      resolve(null);
+    }
+  });
+}
+
+export async function storeLocalMediaBlob(
+  assetId: string,
+  blob: Blob,
+  namespace?: string | null,
+): Promise<void> {
   const db = await openMediaDb();
   if (!db) return;
   await new Promise<void>((resolve) => {
     try {
       const tx = db.transaction(IDB_STORE, "readwrite");
-      tx.objectStore(IDB_STORE).put(blob, assetId);
+      tx.objectStore(IDB_STORE).put(blob, blobKey(assetId, namespace));
       tx.oncomplete = () => {
         db.close();
         resolve();
@@ -74,13 +130,16 @@ export async function storeLocalMediaBlob(assetId: string, blob: Blob): Promise<
   });
 }
 
-export async function loadLocalMediaBlobUrl(assetId: string): Promise<string | null> {
+export async function loadLocalMediaBlobUrl(
+  assetId: string,
+  namespace?: string | null,
+): Promise<string | null> {
   const db = await openMediaDb();
   if (!db) return null;
   return new Promise<string | null>((resolve) => {
     try {
       const tx = db.transaction(IDB_STORE, "readonly");
-      const req = tx.objectStore(IDB_STORE).get(assetId);
+      const req = tx.objectStore(IDB_STORE).get(blobKey(assetId, namespace));
       req.onsuccess = () => {
         db.close();
         const result = req.result;
@@ -101,49 +160,93 @@ export async function loadLocalMediaBlobUrl(assetId: string): Promise<string | n
   });
 }
 
-export async function rehydrateLocalAssetUrls(assets: readonly MediaAsset[]): Promise<MediaAsset[]> {
+export async function rehydrateLocalAssetUrls(
+  assets: readonly MediaAsset[],
+  namespace?: string | null,
+): Promise<MediaAsset[]> {
   const out: MediaAsset[] = [];
   for (const asset of assets) {
     if (asset.remoteUrl && !asset.remoteUrl.startsWith("blob:")) {
       out.push(asset);
       continue;
     }
-    const restoredUrl = await loadLocalMediaBlobUrl(asset.id);
+    const restoredUrl = await loadLocalMediaBlobUrl(asset.id, namespace);
     out.push(restoredUrl ? { ...asset, remoteUrl: restoredUrl } : asset);
   }
   return out;
 }
 
+type StudioNextPayload = {
+  nleState: NleState;
+  mode: "simple" | "advanced";
+  localAssets?: readonly MediaAsset[];
+};
+
+function buildEnvelope(payload: StudioNextPayload): PersistedStudioNextEnvelope {
+  const title = payload.nleState.projectName?.trim() || "Untitled video";
+  const ocf = wrapFilmCraftToOcf("studio-next-project", title, payload.nleState, {
+    aspect: payload.nleState.aspect ?? "16:9",
+  });
+  const sanitizedAssets: MediaAsset[] = (payload.localAssets ?? []).map((asset) => ({
+    ...asset,
+    remoteUrl: asset.remoteUrl?.startsWith("blob:") ? undefined : asset.remoteUrl,
+  }));
+  return {
+    version: 1,
+    savedAt: new Date().toISOString(),
+    mode: payload.mode,
+    ocf,
+    localAssets: sanitizedAssets,
+  };
+}
+
+/** Recovery download payload when browser persistence refuses a save. */
+export function serializeStudioNextProject(payload: StudioNextPayload): string {
+  return JSON.stringify(buildEnvelope(payload), null, 2);
+}
+
 export function saveStudioNextProject(
   persistKey: string,
-  payload: {
-    nleState: NleState;
-    mode: "simple" | "advanced";
-    localAssets?: readonly MediaAsset[];
-  },
+  payload: StudioNextPayload,
 ): boolean {
   if (typeof localStorage === "undefined" || !persistKey) return false;
   try {
-    const title = payload.nleState.projectName?.trim() || "Untitled video";
-    const ocf = wrapFilmCraftToOcf("studio-next-project", title, payload.nleState, {
-      aspect: payload.nleState.aspect ?? "16:9",
-    });
-    const sanitizedAssets: MediaAsset[] = (payload.localAssets ?? []).map((asset) => ({
-      ...asset,
-      remoteUrl: asset.remoteUrl?.startsWith("blob:") ? undefined : asset.remoteUrl,
-    }));
-    const envelope: PersistedStudioNextEnvelope = {
-      version: 1,
-      savedAt: new Date().toISOString(),
-      mode: payload.mode,
-      ocf,
-      localAssets: sanitizedAssets,
-    };
-    localStorage.setItem(persistKey, JSON.stringify(envelope));
+    localStorage.setItem(persistKey, JSON.stringify(buildEnvelope(payload)));
     return true;
   } catch {
     return false;
   }
+}
+
+/**
+ * Durable save (Studio #618): localStorage first, then the IndexedDB
+ * media store under the same account-scoped key. Resolves true only
+ * when a durable store actually accepted the project, so callers
+ * never report a save that did not persist.
+ */
+export async function saveStudioNextProjectDurable(
+  persistKey: string,
+  payload: StudioNextPayload,
+): Promise<boolean> {
+  if (!persistKey) return false;
+  if (saveStudioNextProject(persistKey, payload)) return true;
+  return idbPutValue(`project:${persistKey}`, buildEnvelope(payload));
+}
+
+function parseEnvelope(parsed: Partial<PersistedStudioNextEnvelope>): LoadedStudioNextProject | null {
+  if (parsed.version !== 1 || !parsed.ocf) return null;
+  const unwrapped = unwrapOcfToFilmCraft(parsed.ocf);
+  const nleState: NleState = {
+    ...unwrapped.nleState,
+    projectName: unwrapped.nleState.projectName ?? unwrapped.title,
+    aspect: unwrapped.nleState.aspect ?? unwrapped.aspect,
+  };
+  return {
+    nleState,
+    mode: parsed.mode === "advanced" ? "advanced" : "simple",
+    localAssets: Array.isArray(parsed.localAssets) ? parsed.localAssets : [],
+    savedAt: typeof parsed.savedAt === "string" ? parsed.savedAt : new Date().toISOString(),
+  };
 }
 
 export function loadStudioNextProject(persistKey: string): LoadedStudioNextProject | null {
@@ -151,20 +254,26 @@ export function loadStudioNextProject(persistKey: string): LoadedStudioNextProje
   try {
     const raw = localStorage.getItem(persistKey);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<PersistedStudioNextEnvelope>;
-    if (parsed.version !== 1 || !parsed.ocf) return null;
-    const unwrapped = unwrapOcfToFilmCraft(parsed.ocf);
-    const nleState: NleState = {
-      ...unwrapped.nleState,
-      projectName: unwrapped.nleState.projectName ?? unwrapped.title,
-      aspect: unwrapped.nleState.aspect ?? unwrapped.aspect,
-    };
-    return {
-      nleState,
-      mode: parsed.mode === "advanced" ? "advanced" : "simple",
-      localAssets: Array.isArray(parsed.localAssets) ? parsed.localAssets : [],
-      savedAt: typeof parsed.savedAt === "string" ? parsed.savedAt : new Date().toISOString(),
-    };
+    return parseEnvelope(JSON.parse(raw) as Partial<PersistedStudioNextEnvelope>);
+  } catch {
+    return null;
+  }
+}
+
+/** Load from localStorage, falling back to the IndexedDB copy written
+ * when localStorage refused an earlier save. */
+export async function loadStudioNextProjectDurable(
+  persistKey: string,
+): Promise<LoadedStudioNextProject | null> {
+  const local = loadStudioNextProject(persistKey);
+  if (local) return local;
+  if (!persistKey) return null;
+  const stored = await idbGetValue<Partial<PersistedStudioNextEnvelope>>(
+    `project:${persistKey}`,
+  );
+  if (!stored) return null;
+  try {
+    return parseEnvelope(stored);
   } catch {
     return null;
   }

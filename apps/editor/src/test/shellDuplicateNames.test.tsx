@@ -26,7 +26,7 @@ describe("workspace duplicate accessible names", () => {
   beforeEach(() => {
     localStorage.clear();
     localStorage.setItem(
-      "finch-studio-projects",
+      "finch-studio-projects.acct.u-u1",
       JSON.stringify([
         { id: "vproj-test-aaaa11", name: "Untitled video", updatedAt: "2026-11-27T09:00:00.000Z" },
         { id: "vproj-test-bbbb22", name: "Untitled video", updatedAt: "2026-11-27T10:00:00.000Z" },
@@ -34,7 +34,7 @@ describe("workspace duplicate accessible names", () => {
       ]),
     );
     localStorage.setItem(
-      "finch-studio-exports",
+      "finch-studio-exports.acct.u-u1",
       JSON.stringify([
         { id: "exp-111111", name: "Launch Cut.mp4", savedAt: "2026-11-27T09:00:00.000Z", downloadUrl: "https://example.com/a.mp4" },
         { id: "exp-222222", name: "Launch Cut.mp4", savedAt: "2026-11-27T10:00:00.000Z", downloadUrl: "https://example.com/b.mp4" },

@@ -14,7 +14,7 @@
  * .finchlearn.com cookies. Builds without the Supabase env fall back to
  * the local session flag with the same shape.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { App } from "./App";
 import { FilmCraftStudioFrame } from "./components/FilmCraftStudioFrame";
 import { supabase, currentSession, signIn, signInWithGoogle, signOut, supabaseEnabled } from "./supabase";
@@ -24,12 +24,23 @@ import {
   readProjectLibrary,
   libraryProject,
   removeProjectFromLibrary,
+  claimDurableBrowserWork,
+  hasLegacyDurableWork,
   hydrateDurableStorage,
   hasStoredProject,
+  switchAccountScope,
 } from "./store";
 import {
+  claimBrowserWorkIntoAccount,
+  hasGuestBrowserWork,
+  hasQuarantinedLegacyWork,
+  quarantineLegacyKeys,
+  scopedKeyForUser,
+} from "./accountScope";
+import {
+  decideProjectOpen,
   deleteCloudProject,
-  fetchCloudProject,
+  fetchCloudProjectRecord,
   listCloudExports,
   listCloudProjects,
   type CloudExport,
@@ -50,6 +61,9 @@ export interface StudioSession {
 const SESSION_KEY = "finch-studio-session";
 const PROJECTS_KEY = "finch-studio-projects";
 const EXPORTS_KEY = "finch-studio-exports";
+// Studio #618: hub lists are read from the signed-in account scope only.
+const projectsKeyFor = (userId: string) => scopedKeyForUser(PROJECTS_KEY, userId);
+const exportsKeyFor = (userId: string) => scopedKeyForUser(EXPORTS_KEY, userId);
 
 export function readSession(): StudioSession | null {
   try {
@@ -375,8 +389,34 @@ export function FrontPage({
   onSignOut: () => void;
 }) {
   useShellCardsA11y();
-  const listed = readList<SavedProject>(PROJECTS_KEY);
-  const localExports = readList<SavedExport>(EXPORTS_KEY);
+  const listed = readList<SavedProject>(projectsKeyFor(session.userId));
+  const localExports = readList<SavedExport>(exportsKeyFor(session.userId));
+  const [claimDone, setClaimDone] = useState(false);
+  const [legacyDurableFound, setLegacyDurableFound] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void hasLegacyDurableWork().then((found) => {
+      if (live && found) setLegacyDurableFound(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  const canClaimBrowserWork =
+    !claimDone &&
+    session.userId !== "local-user" &&
+    (legacyDurableFound || hasQuarantinedLegacyWork() || hasGuestBrowserWork());
+  const claimBrowserWork = () => {
+    claimBrowserWorkIntoAccount(session.userId);
+    setClaimDone(true);
+    void claimDurableBrowserWork(session.userId).then(() => {
+      // Reload in-memory state from this account scope so claimed work
+      // is what the hub and editor now hold.
+      switchAccountScope(null);
+      switchAccountScope(session.userId);
+      setRestoreNote("Browser work moved into your account.");
+    });
+  };
   const current = useStudioStore((s) => s.project);
   const loadProject = useStudioStore((s) => s.loadProject);
   const newProject = useStudioStore((s) => s.newProject);
@@ -407,8 +447,10 @@ export function FrontPage({
   const deleteProject = (p: { id: string; name: string }) => {
     removeProjectFromLibrary(p.id);
     try {
-      const kept = readList<SavedProject>(PROJECTS_KEY).filter((x) => x.id !== p.id);
-      localStorage.setItem(PROJECTS_KEY, JSON.stringify(kept));
+      const kept = readList<SavedProject>(projectsKeyFor(session.userId)).filter(
+        (x) => x.id !== p.id,
+      );
+      localStorage.setItem(projectsKeyFor(session.userId), JSON.stringify(kept));
     } catch {
       // storage unavailable: the in-memory hide below still applies
     }
@@ -439,8 +481,13 @@ export function FrontPage({
       </button>
     );
   const library = readProjectLibrary();
+  const currentEntry = library.find((e) => e.project.id === current.id);
   const projects: SavedProject[] = [
-    { id: current.id, name: current.name, updatedAt: new Date().toISOString() },
+    {
+      id: current.id,
+      name: current.name,
+      updatedAt: currentEntry?.updatedAt ?? new Date().toISOString(),
+    },
     ...library
       .filter((e) => e.project.id !== current.id)
       .map((e) => ({ id: e.project.id, name: e.project.name, updatedAt: e.updatedAt })),
@@ -455,15 +502,36 @@ export function FrontPage({
     }
     const data = libraryProject(id);
     if (data) {
-      loadProject(data);
+      // Opening is a load, not an edit (Studio #618): it must not mark
+      // the project dirty or overwrite a newer cloud copy.
+      loadProject(data, { source: "open" });
       onOpenEditor();
     } else {
       setRestoreNote("That project is not stored on this device. Check the cloud list below.");
     }
   };
-  const visibleProjects = projects.filter((p) => !deletedIds.has(p.id));
+  // Reconcile local and cloud revisions before opening (Studio #618):
+  // a newer cloud copy replaces the stale local card, and a true
+  // conflict shows both choices instead of hiding the cloud row.
+  const cloudById = new Map(cloudProjects.map((cp) => [cp.id, cp]));
+  const decisionFor = (p: SavedProject) => {
+    const cloud = cloudById.get(p.id);
+    if (!cloud) return "local" as const;
+    const entry = library.find((e) => e.project.id === p.id);
+    return decideProjectOpen({
+      localUpdatedAt: p.updatedAt,
+      localCloudBaseUpdatedAt: entry?.cloudUpdatedAt ?? null,
+      cloudUpdatedAt: cloud.updatedAt,
+    });
+  };
+  const visibleProjects = projects.filter(
+    (p) => !deletedIds.has(p.id) && decisionFor(p) !== "cloud",
+  );
   const cloudOnlyProjects = cloudProjects.filter(
-    (cp) => !projects.some((p) => p.id === cp.id) && !deletedIds.has(cp.id),
+    (cp) =>
+      !deletedIds.has(cp.id) &&
+      (!projects.some((p) => p.id === cp.id) ||
+        decisionFor(projects.find((p) => p.id === cp.id)!) === "cloud"),
   );
   const exportsList: SavedExport[] = [
     ...localExports,
@@ -494,9 +562,9 @@ export function FrontPage({
   );
   const openCloudProject = async (id: string) => {
     setRestoreNote("Loading from your library…");
-    const data = await fetchCloudProject(id);
-    if (data) {
-      loadProject(data);
+    const record = await fetchCloudProjectRecord(id);
+    if (record) {
+      loadProject(record.project, { source: "open", cloudUpdatedAt: record.updatedAt });
       onOpenEditor();
     } else {
       setRestoreNote("That project could not be loaded. It may have been removed.");
@@ -514,6 +582,17 @@ export function FrontPage({
           <button type="button" className="shell-signout" onClick={onSignOut}>Sign out</button>
         </div>
       </header>
+      {canClaimBrowserWork && (
+        <section className="shell-lane">
+          <p className="shell-empty">
+            Work saved in this browser outside your account was found. It is
+            not shown in your account unless you move it here.
+          </p>
+          <button type="button" className="shell-cta secondary" onClick={claimBrowserWork}>
+            Move browser work into my account
+          </button>
+        </section>
+      )}
       <section className="shell-lane">
         <h2>Continue Editing</h2>
         {visibleProjects.length === 0 ? (
@@ -525,13 +604,25 @@ export function FrontPage({
                 <div className="shell-card-thumb" aria-hidden="true">{p.name.trim().charAt(0).toUpperCase() || "\u{1F3AC}"}</div>
                 <h3 className="shell-card-title">{p.name} <span className="sr-only">(edited {new Date(p.updatedAt).toLocaleDateString()})</span></h3>
                 <div className="shell-empty">Edited {new Date(p.updatedAt).toLocaleDateString()}</div>
+                {decisionFor(p) === "conflict" && (
+                  <div className="shell-empty">
+                    A newer cloud version also exists. Choose which copy to open.
+                  </div>
+                )}
                 <button
                   type="button"
                   aria-label={projectOpenLabels.get(p) ?? `Open ${p.name} (edited ${new Date(p.updatedAt).toLocaleDateString()})`}
                   onClick={() => openLocalProject(p.id)}
                 >
-                  Open
+                  {decisionFor(p) === "conflict" ? "Open local copy" : "Open"}
                 </button>{" "}
+                {decisionFor(p) === "conflict" && (
+                  <>
+                    <button type="button" onClick={() => void openCloudProject(p.id)}>
+                      Open cloud version
+                    </button>{" "}
+                  </>
+                )}
                 {deleteControls(p)}
               </div>
             ))}
@@ -624,12 +715,24 @@ export function Root() {
   const [session, setSession] = useState<StudioSession | null>(() =>
     supabaseEnabled ? null : readSession(),
   );
+  const [sessionResolved, setSessionResolved] = useState(!supabaseEnabled);
   const [inEditor, setInEditor] = useState(false);
+  const sessionRef = useRef<StudioSession | null>(session);
+  // Studio #618: every session change first switches browser
+  // persistence to that verified account (or guest on sign-out),
+  // clearing the previous account in-memory state and pending writes.
+  const applySession = (next: StudioSession | null) => {
+    switchAccountScope(next?.userId ?? null);
+    sessionRef.current = next;
+    setSession(next);
+    setSessionResolved(true);
+  };
 
   // Embed resolution (issue #49): a signed handoff is verified before
   // anything opens. Legacy ?embed=<objectId> keeps its local bridge.
   useEffect(() => {
     let live = true;
+    quarantineLegacyKeys();
     void resolveEmbed(window.location.search).then(async (resolved) => {
       if (!live) return;
       const isEmbed = resolved.kind === "handoff" || resolved.kind === "legacy";
@@ -643,13 +746,16 @@ export function Root() {
         try {
           const user = (await supabase?.auth.getUser())?.data.user;
           if (!matchesHandoffAccount(context, user?.id)) throw new Error();
-          const project = context.mode === "edit" && context.projectId
-            ? await fetchCloudProject(context.projectId) : null;
+          const record = context.mode === "edit" && context.projectId
+            ? await fetchCloudProjectRecord(context.projectId) : null;
+          const project = record?.project ?? null;
           if (context.mode === "edit" && (!project || project.id !== context.projectId)) throw new Error();
           if (!live) return;
+          switchAccountScope(context.userId);
           const state = useStudioStore.getState();
-          if (project) state.loadProject(project);
-          else state.newProject();
+          if (project) {
+            state.loadProject(project, { source: "open", cloudUpdatedAt: record?.updatedAt ?? null });
+          } else state.newProject();
           state.setEmbedContext(context);
         } catch {
           if (live) setResolution({ kind: "invalid", reason: "account_access" });
@@ -682,7 +788,7 @@ export function Root() {
   // First run seeding: a brand new user (nothing stored, not embedded)
   // starts from the friendly starter scene instead of a blank canvas.
   useEffect(() => {
-    if (resolution === null || embedded) return;
+    if (resolution === null || embedded || !sessionResolved || !session) return;
     try {
       const fresh = new URLSearchParams(window.location.search).has("fresh");
       if (!fresh && hasStoredProject()) return;
@@ -693,12 +799,12 @@ export function Root() {
         p.scenes.length === 1 &&
         (p.scenes[0]?.objects.length ?? 0) === 0
       ) {
-        state.loadProject(makeStarterProject("Untitled video"));
+        state.loadProject(makeStarterProject("Untitled video"), { source: "open" });
       }
     } catch {
       // Storage unavailable: leave the blank project.
     }
-  }, [resolution, embedded]);
+  }, [resolution, embedded, sessionResolved, session]);
   // (Embedded opens never seed: a legacy open loads its stashed project,
   // a handoff open starts fresh in create mode or reopens the bound
   // project in edit mode.)
@@ -707,13 +813,21 @@ export function Root() {
     if (!supabaseEnabled) return;
     let live = true;
     void currentSession().then((s) => {
-      if (live && s) {
-        setSession({ userId: s.user.id, email: s.user.email ?? "" });
-      }
+      if (!live) return;
+      applySession(s ? { userId: s.user.id, email: s.user.email ?? "" } : null);
+    });
+    const authSub = supabase?.auth.onAuthStateChange((_event, next) => {
+      const nextId = next?.user.id ?? null;
+      if (nextId === (sessionRef.current?.userId ?? null)) return;
+      setInEditor(false);
+      applySession(next ? { userId: next.user.id, email: next.user.email ?? "" } : null);
     });
     return () => {
       live = false;
+      authSub?.data.subscription.unsubscribe();
     };
+    // applySession is stable in effect terms: it only sets state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (resolution?.kind === "invalid") {
@@ -736,9 +850,20 @@ export function Root() {
     (window.location.pathname === "/studio-next" ||
       new URLSearchParams(window.location.search).has("studio-next"));
   if (studioNext) {
+    const handoffUserId = resolution?.kind === "handoff" ? resolution.context.userId : null;
+    if (supabaseEnabled && !sessionResolved && !handoffUserId) {
+      return (
+        <main className="shell">
+          <p className="shell-empty">Opening Studio...</p>
+        </main>
+      );
+    }
+    const advancedUserId = handoffUserId ?? session?.userId ?? null;
     return (
       <FilmCraftStudioFrame
-        persistKey="finch-studio.studio-next.project.v1"
+        persistKey={scopedKeyForUser("finch-studio.studio-next.project.v1", advancedUserId)}
+        legacyPersistKey="finch-studio.studio-next.project.v1.legacy-quarantine"
+        ownerId={advancedUserId ?? "guest"}
         embedContext={resolution?.kind === "handoff" ? resolution.context : null}
       />
     );
@@ -747,8 +872,8 @@ export function Root() {
   if (!session) {
     return (
       <LandingPage
-        onContinue={() => setSession(signInLocally())}
-        onSignedIn={(s) => setSession(s)}
+        onContinue={() => applySession(signInLocally())}
+        onSignedIn={(s) => applySession(s)}
       />
     );
   }
@@ -757,12 +882,16 @@ export function Root() {
       session={session}
       onOpenEditor={() => setInEditor(true)}
       onSignOut={() => {
+        // Clear account-bound state first, then end the session.
+        switchAccountScope(null);
+        setInEditor(false);
         void signOut();
         try {
           localStorage.removeItem(SESSION_KEY);
         } catch {
           // ignore
         }
+        sessionRef.current = null;
         setSession(null);
       }}
     />

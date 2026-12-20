@@ -117,7 +117,7 @@ async function processJob(job) {
     const page = await browser.newPage();
     await page.evaluateOnNewDocument((projectJson) => {
       try {
-        localStorage.setItem("ocf.video-studio.project.v1", projectJson);
+        localStorage.setItem("ocf.video-studio.project.v1.acct.guest", projectJson);
       } catch {
         // storage unavailable: readiness check below will fail honestly
       }

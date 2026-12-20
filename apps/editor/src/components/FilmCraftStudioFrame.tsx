@@ -90,9 +90,12 @@ import {
 } from "../studio-next/nleVideoExport";
 import {
   loadStudioNextProject,
+  loadStudioNextProjectDurable,
   probeLocalMediaFile,
   rehydrateLocalAssetUrls,
   saveStudioNextProject,
+  saveStudioNextProjectDurable,
+  serializeStudioNextProject,
   storeLocalMediaBlob,
 } from "../studio-next/projectPersistence";
 
@@ -105,8 +108,11 @@ export interface FilmCraftStudioFrameProps {
   artifactWriter?: DualArtifactWriter | null;
   /** Optional MP4 renderer seam (defaults to real WebCodecs/H.264 renderer). */
   renderMp4?: ((nle: NleState, assets: readonly MediaAsset[]) => Promise<Blob>) | null;
-  /** Optional localStorage persistence key for live /studio-next sessions. */
+  /** Optional localStorage persistence key for live /studio-next sessions.
+   * Callers pass an account-scoped key (Studio #618). */
   persistKey?: string | null;
+  /** Quarantined pre-#618 Advanced project key, claimable explicitly. */
+  legacyPersistKey?: string | null;
   ownerId?: string;
   frameBase?: string;
   hostOrigin?: string;
@@ -174,6 +180,7 @@ export function FilmCraftStudioFrame({
   artifactWriter = null,
   renderMp4 = null,
   persistKey = null,
+  legacyPersistKey = null,
   ownerId = "local-user",
   frameBase = DEFAULT_FILMCRAFT_FRAME_BASE,
   hostOrigin,
@@ -288,6 +295,7 @@ export function FilmCraftStudioFrame({
   const nle = history.present;
 
   const commitNle = useCallback((updater: (current: NleState) => NleState) => {
+    editedRef.current = true;
     setHistory((prev) => commitNleHistory(prev, updater(prev.present)));
     setDirty(true);
   }, []);
@@ -324,6 +332,16 @@ export function FilmCraftStudioFrame({
   }, [playing, nle]);
 
   const [dirty, setDirty] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const editedRef = useRef(false);
+  const [legacyAvailable, setLegacyAvailable] = useState<boolean>(() => {
+    if (!legacyPersistKey || restoredRef.current) return false;
+    try {
+      return localStorage.getItem(legacyPersistKey) !== null;
+    } catch {
+      return false;
+    }
+  });
   const [note, setNote] = useState("");
   const [showRecord, setShowRecord] = useState(false);
   const [showStandaloneExport, setShowStandaloneExport] = useState(false);
@@ -348,15 +366,58 @@ export function FilmCraftStudioFrame({
   );
   const customRiggingEnabled = isCustomRiggingEnabled(featureFlags);
 
-  // Auto-persist shared NLE project state and mode when persistKey is active.
+  // Auto-persist shared NLE project state and mode when persistKey is
+  // active. Studio #618: a failed write keeps the project dirty and
+  // surfaces the failure with a recovery download; it never reports
+  // a save that did not persist. IndexedDB is the durable fallback
+  // when localStorage refuses.
   useEffect(() => {
     if (!activePersistKey) return;
-    saveStudioNextProject(activePersistKey, {
+    const payload = {
       nleState: nle,
       mode,
       localAssets: libraryItems.filter((item) => item.source === "user"),
+    };
+    if (saveStudioNextProject(activePersistKey, payload)) {
+      setSaveFailed(false);
+      return;
+    }
+    let live = true;
+    void saveStudioNextProjectDurable(activePersistKey, payload).then((ok) => {
+      if (!live) return;
+      if (ok) {
+        setSaveFailed(false);
+      } else {
+        setDirty(true);
+        setSaveFailed(true);
+        setNote(
+          "Not saved: browser storage refused the save. Your changes are kept for this session only. Download a recovery copy to keep them.",
+        );
+      }
     });
+    return () => {
+      live = false;
+    };
   }, [activePersistKey, libraryItems, mode, nle]);
+
+  // Restore the IndexedDB copy when localStorage had refused an
+  // earlier save, unless the author has already started editing.
+  useEffect(() => {
+    if (!activePersistKey || restoredRef.current) return;
+    let live = true;
+    void loadStudioNextProjectDurable(activePersistKey).then((loaded) => {
+      if (!live || !loaded || editedRef.current) return;
+      restoredRef.current = loaded;
+      setHistory(createNleHistory(loaded.nleState));
+      setMode(loaded.mode);
+      if (loaded.localAssets.length > 0) setLibraryItems(loaded.localAssets);
+    });
+    return () => {
+      live = false;
+    };
+    // Runs once for the mounted persist key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePersistKey]);
 
   const renderValidatedMp4 = useCallback(async (): Promise<Blob> => {
     if (sequenceDurationMs(nle) <= 0) {
@@ -422,21 +483,65 @@ export function FilmCraftStudioFrame({
   }, [exporting, nle.captions.length, nle.projectName, renderValidatedMp4, triggerBrowserDownload]);
 
   const saveProject = useCallback(() => {
-    if (activePersistKey) {
-      const ok = saveStudioNextProject(activePersistKey, {
-        nleState: nle,
-        mode,
-        localAssets: libraryItems.filter((item) => item.source === "user"),
-      });
+    if (!activePersistKey) {
+      setNote(
+        "Not saved on this device: this workspace has no local save slot. Download a recovery copy to keep your changes.",
+      );
+      setSaveFailed(true);
+      return;
+    }
+    void saveStudioNextProjectDurable(activePersistKey, {
+      nleState: nle,
+      mode,
+      localAssets: libraryItems.filter((item) => item.source === "user"),
+    }).then((ok) => {
       if (ok) {
         setDirty(false);
+        setSaveFailed(false);
         setNote("Project saved on this device. Edits will restore when you reload.");
-        return;
+      } else {
+        // Keep the dirty indicator: the save did not persist.
+        setDirty(true);
+        setSaveFailed(true);
+        setNote(
+          "Not saved: browser storage refused the save. Your changes are kept for this session only. Download a recovery copy to keep them.",
+        );
       }
-    }
-    setDirty(false);
-    setNote("Project changes saved in the active workspace.");
+    });
   }, [activePersistKey, libraryItems, mode, nle]);
+
+  const downloadRecoveryCopy = useCallback(() => {
+    const json = serializeStudioNextProject({
+      nleState: nle,
+      mode,
+      localAssets: libraryItems.filter((item) => item.source === "user"),
+    });
+    triggerBrowserDownload(
+      new Blob([json], { type: "application/json" }),
+      `${slugifyFileName(nle.projectName || "Untitled video")}-recovery.json`,
+    );
+  }, [libraryItems, mode, nle, triggerBrowserDownload]);
+
+  const claimLegacyProject = useCallback(() => {
+    if (!legacyPersistKey || !activePersistKey) return;
+    const loaded = loadStudioNextProject(legacyPersistKey);
+    if (!loaded) {
+      setLegacyAvailable(false);
+      return;
+    }
+    editedRef.current = true;
+    setHistory(createNleHistory(loaded.nleState));
+    setMode(loaded.mode);
+    if (loaded.localAssets.length > 0) setLibraryItems(loaded.localAssets);
+    setDirty(true);
+    try {
+      localStorage.removeItem(legacyPersistKey);
+    } catch {
+      // The scoped save below still stands.
+    }
+    setLegacyAvailable(false);
+    setNote("Earlier Advanced project moved into this account. Save to keep it here.");
+  }, [activePersistKey, legacyPersistKey]);
 
   const exportStandalone = useCallback(
     (format: StandaloneExportFormat) => {
@@ -510,7 +615,7 @@ export function FilmCraftStudioFrame({
       const listing = await listSharedLibrary(libraryClient, seededLocalItems);
       if (!live) return;
       const hydrated = activePersistKey
-        ? await rehydrateLocalAssetUrls(listing.items)
+        ? await rehydrateLocalAssetUrls(listing.items, activePersistKey)
         : listing.items;
       if (!live) return;
       setLibraryItems(hydrated);
@@ -568,7 +673,7 @@ export function FilmCraftStudioFrame({
           const assetId = `local-upload-${Date.now()}-${localUploadSeq}`;
           const probed = await probeLocalMediaFile(file);
           if (activePersistKey) {
-            await storeLocalMediaBlob(assetId, file);
+            await storeLocalMediaBlob(assetId, file, activePersistKey);
           }
           const asset: MediaAsset = {
             id: assetId,
@@ -809,6 +914,26 @@ export function FilmCraftStudioFrame({
       }
       onKeyDown={isAdvanced ? (event) => advKeyDownRef.current?.(event) : undefined}
     >
+      {legacyAvailable && (
+        <div className="storage-warning" role="alert">
+          <span>
+            An Advanced project saved in this browser before account
+            separation was found. It is not part of this account unless you
+            move it here.
+          </span>{" "}
+          <button type="button" onClick={claimLegacyProject}>
+            Move earlier Advanced project into this account
+          </button>
+        </div>
+      )}
+      {saveFailed && (
+        <div className="storage-warning" role="alert">
+          <span>Your latest changes are not safely saved in this browser.</span>{" "}
+          <button type="button" onClick={downloadRecoveryCopy}>
+            Download recovery copy
+          </button>
+        </div>
+      )}
       {!isAdvanced ? (
         <header className="filmcraft-frame-head">
           <div className="filmcraft-frame-head-left">

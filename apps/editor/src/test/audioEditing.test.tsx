@@ -134,7 +134,7 @@ describe("audio editing", () => {
     });
     store.moveSceneTo(duplicateId, 1);
     expect(projectTimeline(useStudioStore.getState().project).totalMs).toBe(8600);
-    expect(JSON.parse(localStorage.getItem("ocf.video-studio.project.v1")!)).toEqual(
+    expect(JSON.parse(localStorage.getItem("ocf.video-studio.project.v1.acct.guest")!)).toEqual(
       useStudioStore.getState().project,
     );
     store.selectScene(originalId);

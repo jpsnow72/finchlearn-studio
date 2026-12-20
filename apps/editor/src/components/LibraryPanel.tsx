@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import type { VideoProject } from "@finch-studio/core";
 import { useStudioStore } from "../store";
 import { durableKvAvailable, idbGet, idbPut } from "../localDb";
+import { scopedKey } from "../accountScope";
 
 interface Snapshot {
   id: string;
@@ -22,10 +23,12 @@ interface Snapshot {
 }
 
 const LS_KEY = "finch-studio.snapshots";
+// Studio #618: snapshots are account scoped.
+const snapshotsKey = () => scopedKey(LS_KEY);
 
 function loadSnapshots(): Snapshot[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(LS_KEY) ?? "[]") as Snapshot[];
+    const parsed = JSON.parse(localStorage.getItem(snapshotsKey()) ?? "[]") as Snapshot[];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
@@ -36,17 +39,17 @@ async function persistSnapshotsDurable(next: Snapshot[]): Promise<boolean> {
   const clean = next.map(({ sessionOnly: _omit, ...rest }) => rest);
   let lsOk = false;
   try {
-    localStorage.setItem(LS_KEY, JSON.stringify(clean));
+    localStorage.setItem(snapshotsKey(), JSON.stringify(clean));
     lsOk = true;
   } catch {
     lsOk = false;
   }
-  const idbOk = await idbPut(LS_KEY, clean);
+  const idbOk = await idbPut(snapshotsKey(), clean);
   if (!lsOk && idbOk) {
     // Drop any stale smaller localStorage snapshot list now that IndexedDB
     // holds the authoritative copy.
     try {
-      localStorage.removeItem(LS_KEY);
+      localStorage.removeItem(snapshotsKey());
     } catch {
       // ignore
     }
@@ -67,14 +70,14 @@ export function LibraryPanel() {
   useEffect(() => {
     if (!durableKvAvailable()) return;
     let live = true;
-    void idbGet<Snapshot[]>(LS_KEY).then((stored) => {
+    void idbGet<Snapshot[]>(snapshotsKey()).then((stored) => {
       if (!live || mutatedRef.current) return;
       if (Array.isArray(stored)) {
         setSnaps(stored);
       } else {
         const local = loadSnapshots();
         if (local.length > 0) {
-          void idbPut(LS_KEY, local);
+          void idbPut(snapshotsKey(), local);
         }
       }
     });

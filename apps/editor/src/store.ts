@@ -90,6 +90,14 @@ import {
   withQuadrupedDef,
 } from "./customCharacters";
 import { durableKvAvailable, idbDelete, idbGet, idbPut } from "./localDb";
+import {
+  accountGeneration,
+  getAccountScope,
+  GUEST_SCOPE,
+  scopedKey,
+  scopeForUserId,
+  setAccountScope,
+} from "./accountScope";
 import type { EmbedContext } from "./embed";
 import {
   applyTranscriptSentenceDeletion,
@@ -400,6 +408,11 @@ export function makeStudioChart(
 
 const STORAGE_KEY = "ocf.video-studio.project.v1";
 const STORAGE_TS_KEY = "ocf.video-studio.project.v1.ts";
+// Studio #618: every browser record is scoped to the verified account
+// (or the separate guest scope). The unscoped base keys above are only
+// the pre-#618 legacy names, quarantined and never read directly.
+const storageKey = () => scopedKey(STORAGE_KEY);
+const storageTsKey = () => scopedKey(STORAGE_TS_KEY);
 
 interface DurableProjectRecord {
   project: VideoProject;
@@ -418,7 +431,7 @@ function nextStoreTs(): number {
 
 function readLocalProjectTs(): number {
   try {
-    const raw = localStorage.getItem(STORAGE_TS_KEY);
+    const raw = localStorage.getItem(storageTsKey());
     const parsed = raw ? Number(raw) : 0;
     return Number.isFinite(parsed) ? parsed : 0;
   } catch {
@@ -439,7 +452,7 @@ let hydratedOnce = false;
 export function hasStoredProject(): boolean {
   if (hydratedStoredProject) return true;
   try {
-    return Boolean(localStorage.getItem(STORAGE_KEY));
+    return Boolean(localStorage.getItem(storageKey()));
   } catch {
     return false;
   }
@@ -476,7 +489,7 @@ function loadStored(): VideoProject | null {
         if (p && Array.isArray(p.scenes)) return p;
       }
     }
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey());
     if (raw) {
       const p = JSON.parse(raw) as VideoProject;
       if (p && Array.isArray(p.scenes) && p.scenes.length > 0) return p;
@@ -493,7 +506,11 @@ function setStorageWarning(warning: string | null): void {
   }
 }
 
-function persist(project: VideoProject): Promise<boolean> {
+function persist(
+  project: VideoProject,
+  options?: { cloudUpdatedAt?: string | null },
+): Promise<boolean> {
+  const generationAtStart = accountGeneration();
   projectMutatedSinceBoot = true;
   const seq = ++persistSeq;
   const updatedAt = nextStoreTs();
@@ -502,9 +519,9 @@ function persist(project: VideoProject): Promise<boolean> {
   let json = "";
   try {
     json = JSON.stringify(project);
-    localStorage.setItem(STORAGE_KEY, json);
+    localStorage.setItem(storageKey(), json);
     try {
-      localStorage.setItem(STORAGE_TS_KEY, String(updatedAt));
+      localStorage.setItem(storageTsKey(), String(updatedAt));
     } catch {
       // Metadata timestamp is best-effort; primary write succeeded.
     }
@@ -513,7 +530,7 @@ function persist(project: VideoProject): Promise<boolean> {
     // localStorage full or unavailable — IndexedDB write below is the durable path.
   }
 
-  const libPromise = saveToLibrary(project, updatedAtIso, json);
+  const libPromise = saveToLibrary(project, updatedAtIso, json, options?.cloudUpdatedAt);
 
   if (lsActiveOk) {
     setStorageWarning(null);
@@ -528,17 +545,21 @@ function persist(project: VideoProject): Promise<boolean> {
   }
 
   return Promise.all([
-    idbPut(STORAGE_KEY, { project, updatedAt } satisfies DurableProjectRecord),
+    idbPut(storageKey(), { project, updatedAt } satisfies DurableProjectRecord),
     libPromise,
   ]).then(([idbActiveOk]) => {
+    // Account changed while the write was in flight: the write landed
+    // under the previous account's scoped key, which is correct, but
+    // its completion must not touch the new account's state.
+    if (generationAtStart !== accountGeneration()) return lsActiveOk || idbActiveOk;
     const persisted = lsActiveOk || idbActiveOk;
     if (!lsActiveOk && idbActiveOk) {
       hydratedStoredProject = true;
       // Clear any stale smaller localStorage snapshot so reload hydrates
       // the authoritative IndexedDB copy and origin quota is freed.
       try {
-        localStorage.removeItem(STORAGE_KEY);
-        localStorage.removeItem(STORAGE_TS_KEY);
+        localStorage.removeItem(storageKey());
+        localStorage.removeItem(storageTsKey());
       } catch {
         // ignore
       }
@@ -561,17 +582,22 @@ function persist(project: VideoProject): Promise<boolean> {
  * never shadow the real project.
  */
 const LIBRARY_KEY = "finch-studio.project-library.v1";
+const libraryKey = () => scopedKey(LIBRARY_KEY);
 const LIBRARY_CAP = 12;
 const LIBRARY_MAX_BYTES = 1_500_000;
 
 export interface LibraryEntry {
   project: VideoProject;
   updatedAt: string;
+  /** Cloud revision (studio_projects.updated_at) this local copy is
+   * based on, or null when it has never synced. Studio #618 uses it
+   * to tell a stale local copy from a newer cloud copy. */
+  cloudUpdatedAt?: string | null;
 }
 
 function readLocalStorageLibrary(): LibraryEntry[] {
   try {
-    const raw = localStorage.getItem(LIBRARY_KEY);
+    const raw = localStorage.getItem(libraryKey());
     if (!raw) return [];
     const parsed = JSON.parse(raw) as LibraryEntry[];
     return Array.isArray(parsed) ? parsed.filter((e) => e?.project?.id) : [];
@@ -618,24 +644,24 @@ export function removeProjectFromLibrary(id: string): void {
   const kept = readProjectLibrary().filter((e) => e.project.id !== id);
   if (durableKvAvailable()) {
     idbProjectLibrary = kept;
-    void idbPut(LIBRARY_KEY, kept);
-    void idbGet<DurableProjectRecord | VideoProject>(STORAGE_KEY).then((rec) => {
+    void idbPut(libraryKey(), kept);
+    void idbGet<DurableProjectRecord | VideoProject>(storageKey()).then((rec) => {
       const stored =
         rec && typeof rec === "object" && "project" in rec
           ? (rec as DurableProjectRecord).project
           : (rec as VideoProject | undefined);
-      if (stored?.id === id) void idbDelete(STORAGE_KEY);
+      if (stored?.id === id) void idbDelete(storageKey());
     });
   }
   try {
     const lsKept = readLocalStorageLibrary().filter((e) => e.project.id !== id);
-    localStorage.setItem(LIBRARY_KEY, JSON.stringify(lsKept));
-    const raw = localStorage.getItem(STORAGE_KEY);
+    localStorage.setItem(libraryKey(), JSON.stringify(lsKept));
+    const raw = localStorage.getItem(storageKey());
     if (raw) {
       const parsed = JSON.parse(raw) as { id?: string } | null;
       if (parsed?.id === id) {
-        localStorage.removeItem(STORAGE_KEY);
-        localStorage.removeItem(STORAGE_TS_KEY);
+        localStorage.removeItem(storageKey());
+        localStorage.removeItem(storageTsKey());
       }
     }
   } catch {
@@ -647,9 +673,12 @@ function saveToLibrary(
   project: VideoProject,
   updatedAt = new Date().toISOString(),
   preSerialized?: string,
+  cloudUpdatedAt?: string | null,
 ): Promise<boolean> {
+  const existing = readProjectLibrary().find((e) => e.project.id === project.id);
+  const base = cloudUpdatedAt !== undefined ? cloudUpdatedAt : (existing?.cloudUpdatedAt ?? null);
   const rest = readProjectLibrary().filter((e) => e.project.id !== project.id);
-  const entries = [{ project, updatedAt }, ...rest].slice(0, LIBRARY_CAP);
+  const entries = [{ project, updatedAt, cloudUpdatedAt: base }, ...rest].slice(0, LIBRARY_CAP);
   if (durableKvAvailable()) {
     idbProjectLibrary = entries;
   }
@@ -659,15 +688,15 @@ function saveToLibrary(
     const json = preSerialized || JSON.stringify(project);
     const lsRest = readLocalStorageLibrary().filter((e) => e.project.id !== project.id);
     if (json.length <= LIBRARY_MAX_BYTES) {
-      const lsEntries = [{ project, updatedAt }, ...lsRest].slice(0, LIBRARY_CAP);
+      const lsEntries = [{ project, updatedAt, cloudUpdatedAt: base }, ...lsRest].slice(0, LIBRARY_CAP);
       try {
-        localStorage.setItem(LIBRARY_KEY, JSON.stringify(lsEntries));
+        localStorage.setItem(libraryKey(), JSON.stringify(lsEntries));
         lsOk = true;
       } catch {
         // localStorage full: evict any stale older copy of this project so
         // reopening never resurrects an outdated single-scene version.
         try {
-          localStorage.setItem(LIBRARY_KEY, JSON.stringify(lsRest));
+          localStorage.setItem(libraryKey(), JSON.stringify(lsRest));
         } catch {
           // ignore
         }
@@ -677,7 +706,7 @@ function saveToLibrary(
       // custom characters); remove any stale older localStorage copy while
       // IndexedDB keeps the full project durably.
       try {
-        localStorage.setItem(LIBRARY_KEY, JSON.stringify(lsRest));
+        localStorage.setItem(libraryKey(), JSON.stringify(lsRest));
       } catch {
         // ignore
       }
@@ -687,7 +716,7 @@ function saveToLibrary(
   }
 
   if (!durableKvAvailable()) return Promise.resolve(lsOk);
-  return idbPut(LIBRARY_KEY, entries).then((idbOk) => lsOk || idbOk);
+  return idbPut(libraryKey(), entries).then((idbOk) => lsOk || idbOk);
 }
 
 /**
@@ -704,6 +733,7 @@ export function hydrateDurableStorage(options?: {
   if (!force && hydratedOnce) return Promise.resolve();
   if (!force && hydrateInFlight) return hydrateInFlight;
 
+  const generationAtStart = accountGeneration();
   const task = (async () => {
     const search =
       typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
@@ -714,12 +744,13 @@ export function hydrateDurableStorage(options?: {
 
     const [idbChars, rawLib, rawProject] = await Promise.all([
       loadCustomCharactersDurable(),
-      idbGet<LibraryEntry[]>(LIBRARY_KEY),
+      idbGet<LibraryEntry[]>(libraryKey()),
       skipProject
         ? Promise.resolve(undefined)
-        : idbGet<DurableProjectRecord | VideoProject>(STORAGE_KEY),
+        : idbGet<DurableProjectRecord | VideoProject>(storageKey()),
     ]);
 
+    if (generationAtStart !== accountGeneration()) return;
     const patch: Partial<VideoStudioState> = {};
 
     // 1. Custom characters
@@ -744,15 +775,15 @@ export function hydrateDurableStorage(options?: {
     } else {
       idbProjectLibrary = lsLib;
       if (lsLib.length > 0) {
-        void idbPut(LIBRARY_KEY, lsLib);
+        void idbPut(libraryKey(), lsLib);
       }
     }
 
     // 3. Active project
-    if (!skipProject && (force || !projectMutatedSinceBoot)) {
+    if (!skipProject && !projectMutatedSinceBoot) {
       const lsRaw = (() => {
         try {
-          return localStorage.getItem(STORAGE_KEY);
+          return localStorage.getItem(storageKey());
         } catch {
           return null;
         }
@@ -788,7 +819,7 @@ export function hydrateDurableStorage(options?: {
       } else if (rawProject === undefined && lsRaw) {
         const lsStored = loadStored();
         if (lsStored) {
-          void idbPut(STORAGE_KEY, {
+          void idbPut(storageKey(), {
             project: lsStored,
             updatedAt: lsTs || nextStoreTs(),
           } satisfies DurableProjectRecord);
@@ -849,10 +880,26 @@ interface VideoStudioState {
   storageWarning: string | null;
   /** Incremented after durable storage hydration so hub lists refresh. */
   storageRevision: number;
+  /** Active browser-persistence scope (Studio #618): "guest" or the
+   * verified account scope. */
+  accountScope: string;
+  /** Cloud revision the open project is based on (Studio #618). */
+  cloudBaseUpdatedAt: string | null;
+  /** True only after a real edit since load or last cloud sync.
+   * Opening a project never sets this, so opening alone cannot
+   * overwrite a newer cloud copy. */
+  cloudDirty: boolean;
+  /** Set when a conditional cloud write found a newer cloud copy. */
+  cloudConflict: { cloudUpdatedAt: string | null } | null;
+  markCloudSynced: (updatedAt: string) => void;
+  setCloudConflict: (conflict: { cloudUpdatedAt: string | null } | null) => void;
 
   // project
   newProject: () => void;
-  loadProject: (p: VideoProject) => void;
+  loadProject: (
+    p: VideoProject,
+    options?: { source?: "open" | "edit"; cloudUpdatedAt?: string | null },
+  ) => void;
   undo: () => void;
   redo: () => void;
   setProjectName: (name: string) => void;
@@ -1136,10 +1183,11 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
     const derivedProject = deriveProjectDurations(project);
     persist(derivedProject);
     if (state.timelineEditOrigin) {
-      set({ project: derivedProject });
+      set({ project: derivedProject, cloudDirty: true });
     } else {
       set((current) => ({
         project: derivedProject,
+        cloudDirty: true,
         pastProjects: [...current.pastProjects, previous].slice(-HISTORY_LIMIT),
         futureProjects: [],
       }));
@@ -1163,6 +1211,17 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
     customQuadrupeds: loadCustomQuadrupeds(),
     storageWarning: null,
     storageRevision: 0,
+    accountScope: getAccountScope(),
+    cloudBaseUpdatedAt:
+      readProjectLibrary().find((e) => e.project.id === initial.id)?.cloudUpdatedAt ?? null,
+    cloudDirty: false,
+    cloudConflict: null,
+    markCloudSynced: (updatedAt) => {
+      const project = get().project;
+      void saveToLibrary(project, new Date().toISOString(), undefined, updatedAt);
+      set({ cloudBaseUpdatedAt: updatedAt, cloudDirty: false, cloudConflict: null });
+    },
+    setCloudConflict: (cloudConflict) => set({ cloudConflict }),
     saveCustomQuadruped: (def) => {
       const next = upsertCustomQuadruped(get().customQuadrupeds, def);
       set({ customQuadrupeds: next });
@@ -1199,11 +1258,25 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
         embedObjectId: context ? context.blockId : get().embedObjectId,
       }),
 
-    loadProject: (p) => {
+    loadProject: (p, options) => {
       const project = deriveProjectDurations(withProjectAspect(p) as CaptionProject);
-      void persist(project);
+      const isOpen = options?.source === "open";
+      const knownBase =
+        readProjectLibrary().find((e) => e.project.id === project.id)?.cloudUpdatedAt ?? null;
+      const cloudBaseUpdatedAt =
+        options?.cloudUpdatedAt !== undefined
+          ? options.cloudUpdatedAt
+          : isOpen
+            ? knownBase
+            : project.id === get().project.id
+              ? get().cloudBaseUpdatedAt
+              : null;
+      void persist(project, { cloudUpdatedAt: cloudBaseUpdatedAt });
       set({
         project,
+        cloudBaseUpdatedAt,
+        cloudDirty: !isOpen,
+        cloudConflict: null,
         pastProjects: [],
         futureProjects: [],
         timelineEditOrigin: null,
@@ -1216,9 +1289,12 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
 
     newProject: () => {
       const project = deriveProjectDurations(makeVideoProject("Untitled video") as CaptionProject);
-      persist(project);
+      persist(project, { cloudUpdatedAt: null });
       set({
         project,
+        cloudBaseUpdatedAt: null,
+        cloudDirty: true,
+        cloudConflict: null,
         pastProjects: [],
         futureProjects: [],
         timelineEditOrigin: null,
@@ -1233,6 +1309,7 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
       const previous = pastProjects[pastProjects.length - 1];
       if (!previous) return;
       persist(previous);
+      set({ cloudDirty: true });
       const scene =
         previous.scenes.find((item) => item.id === currentSceneId) ?? previous.scenes[0];
       set({
@@ -1256,6 +1333,7 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
       const next = futureProjects[0];
       if (!next) return;
       persist(next);
+      set({ cloudDirty: true });
       const scene = next.scenes.find((item) => item.id === currentSceneId) ?? next.scenes[0];
       set({
         project: next,
@@ -2222,4 +2300,113 @@ export function useSelectedObject(): CourseObject | null {
   const scene = useCurrentScene();
   const selectedObjectId = useStudioStore((s) => s.selectedObjectId);
   return scene?.objects.find((o) => o.id === selectedObjectId) ?? null;
+}
+
+/**
+ * Switch browser persistence to a verified account, or back to the
+ * guest scope on sign-out (Studio #618). Clears every account-bound
+ * in-memory record, cancels pending write completions from the
+ * previous account, and loads only the new scope's own stored work.
+ * Guest work is never carried into an account here; that move is the
+ * explicit claim in accountScope.ts. Returns true when scope changed.
+ */
+export function switchAccountScope(userId: string | null | undefined): boolean {
+  if (!setAccountScope(userId)) return false;
+  persistSeq += 1;
+  idbProjectLibrary = null;
+  hydratedStoredProject = false;
+  projectMutatedSinceBoot = false;
+  customCharactersMutatedSinceBoot = false;
+  removedCustomCharacterIds.clear();
+  hydrateInFlight = null;
+  hydratedOnce = false;
+  const stored = loadStored();
+  const project = deriveProjectDurations(
+    withProjectAspect(stored ?? makeVideoProject("Untitled video")) as CaptionProject,
+  );
+  useStudioStore.setState({
+    project,
+    pastProjects: [],
+    futureProjects: [],
+    timelineEditOrigin: null,
+    currentSceneId: project.scenes[0]?.id ?? "",
+    selectedObjectId: null,
+    selectedObjectIds: [],
+    selectedTimelineClipId: null,
+    embedContext: null,
+    customCharacters: loadCustomCharacters(),
+    customQuadrupeds: loadCustomQuadrupeds(),
+    storageWarning: null,
+    accountScope: getAccountScope(),
+    cloudBaseUpdatedAt:
+      readProjectLibrary().find((e) => e.project.id === project.id)?.cloudUpdatedAt ?? null,
+    cloudDirty: false,
+    cloudConflict: null,
+  });
+  void hydrateDurableStorage({ force: true });
+  return true;
+}
+
+const DURABLE_CLAIM_BASES = [
+  STORAGE_KEY,
+  LIBRARY_KEY,
+  "finch-studio.user-characters",
+  "finch-studio.snapshots",
+] as const;
+
+/** True when pre-#618 IndexedDB records exist under unscoped keys. */
+export async function hasLegacyDurableWork(): Promise<boolean> {
+  if (!durableKvAvailable()) return false;
+  for (const base of DURABLE_CLAIM_BASES) {
+    if ((await idbGet(base)) !== undefined) return true;
+  }
+  return false;
+}
+
+/**
+ * Explicit claim, durable half (Studio #618): move guest-scoped and
+ * quarantined pre-#618 IndexedDB records into the account scope.
+ * List records merge by id; single records land only when the
+ * account has none. Sources are removed only after a landed move.
+ */
+export async function claimDurableBrowserWork(userId: string): Promise<number> {
+  if (!durableKvAvailable() || !userId || userId === "local-user") return 0;
+  const target = scopeForUserId(userId);
+  let moved = 0;
+  for (const base of DURABLE_CLAIM_BASES) {
+    for (const source of [base, scopedKey(base, GUEST_SCOPE)]) {
+      const raw = await idbGet<unknown>(source);
+      if (raw === undefined) continue;
+      const dest = scopedKey(base, target);
+      const existing = await idbGet<unknown>(dest);
+      if (Array.isArray(raw)) {
+        const existingList = Array.isArray(existing) ? existing : [];
+        const seen = new Set<string>();
+        const merged: unknown[] = [];
+        for (const item of [...existingList, ...raw]) {
+          const id =
+            item && typeof item === "object"
+              ? String(
+                  (item as { id?: unknown }).id ??
+                    (item as { project?: { id?: unknown } }).project?.id ??
+                    "",
+                )
+              : "";
+          if (id && seen.has(id)) continue;
+          if (id) seen.add(id);
+          merged.push(item);
+        }
+        if (await idbPut(dest, merged)) {
+          await idbDelete(source);
+          moved += 1;
+        }
+      } else if (existing === undefined) {
+        if (await idbPut(dest, raw)) {
+          await idbDelete(source);
+          moved += 1;
+        }
+      }
+    }
+  }
+  return moved;
 }

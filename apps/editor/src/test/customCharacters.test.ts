@@ -7,6 +7,7 @@
  */
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
+import { scopedKey } from "../accountScope.js";
 import {
   buildCharacter,
   buildRig,
@@ -52,7 +53,7 @@ describe("custom character library persistence (#74)", () => {
   it("round trips a def through library storage intact", () => {
     const def = sampleDef();
     expect(saveCustomCharacters([def])).toBe(true);
-    const raw = localStorage.getItem(CUSTOM_CHARACTERS_KEY);
+    const raw = localStorage.getItem(scopedKey(CUSTOM_CHARACTERS_KEY));
     expect(raw).toContain("Scout");
     const loaded = loadCustomCharacters();
     expect(loaded).toHaveLength(1);
@@ -63,12 +64,12 @@ describe("custom character library persistence (#74)", () => {
 
   it("drops corrupt records instead of breaking the library", () => {
     localStorage.setItem(
-      CUSTOM_CHARACTERS_KEY,
+      scopedKey(CUSTOM_CHARACTERS_KEY),
       JSON.stringify([{ id: "broken" }, sampleDef("custom-ok"), 42]),
     );
     const loaded = loadCustomCharacters();
     expect(loaded.map((d) => d.id)).toEqual(["custom-ok"]);
-    localStorage.setItem(CUSTOM_CHARACTERS_KEY, "not json");
+    localStorage.setItem(scopedKey(CUSTOM_CHARACTERS_KEY), "not json");
     expect(loadCustomCharacters()).toEqual([]);
   });
 });

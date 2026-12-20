@@ -13,7 +13,7 @@ describe("saved scene groups", () => {
   let root: Root;
 
   beforeEach(() => {
-    localStorage.removeItem("finch-studio.user-scene-groups");
+    localStorage.removeItem("finch-studio.user-scene-groups.acct.guest");
     useStudioStore.getState().newProject();
     const first = makeStudioShape();
     const second = makeStudioShape();
@@ -52,7 +52,7 @@ describe("saved scene groups", () => {
     });
     clickButton("Save 2 selected");
 
-    const saved = JSON.parse(localStorage.getItem("finch-studio.user-scene-groups") ?? "[]") as {
+    const saved = JSON.parse(localStorage.getItem("finch-studio.user-scene-groups.acct.guest") ?? "[]") as {
       name: string;
       objects: unknown[];
     }[];
@@ -120,7 +120,7 @@ describe("drag and drop upload", () => {
   let root: Root;
 
   beforeEach(() => {
-    localStorage.removeItem("finch-studio.user-media");
+    localStorage.removeItem("finch-studio.user-media.acct.guest");
     useStudioStore.getState().newProject();
     container = document.createElement("div");
     root = createRoot(container);

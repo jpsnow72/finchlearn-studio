@@ -34,7 +34,8 @@ import { CaptionsPanel } from "./components/CaptionsPanel";
 import { Timeline } from "./components/Timeline";
 import { useStudioStore, useCurrentScene, makeStudioShape, makeStudioText, makeStudioChart, characterVoiceId, isVoiceoverClip, hydrateDurableStorage } from "./store";
 import { narrationTts } from "./narrationProvider";
-import { syncProjectToCloud } from "./cloud";
+import { fetchCloudProjectRecord, syncProjectToCloud } from "./cloud";
+import { accountGeneration, getAccountUserId, onAccountScopeChange } from "./accountScope";
 
 /**
  * Narrow viewport (<=820px, matching the studio.css breakpoint): below
@@ -72,6 +73,9 @@ export function App() {
   const undo = useStudioStore((s) => s.undo);
   const redo = useStudioStore((s) => s.redo);
   const storageWarning = useStudioStore((s) => s.storageWarning);
+  const cloudDirty = useStudioStore((s) => s.cloudDirty);
+  const cloudConflict = useStudioStore((s) => s.cloudConflict);
+  const loadProject = useStudioStore((s) => s.loadProject);
 
   useEffect(() => {
     void hydrateDurableStorage();
@@ -177,26 +181,52 @@ export function App() {
     dialogueRef.current.update(clock.tMs, lines);
   }, [clock.tMs, clock.playing, scene?.id]);
 
-  // Cloud save: keep the signed-in account's durable copy current
-  // (debounced; no-ops when signed out) and flush on page hide so closing
-  // or switching tabs within the debounce window still pushes edits (#373).
+  // Cloud save (Studio #618): only a real edit syncs. Opening or
+  // loading a project never marks it dirty, so opening a stale local
+  // copy cannot overwrite a newer cloud copy. Writes are conditional
+  // on the cloud revision this copy is based on; a conflict surfaces
+  // with explicit recovery instead of overwriting. Pending writes are
+  // cancelled when the account changes.
   const latestProjectRef = useRef(project);
-  const cloudDirtyRef = useRef(false);
+  latestProjectRef.current = project;
+  const runCloudSync = async (forceExpected?: string | null) => {
+    const state = useStudioStore.getState();
+    if (!state.cloudDirty && forceExpected === undefined) return;
+    // Guest work never syncs into whichever account may be signed in.
+    if (!getAccountUserId()) return;
+    const generationAtStart = accountGeneration();
+    const result = await syncProjectToCloud(latestProjectRef.current, {
+      expectedUpdatedAt:
+        forceExpected !== undefined ? forceExpected : state.cloudBaseUpdatedAt,
+      expectedUserId: getAccountUserId(),
+    });
+    if (generationAtStart !== accountGeneration()) return;
+    if (result.status === "saved") {
+      useStudioStore.getState().markCloudSynced(result.updatedAt);
+    } else if (result.status === "conflict") {
+      useStudioStore.getState().setCloudConflict({ cloudUpdatedAt: result.cloudUpdatedAt });
+    } else if (result.status === "error") {
+      useStudioStore.setState({
+        storageWarning: `Cloud save failed: ${result.message}. Your work is saved in this browser; it will retry on your next edit.`,
+      });
+    }
+  };
+  const runCloudSyncRef = useRef(runCloudSync);
+  runCloudSyncRef.current = runCloudSync;
+
   useEffect(() => {
-    latestProjectRef.current = project;
-    cloudDirtyRef.current = true;
-    const timer = setTimeout(() => {
-      cloudDirtyRef.current = false;
-      void syncProjectToCloud(project);
-    }, 4000);
-    return () => clearTimeout(timer);
-  }, [project]);
+    if (!cloudDirty) return;
+    const timer = setTimeout(() => void runCloudSyncRef.current(), 4000);
+    const cancelOnAccountChange = onAccountScopeChange(() => clearTimeout(timer));
+    return () => {
+      clearTimeout(timer);
+      cancelOnAccountChange();
+    };
+  }, [project, cloudDirty]);
 
   useEffect(() => {
     const flush = () => {
-      if (!cloudDirtyRef.current) return;
-      cloudDirtyRef.current = false;
-      void syncProjectToCloud(latestProjectRef.current);
+      if (useStudioStore.getState().cloudDirty) void runCloudSyncRef.current();
     };
     const onVisibility = () => {
       if (document.visibilityState === "hidden") flush();
@@ -208,6 +238,24 @@ export function App() {
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
+
+  const downloadLocalCopy = () => {
+    const blob = new Blob([JSON.stringify(project, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${project.name || "project"}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const loadCloudCopy = async () => {
+    const record = await fetchCloudProjectRecord(project.id);
+    if (record) {
+      loadProject(record.project, { source: "open", cloudUpdatedAt: record.updatedAt });
+    }
+  };
 
   const totalExportMs = projectTimeline(project).totalMs;
 
@@ -225,6 +273,28 @@ export function App() {
       {storageWarning && (
         <div className="storage-warning" role="alert">
           {storageWarning}
+        </div>
+      )}
+      {cloudConflict && (
+        <div className="storage-warning" role="alert">
+          <span>
+            A newer version of this project was saved to your account from
+            another device, so this copy was not saved over it. Download this
+            copy, load the cloud version, or keep this copy and replace the
+            cloud version.
+          </span>{" "}
+          <button type="button" onClick={downloadLocalCopy}>
+            Download this copy
+          </button>{" "}
+          <button type="button" onClick={() => void loadCloudCopy()}>
+            Load cloud version
+          </button>{" "}
+          <button
+            type="button"
+            onClick={() => void runCloudSync(cloudConflict.cloudUpdatedAt)}
+          >
+            Keep this copy
+          </button>
         </div>
       )}
       {coach && (
