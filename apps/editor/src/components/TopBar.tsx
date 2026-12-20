@@ -345,7 +345,7 @@ export function TopBar() {
     // patch itself is applied by the editor's "import studio changes" step.
     try {
       localStorage.setItem(
-        `ocf.video-studio.return.${embedObjectId}`,
+        scopedKey(`ocf.video-studio.return.${embedObjectId}`),
         JSON.stringify(project),
       );
       setStatus("Copied. Close this tab, then reopen the video object in the course editor to import.");

@@ -1,4 +1,3 @@
-import { jobAuth } from "./jobAuth";
 /**
  * videoMatting: editor glue for footage background removal (issue
  * #122, gap G-7), following the footageEditing.ts pattern. The setting
@@ -10,10 +9,7 @@ import { jobAuth } from "./jobAuth";
  * Processing model (stated for the issue's build notes): preview
  * inference runs in the browser through ONNX Runtime Web behind the
  * media package's MattingAdapter seam, with the RVM model loaded as an
- * external asset (RVM_MODEL_ASSET_KEY), never bundled. Export side
- * inference runs as a finch-matte job (requestMatteJob below, POST
- * /matte-jobs on VITE_MATTE_URL), following serverRender.ts auth and
- * polling patterns. Either way the
+ * external asset. Stored matte assets support preview and export. The
  * matte is computed once and stored as an asset keyed to the source
  * footage plus the model version, and BOTH render paths composite
  * that stored matte through compositeFrame in @finch-studio/media.
@@ -36,12 +32,8 @@ export type BackgroundRemovalSetting = FootageBackgroundRemoval;
 export type { MatteReplacement };
 
 const EXT = "x-finch-studio";
-const MATTE_URL = ((import.meta.env.VITE_MATTE_URL as string | undefined) ?? "").replace(/\/$/, "");
 const MATTE_ASSET_BASE = ((import.meta.env.VITE_MATTE_ASSET_BASE as string | undefined) ?? "").replace(/\/$/, "");
-/** Model version string the live finch-matte service reports. */
-export const MATTE_SERVICE_MODEL_VERSION = "rvm_mobilenetv3_fp32@v1.0.0";
-export const matteRenderConfigured = Boolean(MATTE_URL);
-export const matteJobConfigured = matteRenderConfigured;
+export const matteJobConfigured = false;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -107,7 +99,7 @@ export async function createBrowserOnnxAdapter(modelUrl: string): Promise<Mattin
     const specifier: string = "onnxruntime-web";
     ort = (await import(/* @vite-ignore */ specifier)) as unknown as OnnxRuntimeLike;
   } catch {
-    throw new Error("ONNX Runtime Web is not available in this build, so preview matting cannot run here. The finch-render matte job remains available for exports.");
+    throw new Error("ONNX Runtime Web is not available in this build, so preview matting cannot run here.");
   }
   const session = await ort.InferenceSession.create(modelUrl);
   let recurrent: Float32Array[] = [new Float32Array(1), new Float32Array(1), new Float32Array(1), new Float32Array(1)];
@@ -142,200 +134,6 @@ export async function createBrowserOnnxAdapter(modelUrl: string): Promise<Mattin
       return alpha;
     },
   };
-}
-
-// ---------------------------------------------------------------------------
-// finch-matte job client: the live matte service on VITE_MATTE_URL
-// (https://render.finchlearn.com in the canonical build env, proxied
-// to finch-matte). Contract, verified end to end through the public
-// route in session 56: POST /matte-jobs with the render key creates a
-// job from the raw source footage bytes, or from a JSON sourceUrl
-// body when only a fetchable URL is available, and returns 202 with
-// { jobId, token, cached, cacheKey }. GET /matte-jobs/<id> with the
-// per job token polls; a done response carries state, cacheKey,
-// frames, width, height and fps. The matte file itself is fetched
-// through matteJobFileUrl below (GET /matte-jobs/<id>/file?token=).
-// The stored descriptor keeps the host cache key as its r2Key: no R2
-// credential or signed path is fabricated here, and the R2 matte
-// storage gap stays recorded on issue #122.
-// ---------------------------------------------------------------------------
-
-export interface MatteJobResult { jobId: string; token: string; matte: MatteAssetDescriptor }
-
-export interface MatteJobRequest {
-  sourceAssetId: string;
-  sourceContentHash?: string;
-  /** Source footage bytes, resolved from the clip asset. Preferred. */
-  sourceBlob?: Blob;
-  /** Fetchable source URL, used only when no bytes are available. */
-  sourceUrl?: string;
-  replacement: MatteReplacement;
-}
-
-type FetchLike = (url: string, init?: Record<string, unknown>) => Promise<{ ok: boolean; status: number; json(): Promise<unknown>; blob?: () => Promise<Blob>; text?: () => Promise<string> }>;
-
-/** Live finch-matte poll response shape (fields the service returns). */
-export interface MatteJobState {
-  state: string;
-  error?: string | null;
-  cacheKey?: string;
-  cached?: boolean;
-  frames?: number;
-  frameCount?: number;
-  width?: number;
-  height?: number;
-  fps?: number;
-  durationMs?: number;
-  modelVersion?: string;
-  model?: string;
-  progress?: number;
-}
-
-/**
- * Build the stored matte descriptor from a done job response, in the
- * exact MatteAssetDescriptor shape the matte alpha loader and the
- * preview compositing already consume: id from the job id, r2Key
- * from the returned cacheKey, dimensions and frame count from the
- * job state, modelVersion from the response when it carries one.
- */
-export function buildMatteDescriptorFromJobState(
-  request: Pick<MatteJobRequest, "sourceAssetId" | "sourceContentHash">,
-  jobId: string,
-  state: MatteJobState,
-  jobToken?: string,
-): MatteAssetDescriptor {
-  if (!state.cacheKey) throw new Error("the matte job finished without a cache key");
-  const fps = Math.max(1, Math.round(state.fps || 30));
-  const frameCount = Math.max(0, Math.round(state.frameCount ?? state.frames ?? 0));
-  const durationMs = state.durationMs !== undefined
-    ? Math.max(0, Math.round(state.durationMs))
-    : frameCount > 0 ? Math.round((frameCount / fps) * 1000) : 0;
-  return {
-    id: jobId,
-    kind: "matte",
-    sourceAssetId: request.sourceAssetId,
-    sourceContentHash: request.sourceContentHash,
-    modelVersion: state.modelVersion ?? state.model ?? MATTE_SERVICE_MODEL_VERSION,
-    r2Key: state.cacheKey,
-    jobId,
-    jobToken,
-    width: Math.max(1, Math.round(state.width || 1)),
-    height: Math.max(1, Math.round(state.height || 1)),
-    fps,
-    durationMs,
-    frameCount,
-  };
-}
-
-/**
- * Resolve a clip resource to the source the matte service accepts,
- * through the editor's existing media resolution: the resource is
- * fetched exactly as the export path fetches it. Bytes come first
- * for every resource, including http and https resources: the editor
- * uploads the raw bytes it fetched, so a matte job never depends on
- * the matte service being able to fetch the same URL itself (the
- * service answers 400 "sourceUrl fetch failed" for URLs its host
- * cannot fetch, for example hosts that refuse non-browser agents).
- * Only when the editor cannot fetch the bytes does an http or https
- * resource fall back to a fetchable sourceUrl for the service to
- * try. An unresolvable resource returns neither, and
- * requestMatteJob then fails honestly instead of sending an asset
- * id the service cannot resolve.
- */
-export async function resolveMatteSource(
-  resource: string | undefined,
-  fetchFn: FetchLike = fetch as unknown as FetchLike,
-): Promise<{ sourceBlob?: Blob; sourceUrl?: string }> {
-  if (!resource) return {};
-  const isHttp = /^https?:\/\//i.test(resource);
-  try {
-    const res = await fetchFn(resource, {});
-    if (res.ok && typeof res.blob === "function") return { sourceBlob: await res.blob() };
-  } catch {
-    // Fall through to the sourceUrl fallback for http resources.
-  }
-  if (isHttp) return { sourceUrl: resource };
-  return {};
-}
-
-/**
- * Best-effort detail from a refused matte job response: the service
- * answers JSON with an error or detail field (for example
- * "sourceUrl fetch failed: 403"), or plain text. Returns an empty
- * string when the body carries no readable detail.
- */
-async function matteRefusalDetail(res: { json(): Promise<unknown>; text?: () => Promise<string> }): Promise<string> {
-  try {
-    const body: unknown = await res.json();
-    if (isRecord(body)) {
-      for (const key of ["error", "detail", "message"]) {
-        const value = body[key];
-        if (typeof value === "string" && value.trim()) return value.trim();
-      }
-    }
-    if (typeof body === "string" && body.trim()) return body.trim();
-  } catch {
-    // Not JSON; try plain text below.
-  }
-  try {
-    if (typeof res.text === "function") {
-      const text = await res.text();
-      if (text && text.trim()) return text.trim();
-    }
-  } catch {
-    // No readable detail.
-  }
-  return "";
-}
-
-export async function requestMatteJob(
-  request: MatteJobRequest,
-  onStatus: (text: string) => void,
-  fetchFn: FetchLike = fetch as unknown as FetchLike,
-  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
-  baseUrl: string = MATTE_URL,
-): Promise<MatteJobResult> {
-  if (!baseUrl && fetchFn === (fetch as unknown as FetchLike)) {
-    throw new Error("Server matting is not configured in this build.");
-  }
-  const invalid = validateMatteReplacement(request.replacement);
-  if (invalid) throw new Error(invalid);
-  const sourceUrl = request.sourceUrl ?? (/^https?:\/\//i.test(request.sourceAssetId) ? request.sourceAssetId : undefined);
-  let beginInit: Record<string, unknown>;
-  if (request.sourceBlob) {
-    beginInit = {
-      method: "POST",
-      headers: { ...await jobAuth(), "content-type": request.sourceBlob.type || "video/mp4" },
-      body: request.sourceBlob,
-    };
-  } else if (sourceUrl) {
-    beginInit = {
-      method: "POST",
-      headers: { ...await jobAuth(), "content-type": "application/json" },
-      body: JSON.stringify({ sourceUrl }),
-    };
-  } else {
-    throw new Error("The clip source could not be resolved to footage bytes or a fetchable URL, so no matte job was requested.");
-  }
-  const begin = await fetchFn(`${baseUrl}/matte-jobs`, beginInit);
-  if (!begin.ok) {
-    const detail = await matteRefusalDetail(begin);
-    throw new Error(detail ? `the matte service refused the matte job (${begin.status}): ${detail}` : `the matte service refused the matte job (${begin.status})`);
-  }
-  const { jobId, token } = (await begin.json()) as { jobId: string; token: string };
-  if (!jobId || !token) throw new Error("the matte service returned no job id or token");
-  onStatus("Matte job queued. CPU matting can take a while on long clips.");
-  const deadline = Date.now() + 30 * 60_000;
-  for (;;) {
-    if (Date.now() > deadline) throw new Error("the matte job timed out (30 minutes)");
-    await sleep(3000);
-    const poll = await fetchFn(`${baseUrl}/matte-jobs/${encodeURIComponent(jobId)}`, { headers: { ...await jobAuth(), "x-render-token": token } });
-    if (!poll.ok) continue;
-    const state = (await poll.json()) as MatteJobState;
-    if (state.state === "done") return { jobId, token, matte: buildMatteDescriptorFromJobState(request, jobId, state, token) };
-    if (state.state === "error" || state.state === "failed") throw new Error(state.error ?? "the matte job failed");
-    onStatus(state.progress !== undefined ? `Matte is ${Math.round(state.progress * 100)} percent done.` : "Matte is processing on the matte service.");
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -391,30 +189,6 @@ export function drawMattedFrame(
   return true;
 }
 
-// ---------------------------------------------------------------------------
-// Matte alpha loader (issue #122, gap G-7 remainder): fetch and decode
-// the stored matte asset into the alpha provider registry above, so
-// the stage preview and the export path composite the SAME stored
-// matte through drawMattedFrame. The matte asset is the grayscale MP4
-// the finch-matte service produces (white is foreground), served by
-// the live service shape: GET /matte-jobs/<id> for state and
-// GET /matte-jobs/<id>/file?token=<job token> for the matte file,
-// following the finch-render auth pattern (render key to create, per
-// job token to read). A stored matte descriptor can also be resolved
-// to a direct asset URL when the build configures a matte asset base
-// (VITE_MATTE_ASSET_BASE). No credential or signed URL is invented
-// here: when neither route is configured the loader fails honestly
-// and the R2 matte storage gap recorded on issue #122 stays the
-// blocker for that route.
-// ---------------------------------------------------------------------------
-
-export const matteServiceConfigured = Boolean(MATTE_URL);
-
-/** Live finch-matte file URL for a finished job (job token required). */
-export function matteJobFileUrl(jobId: string, token: string, base: string = MATTE_URL): string {
-  return `${base}/matte-jobs/${encodeURIComponent(jobId)}/file?token=${encodeURIComponent(token)}`;
-}
-
 /**
  * Resolve a stored matte descriptor to a fetchable URL, or null when
  * this build has no sanctioned read path for stored mattes. A matte
@@ -425,27 +199,6 @@ export function matteAssetUrlForDescriptor(descriptor: Pick<MatteAssetDescriptor
   if (/^https?:\/\//i.test(descriptor.r2Key)) return descriptor.r2Key;
   if (!base) return null;
   return `${base}/${descriptor.r2Key.replace(/^\//, "")}`;
-}
-
-/**
- * Resolve a stored matte descriptor to its matte service file URL
- * when the descriptor carries the job id and per job token from the
- * completed job, using the matteJobFileUrl shape on the configured
- * matte service base. Descriptors stored before job wiring (cache
- * key only, no job id or token) fall back to the direct asset URL
- * resolution, which returns null when no asset base is configured,
- * so the loader keeps reporting no readable address for them.
- */
-export function matteFileUrlForDescriptor(
-  descriptor: Pick<MatteAssetDescriptor, "r2Key" | "jobId" | "jobToken">,
-  base: string = MATTE_URL,
-  assetBase: string = MATTE_ASSET_BASE,
-): string | null {
-  if (descriptor.jobId && descriptor.jobToken) {
-    if (!base) return null;
-    return matteJobFileUrl(descriptor.jobId, descriptor.jobToken, base);
-  }
-  return matteAssetUrlForDescriptor(descriptor, assetBase);
 }
 
 /** Alpha bytes from one decoded matte frame: matte luminance is alpha. */
@@ -581,7 +334,6 @@ export const decodeMatteVideoWithDom: MatteFrameGrabber = async (sourceUrl, plan
   return { frames, width, height };
 };
 
-type MatteFetchLike = (url: string, init?: Record<string, unknown>) => Promise<{ ok: boolean; status: number; blob(): Promise<Blob> }>;
 
 /**
  * Fetch a stored matte, decode it, and register the resulting alpha
@@ -606,9 +358,6 @@ export async function loadMatteAlphaProvider(
   descriptor: StoredMatteRef,
   opts: {
     url?: string | null;
-    job?: { jobId: string; token: string };
-    matteBase?: string;
-    fetchFn?: MatteFetchLike;
     grabFrames?: MatteFrameGrabber;
     onProgress?: (progress: number) => void;
   } = {},
@@ -631,42 +380,25 @@ async function loadMatteAlphaProviderOnce(
   descriptor: StoredMatteRef,
   opts: {
     url?: string | null;
-    job?: { jobId: string; token: string };
-    matteBase?: string;
-    fetchFn?: MatteFetchLike;
     grabFrames?: MatteFrameGrabber;
     onProgress?: (progress: number) => void;
   },
 ): Promise<MatteAlphaProvider> {
-  let sourceUrl = opts.url ?? null;
-  let objectUrl: string | null = null;
-  if (opts.job) {
-    if (!MATTE_URL && !opts.fetchFn) throw new Error("The matte service is not configured in this build, so the stored matte cannot be fetched.");
-    const fetchFn = opts.fetchFn ?? (fetch as unknown as MatteFetchLike);
-    const res = await fetchFn(matteJobFileUrl(opts.job.jobId, opts.job.token), {});
-    if (!res.ok) throw new Error(`the matte service refused the matte file (${res.status})`);
-    objectUrl = URL.createObjectURL(await res.blob());
-    sourceUrl = objectUrl;
-  }
-  if (!sourceUrl) sourceUrl = matteFileUrlForDescriptor(descriptor, opts.matteBase ?? MATTE_URL);
+  const sourceUrl = opts.url ?? matteAssetUrlForDescriptor(descriptor);
   if (!sourceUrl) {
     throw new Error("The stored matte has no readable address in this build yet. Matte storage wiring is still open on issue #122.");
   }
-  try {
-    const grab = opts.grabFrames ?? decodeMatteVideoWithDom;
-    const decoded = await grab(
-      sourceUrl,
-      { fps: descriptor.fps ?? 30, frameCount: descriptor.frameCount ?? 0, durationMs: descriptor.durationMs ?? 0 },
-      opts.onProgress,
-    );
-    if (decoded.frames.length === 0) throw new Error("the stored matte decoded to no frames");
-    const provider = createStoredMatteProvider(
-      { fps: descriptor.fps ?? 30, frameCount: descriptor.frameCount ?? decoded.frames.length, width: decoded.width, height: decoded.height },
-      decoded.frames,
-    );
-    registerMatteAlphaProvider(objectId, provider);
-    return provider;
-  } finally {
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
-  }
+  const grab = opts.grabFrames ?? decodeMatteVideoWithDom;
+  const decoded = await grab(
+    sourceUrl,
+    { fps: descriptor.fps ?? 30, frameCount: descriptor.frameCount ?? 0, durationMs: descriptor.durationMs ?? 0 },
+    opts.onProgress,
+  );
+  if (decoded.frames.length === 0) throw new Error("the stored matte decoded to no frames");
+  const provider = createStoredMatteProvider(
+    { fps: descriptor.fps ?? 30, frameCount: descriptor.frameCount ?? decoded.frames.length, width: decoded.width, height: decoded.height },
+    decoded.frames,
+  );
+  registerMatteAlphaProvider(objectId, provider);
+  return provider;
 }

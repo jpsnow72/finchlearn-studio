@@ -484,7 +484,7 @@ function loadStored(): VideoProject | null {
     const params = new URLSearchParams(window.location.search);
     const embedId = params.get("embed");
     if (embedId) {
-      const raw = localStorage.getItem(`ocf.video-studio.embed.${embedId}`);
+      const raw = localStorage.getItem(scopedKey(`ocf.video-studio.embed.${embedId}`));
       if (raw) {
         const p = JSON.parse(raw) as VideoProject;
         if (p && Array.isArray(p.scenes)) return sanitizeProjectText(p);
@@ -895,7 +895,7 @@ interface VideoStudioState {
   cloudDirty: boolean;
   /** Set when a conditional cloud write found a newer cloud copy. */
   cloudConflict: { cloudUpdatedAt: string | null } | null;
-  markCloudSynced: (updatedAt: string) => void;
+  markCloudSynced: (updatedAt: string, saved: VideoProject) => void;
   setCloudConflict: (conflict: { cloudUpdatedAt: string | null } | null) => void;
 
   // project
@@ -1225,10 +1225,11 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
       readProjectLibrary().find((e) => e.project.id === initial.id)?.cloudUpdatedAt ?? null,
     cloudDirty: false,
     cloudConflict: null,
-    markCloudSynced: (updatedAt) => {
+    markCloudSynced: (updatedAt, saved) => {
       const project = get().project;
+      if (project.id !== saved.id) return;
       void saveToLibrary(project, new Date().toISOString(), undefined, updatedAt);
-      set({ cloudBaseUpdatedAt: updatedAt, cloudDirty: false, cloudConflict: null });
+      set({ cloudBaseUpdatedAt: updatedAt, cloudDirty: project !== saved, cloudConflict: null });
     },
     setCloudConflict: (cloudConflict) => set({ cloudConflict }),
     saveCustomQuadruped: (def) => {
@@ -2365,27 +2366,28 @@ const DURABLE_CLAIM_BASES = [
   "finch-studio.snapshots",
 ] as const;
 
-/** True when pre-#618 IndexedDB records exist under unscoped keys. */
-export async function hasLegacyDurableWork(): Promise<boolean> {
+/** Check only guest records eligible for explicit transfer. */
+export async function hasGuestDurableWork(): Promise<boolean> {
   if (!durableKvAvailable()) return false;
   for (const base of DURABLE_CLAIM_BASES) {
-    if ((await idbGet(base)) !== undefined) return true;
+    if ((await idbGet(scopedKey(base, GUEST_SCOPE))) !== undefined) return true;
   }
   return false;
 }
 
 /**
- * Explicit claim, durable half (Studio #618): move guest-scoped and
- * quarantined pre-#618 IndexedDB records into the account scope.
+ * Explicit claim, durable half (Studio #618): move guest-scoped
+ * IndexedDB records into the account scope.
  * List records merge by id; single records land only when the
  * account has none. Sources are removed only after a landed move.
  */
 export async function claimDurableBrowserWork(userId: string): Promise<number> {
   if (!durableKvAvailable() || !userId || userId === "local-user") return 0;
   const target = scopeForUserId(userId);
+  if (target !== getAccountScope()) return 0;
   let moved = 0;
   for (const base of DURABLE_CLAIM_BASES) {
-    for (const source of [base, scopedKey(base, GUEST_SCOPE)]) {
+    for (const source of [scopedKey(base, GUEST_SCOPE)]) {
       const raw = await idbGet<unknown>(source);
       if (raw === undefined) continue;
       const dest = scopedKey(base, target);

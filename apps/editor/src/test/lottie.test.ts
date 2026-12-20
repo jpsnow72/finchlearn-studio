@@ -498,3 +498,12 @@ describe("dotLottie resource limits (#620)", () => {
     expect(out.animation.fr).toBe(60);
   });
 });
+
+it("skips oversized stars while preserving normal geometry", () => {
+  const anim = fixtureAnimation();
+  const [{ shapes }] = anim.layers as { shapes: Record<string, unknown>[] }[];
+  shapes[0] = { ty: "sr", pt: 5 };
+  expect(renderLottieSvg(anim, 500)).toContain("<polygon");
+  shapes[0].pt = 10000;
+  expect(renderLottieSvg(anim, 500)).not.toContain("<polygon");
+});

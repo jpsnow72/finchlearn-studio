@@ -25,7 +25,7 @@ import {
   libraryProject,
   removeProjectFromLibrary,
   claimDurableBrowserWork,
-  hasLegacyDurableWork,
+  hasGuestDurableWork,
   hydrateDurableStorage,
   hasStoredProject,
   switchAccountScope,
@@ -34,7 +34,6 @@ import {
   accountGeneration,
   claimBrowserWorkIntoAccount,
   hasGuestBrowserWork,
-  hasQuarantinedLegacyWork,
   quarantineLegacyKeys,
   scopedKeyForUser,
 } from "./accountScope";
@@ -393,11 +392,11 @@ export function FrontPage({
   const listed = readList<SavedProject>(projectsKeyFor(session.userId));
   const localExports = readList<SavedExport>(exportsKeyFor(session.userId));
   const [claimDone, setClaimDone] = useState(false);
-  const [legacyDurableFound, setLegacyDurableFound] = useState(false);
+  const [guestDurableFound, setGuestDurableFound] = useState(false);
   useEffect(() => {
     let live = true;
-    void hasLegacyDurableWork().then((found) => {
-      if (live && found) setLegacyDurableFound(true);
+    void hasGuestDurableWork().then((found) => {
+      if (live && found) setGuestDurableFound(true);
     });
     return () => {
       live = false;
@@ -406,7 +405,7 @@ export function FrontPage({
   const canClaimBrowserWork =
     !claimDone &&
     session.userId !== "local-user" &&
-    (legacyDurableFound || hasQuarantinedLegacyWork() || hasGuestBrowserWork());
+    (guestDurableFound || hasGuestBrowserWork());
   const claimBrowserWork = () => {
     claimBrowserWorkIntoAccount(session.userId);
     setClaimDone(true);
@@ -884,9 +883,6 @@ export function Root() {
           embedContext
             ? null
             : scopedKeyForUser("finch-studio.studio-next.project.v1", advancedUserId)
-        }
-        legacyPersistKey={
-          embedContext ? null : "finch-studio.studio-next.project.v1.legacy-quarantine"
         }
         ownerId={advancedUserId ?? "guest"}
         embedContext={embedContext}

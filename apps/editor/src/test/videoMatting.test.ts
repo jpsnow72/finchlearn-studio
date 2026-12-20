@@ -1,9 +1,6 @@
-vi.mock("../supabase", () => ({ currentSession: async () => ({ access_token: "test" }) }));
-import { vi } from "vitest";
 /**
  * Video matting editor glue (issue #122): metadata round trip through
- * the x-finch-studio extension, the finch-matte job client
- * against a fake fetch, and the shared composite used by both paths.
+ * the x-finch-studio extension and shared compositing.
  */
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
@@ -13,7 +10,7 @@ import {
   getBackgroundRemoval,
   registerMatteAlphaProvider,
   matteAlphaProviderFor,
-  requestMatteJob,
+  matteJobConfigured,
   withBackgroundRemoval,
   type BackgroundRemovalSetting,
 } from "../videoMatting";
@@ -66,129 +63,9 @@ describe("matte pipeline with a fake adapter", () => {
   });
 });
 
-describe("finch-matte job client (live service contract)", () => {
-  const base = "https://render.finchlearn.com";
-  it("posts raw source bytes to /matte-jobs, polls with session authorization, and builds the descriptor from the job response", async () => {
-    const calls: { url: string; init?: Record<string, unknown> }[] = [];
-    let polls = 0;
-    const fetchFn = async (url: string, init?: Record<string, unknown>) => {
-      calls.push({ url, init });
-      if (url === `${base}/matte-jobs`) {
-        return { ok: true, status: 202, json: async () => ({ jobId: "job-1", token: "tok-1", cached: false, cacheKey: "sha1-rvm_mobilenetv3_fp32@v1.0.0" }) };
-      }
-      polls += 1;
-      if (polls === 1) return { ok: true, status: 200, json: async () => ({ state: "matting", cacheKey: "sha1-rvm_mobilenetv3_fp32@v1.0.0" }) };
-      return { ok: true, status: 200, json: async () => ({ state: "done", cacheKey: "sha1-rvm_mobilenetv3_fp32@v1.0.0", cached: false, frames: 30, width: 2, height: 1, fps: 30, modelVersion: "rvm_mobilenetv3_fp32@v1.0.0" }) };
-    };
-    const blob = new Blob(["clip-bytes"], { type: "video/mp4" });
-    const statuses: string[] = [];
-    const result = await requestMatteJob(
-      { sourceAssetId: "a1", sourceBlob: blob, replacement: { kind: "color", color: "#112233" } },
-      (t) => statuses.push(t),
-      fetchFn as never,
-      async () => {},
-      base,
-    );
-    expect(calls[0].url).toBe(`${base}/matte-jobs`);
-    const post = calls[0].init as { method: string; headers: Record<string, string>; body: unknown };
-    expect(post.method).toBe("POST");
-    expect(post.headers["authorization"]).toBeDefined();
-    expect(post.headers["content-type"]).toBe("video/mp4");
-    expect(post.body).toBe(blob);
-    expect(calls[1].url).toBe(`${base}/matte-jobs/job-1`);
-    expect(calls[2].url).toBe(`${base}/matte-jobs/job-1`);
-    const poll = calls[1].init as { headers: Record<string, string> };
-    expect(poll.headers["x-render-token"]).toBe("tok-1");
-    expect(result.jobId).toBe("job-1");
-    expect(result.token).toBe("tok-1");
-    expect(result.matte).toEqual({
-      id: "job-1",
-      kind: "matte",
-      sourceAssetId: "a1",
-      sourceContentHash: undefined,
-      modelVersion: "rvm_mobilenetv3_fp32@v1.0.0",
-      r2Key: "sha1-rvm_mobilenetv3_fp32@v1.0.0",
-      jobId: "job-1",
-      jobToken: "tok-1",
-      width: 2,
-      height: 1,
-      fps: 30,
-      durationMs: 1000,
-      frameCount: 30,
-    });
-    expect(statuses.length).toBeGreaterThan(0);
-  });
-
-  it("posts the sourceUrl JSON shape when only a fetchable URL is available", async () => {
-    const calls: { url: string; init?: Record<string, unknown> }[] = [];
-    const fetchFn = async (url: string, init?: Record<string, unknown>) => {
-      calls.push({ url, init });
-      if (url === `${base}/matte-jobs`) {
-        return { ok: true, status: 202, json: async () => ({ jobId: "job-3", token: "tok-3", cached: true, cacheKey: "sha3-model" }) };
-      }
-      return { ok: true, status: 200, json: async () => ({ state: "done", cacheKey: "sha3-model", frames: 20, width: 320, height: 240, fps: 20 }) };
-    };
-    const result = await requestMatteJob(
-      { sourceAssetId: "a1", sourceUrl: "https://cdn.example/clip.mp4", replacement: { kind: "color", color: "#112233" } },
-      () => {},
-      fetchFn as never,
-      async () => {},
-      base,
-    );
-    const post = calls[0].init as { headers: Record<string, string>; body: string };
-    expect(post.headers["content-type"]).toBe("application/json");
-    expect(JSON.parse(post.body)).toEqual({ sourceUrl: "https://cdn.example/clip.mp4" });
-    expect(result.matte.r2Key).toBe("sha3-model");
-    expect(result.matte.jobId).toBe("job-3");
-    expect(result.matte.jobToken).toBe("tok-3");
-    expect(result.matte.frameCount).toBe(20);
-    expect(result.matte.durationMs).toBe(1000);
-    expect(result.matte.modelVersion).toBe("rvm_mobilenetv3_fp32@v1.0.0");
-  });
-
-  it("surfaces a job error instead of faking a matte", async () => {
-    const fetchFn = async (url: string) => {
-      if (url.endsWith("/matte-jobs")) {
-        return { ok: true, status: 202, json: async () => ({ jobId: "job-2", token: "tok-2" }) };
-      }
-      return { ok: true, status: 200, json: async () => ({ state: "error", error: "RVM model is not installed on this render host" }) };
-    };
-    await expect(
-      requestMatteJob({ sourceAssetId: "a1", sourceBlob: new Blob(["x"]), replacement: { kind: "color", color: "#112233" } }, () => {}, fetchFn as never, async () => {}, base),
-    ).rejects.toThrow(/not installed/);
-  });
-
-  it("refuses a source asset id the service cannot resolve, without calling the service", async () => {
-    let called = 0;
-    const fetchFn = async () => { called += 1; return { ok: true, status: 200, json: async () => ({}) }; };
-    await expect(
-      requestMatteJob({ sourceAssetId: "a1", replacement: { kind: "color", color: "#112233" } }, () => {}, fetchFn as never, async () => {}, base),
-    ).rejects.toThrow(/could not be resolved/);
-    expect(called).toBe(0);
-  });
-
-  it("resolves clip resources bytes-first, with a sourceUrl fallback for http resources", async () => {
-    const { resolveMatteSource } = await import("../videoMatting");
-    const bytes = new Blob(["vid"], { type: "video/mp4" });
-    const blobFetch = async () => ({ ok: true, status: 200, json: async () => ({}), blob: async () => bytes });
-    const httpBytes = await resolveMatteSource("https://cdn.example/clip.mp4", blobFetch as never);
-    expect(httpBytes.sourceBlob).toBe(bytes);
-    const httpFallback = await resolveMatteSource("https://cdn.example/clip.mp4", (async () => { throw new Error("browser fetch failed"); }) as never);
-    expect(httpFallback).toEqual({ sourceUrl: "https://cdn.example/clip.mp4" });
-    const local = await resolveMatteSource("blob:take-1", blobFetch as never);
-    expect(local.sourceBlob).toBe(bytes);
-    const missing = await resolveMatteSource(undefined, blobFetch as never);
-    expect(missing).toEqual({});
-  });
-
-  it("surfaces the matte service refusal detail instead of only the status", async () => {
-    const fetchFn = async () => ({ ok: false, status: 400, json: async () => ({ error: "sourceUrl fetch failed: 403" }) });
-    await expect(
-      requestMatteJob({ sourceAssetId: "a1", sourceUrl: "https://cdn.example/clip.mp4", replacement: { kind: "color", color: "#112233" } }, () => {}, fetchFn as never, async () => {}, base),
-    ).rejects.toThrow(/400.*sourceUrl fetch failed: 403/);
-  });
+it("disables unsupported server matte submissions", () => {
+  expect(matteJobConfigured).toBe(false);
 });
-
 describe("stored matte loader", () => {
   it("turns matte luminance into alpha and picks the nearest frame", async () => {
     const { alphaFromMattePixels, matteFrameIndexAt, createStoredMatteProvider, loadMatteAlphaProvider, registerMatteAlphaProvider: reg } = await import("../videoMatting");
@@ -238,30 +115,6 @@ describe("stored matte loader", () => {
     expect(lookup("orphan")).toBeUndefined();
   });
 
-  it("builds the live finch-matte file URL with the job token", async () => {
-    const { matteJobFileUrl } = await import("../videoMatting");
-    expect(matteJobFileUrl("job 1", "tok/2", "https://matte.example.test")).toBe(
-      "https://matte.example.test/matte-jobs/job%201/file?token=tok%2F2",
-    );
-  });
-
-  it("resolves a descriptor with job id and token to the matte file URL, and a legacy descriptor to no address", async () => {
-    const { matteFileUrlForDescriptor } = await import("../videoMatting");
-    const withJob = {
-      id: "job-9", kind: "matte" as const, sourceAssetId: "clip-9",
-      modelVersion: "rvm-mobilenetv3-1.0.0", r2Key: "sha9-model",
-      jobId: "job-9", jobToken: "tok-9",
-      width: 2, height: 1, fps: 10, durationMs: 200, frameCount: 2,
-    };
-    expect(matteFileUrlForDescriptor(withJob, "https://matte.example.test")).toBe(
-      "https://matte.example.test/matte-jobs/job-9/file?token=tok-9",
-    );
-    const legacy = { ...withJob, jobId: undefined, jobToken: undefined };
-    expect(matteFileUrlForDescriptor(legacy, "https://matte.example.test", "")).toBeNull();
-    const partial = { ...withJob, jobToken: undefined };
-    expect(matteFileUrlForDescriptor(partial, "https://matte.example.test", "")).toBeNull();
-  });
-
   it("shares one decode between concurrent loads of the same object", async () => {
     const { loadMatteAlphaProvider, registerMatteAlphaProvider: reg } = await import("../videoMatting");
     reg("dedupe-clip", null);
@@ -304,24 +157,23 @@ describe("stored matte loader", () => {
     reg("retry-clip", null);
   });
 
-  it("loads a matte through the job file URL stored on its descriptor", async () => {
+  it("loads a matte from a direct asset without forwarding legacy job credentials", async () => {
     const { loadMatteAlphaProvider, registerMatteAlphaProvider: reg } = await import("../videoMatting");
     reg("job-clip", null);
     const descriptor = {
       id: "job-9", kind: "matte" as const, sourceAssetId: "job-clip",
-      modelVersion: "rvm-mobilenetv3-1.0.0", r2Key: "sha9-model",
+      modelVersion: "rvm-mobilenetv3-1.0.0", r2Key: "https://cdn.example/asset.mp4",
       jobId: "job-9", jobToken: "tok-9",
       width: 2, height: 1, fps: 10, durationMs: 200, frameCount: 2,
     };
     const seenUrls: string[] = [];
     const loaded = await loadMatteAlphaProvider("job-clip", descriptor, {
-      matteBase: "https://matte.example.test",
       grabFrames: async (url) => {
         seenUrls.push(url);
         return { frames: [new Uint8ClampedArray([255, 0])], width: 2, height: 1 };
       },
     });
-    expect(seenUrls).toEqual(["https://matte.example.test/matte-jobs/job-9/file?token=tok-9"]);
+    expect(seenUrls).toEqual(["https://cdn.example/asset.mp4"]);
     expect(Array.from(loaded.alphaAt(0, 2, 1) ?? [])).toEqual([255, 0]);
     reg("job-clip", null);
   });

@@ -80,12 +80,26 @@ export function worldJoints(
 
 /** Extract one named group's inner markup from template SVG text. */
 export function svgGroupInner(svgText: string, group: string): string | null {
-  const re = new RegExp(
-    `<g\\b[^>]*\\bid\\s*=\\s*"${group}"[^>]*>([\\s\\S]*?)</g>`,
-    "i",
-  );
-  const m = re.exec(svgText);
-  return m ? m[1] : null;
+  if (typeof DOMParser === "undefined" || /<!DOCTYPE/i.test(svgText)) return null;
+  const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
+  const root = doc.getElementById(group);
+  if (root?.tagName !== "g" || doc.querySelector("parsererror")) return null;
+  // Rebuild geometry only. Never copy markup, styles, links or event handlers.
+  function geometry(node: Element, depth: number): string {
+    const tag = node.tagName;
+    if (depth > 32 || !/^(g|path|rect|circle|ellipse|line|polygon|polyline)$/.test(tag)) return "";
+    let attrs = "";
+    for (const { name, value } of Array.from(node.attributes)) {
+      if (/^(fill|stroke)$/.test(name)) {
+        if (!/^(#[a-f0-9]{3,8}|[a-z]+|rgba?\([0-9., %]+\))$/i.test(value)) continue;
+      } else if (!/^(d|points|x|y|x1|x2|y1|y2|width|height|rx|ry|cx|cy|r|transform|opacity|stroke-width|stroke-linecap|stroke-linejoin|fill-rule)$/.test(name)
+        || !/^[a-z0-9., ()%+ -]+$/i.test(value)) continue;
+      attrs += ` ${name}="${value}"`;
+    }
+    const children = Array.from(node.children, child => geometry(child, depth + 1)).join("");
+    return `<${tag}${attrs}>${children}</${tag}>`;
+  }
+  return Array.from(root.children, child => geometry(child, 0)).join("") || null;
 }
 
 const SLOT_BONE: Record<string, BoneId> = {

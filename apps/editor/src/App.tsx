@@ -187,22 +187,20 @@ export function App() {
   // on the cloud revision this copy is based on; a conflict surfaces
   // with explicit recovery instead of overwriting. Pending writes are
   // cancelled when the account changes.
-  const latestProjectRef = useRef(project);
-  latestProjectRef.current = project;
   const runCloudSync = async (forceExpected?: string | null) => {
     const state = useStudioStore.getState();
     if (!state.cloudDirty && forceExpected === undefined) return;
     // Guest work never syncs into whichever account may be signed in.
     if (!getAccountUserId()) return;
     const generationAtStart = accountGeneration();
-    const result = await syncProjectToCloud(latestProjectRef.current, {
+    const result = await syncProjectToCloud(state.project, {
       expectedUpdatedAt:
         forceExpected !== undefined ? forceExpected : state.cloudBaseUpdatedAt,
       expectedUserId: getAccountUserId(),
     });
     if (generationAtStart !== accountGeneration()) return;
     if (result.status === "saved") {
-      useStudioStore.getState().markCloudSynced(result.updatedAt);
+      useStudioStore.getState().markCloudSynced(result.updatedAt, state.project);
     } else if (result.status === "conflict") {
       useStudioStore.getState().setCloudConflict({ cloudUpdatedAt: result.cloudUpdatedAt });
     } else if (result.status === "error") {

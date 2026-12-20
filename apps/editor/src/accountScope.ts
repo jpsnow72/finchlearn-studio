@@ -10,9 +10,7 @@
  * enters an account through the explicit claim helpers below.
  *
  * Records written before #618 used browser-wide keys with no owner.
- * They are never read automatically: quarantineLegacyKeys moves them
- * aside once, and the hub offers an explicit claim into the signed-in
- * account. Nothing is deleted by quarantine.
+ * Keep those records quarantined because ownership cannot be verified.
  */
 
 export const GUEST_SCOPE = "guest";
@@ -168,10 +166,8 @@ function mergeJsonLists(existing: string | null, incoming: string): string {
 }
 
 /**
- * Explicitly move quarantined pre-#618 work, plus guest-scoped work
- * when claiming into an account, into the given account scope. This is
- * the only path by which guest or legacy work enters an account, and
- * it only runs from a user action. List records merge by id with the
+ * Only explicitly guest-scoped work is eligible for transfer. Historical
+ * records lack verified ownership. Merge lists by id with the
  * account's own records first; single records (active project,
  * Advanced project) only land when the account has none of its own.
  * Returns the number of records moved.
@@ -180,9 +176,10 @@ export function claimBrowserWorkIntoAccount(userId: string): number {
   const storage = storageOrNull();
   if (!storage || !userId || userId === "local-user") return 0;
   const target = scopeForUserId(userId);
+  if (target !== getAccountScope()) return 0;
   let moved = 0;
   for (const base of LEGACY_BROWSER_KEYS) {
-    const sources = [quarantineKey(base), scopedKey(base, GUEST_SCOPE)];
+    const sources = [scopedKey(base, GUEST_SCOPE)];
     for (const source of sources) {
       try {
         const raw = storage.getItem(source);

@@ -13,6 +13,7 @@ const JOB_DIR = process.env.JOB_DIR ?? "/var/lib/finch-asr/jobs";
 const MAX_CLIP_BYTES = 512 * 1024 * 1024;
 const JOB_TIMEOUT_MS = 15 * 60_000;
 const ALLOWED_ORIGINS = new Set([
+  "https://devstudio.finchlearn.com",
   "https://studio.finchlearn.com",
   "https://finchlearn-studio.pages.dev",
   "http://localhost:5173",
@@ -214,6 +215,7 @@ setInterval(() => {
 
 const server = createServer(async (req, res) => {
   let upload;
+  const reservation = Symbol();
   res.setHeader("Cache-Control", "private, no-store");
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
@@ -236,6 +238,8 @@ const server = createServer(async (req, res) => {
       if (!clipId || !contentHash) {
         return sendJson(req, res, 400, { error: "clipId and contentHash are required" });
       }
+      if (full(jobs, owner)) return sendJson(req, res, 429, { error: "job limit reached" });
+      jobs.set(reservation, { owner, state: "uploading" });
       upload = await receive(req, JOB_DIR, MAX_CLIP_BYTES);
       if (!upload.hash) return sendJson(req, res, 400, { error: "empty clip" });
       const hash = upload.hash;
@@ -259,7 +263,6 @@ const server = createServer(async (req, res) => {
           return sendJson(req, res, 202, { jobId: existing.id });
         }
       }
-      if (full(jobs, owner)) return sendJson(req, res, 429, { error: "job limit reached" });
       const job = {
         owner,
         id: randomUUID(),
@@ -299,6 +302,7 @@ const server = createServer(async (req, res) => {
   } catch (err) {
     return sendJson(req, res, 500, { error: err instanceof Error ? err.message : "internal error" });
   } finally {
+    jobs.delete(reservation);
     if (upload) await rm(upload.path, { force: true }).catch(() => {});
   }
 });

@@ -417,7 +417,7 @@ function pathFromShape(shape: Record<string, unknown>): string {
   const v = (shape.v as number[][]) ?? [];
   const inn = (shape.i as number[][]) ?? [];
   const out = (shape.o as number[][]) ?? [];
-  if (v.length === 0) return "";
+  if (!Array.isArray(v) || v.length === 0 || v.length > 4096) return "";
   const pt = (p: number[]) => `${fmt(p[0] ?? 0)},${fmt(p[1] ?? 0)}`;
   let d = `M${pt(v[0])}`;
   const segments = shape.c ? v.length : v.length - 1;
@@ -464,6 +464,7 @@ function geometryElement(item: Record<string, unknown>, frame: number): string |
       const isStar = num(item.sy, 1) === 1;
       const inner = isStar ? num(sampleProperty(item.ir, frame), outer / 2) : outer;
       const total = isStar ? points * 2 : points;
+      if (total > 4096) return "";
       const coords: string[] = [];
       for (let i = 0; i < total; i++) {
         const radius = isStar && i % 2 === 1 ? inner : outer;

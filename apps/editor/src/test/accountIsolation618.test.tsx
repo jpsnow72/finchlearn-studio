@@ -2,7 +2,7 @@
 /**
  * Studio #618 regression tests:
  *  1. A signed-out author's projects and exports are not visible to the
- *     next account on the same browser; guest and legacy work only
+ *     next account on the same browser; guest work only
  *     enters an account through the explicit claim.
  *  2. Opening a project is a load, not an edit, and local/cloud
  *     revision reconciliation never silently overwrites a newer cloud
@@ -25,6 +25,7 @@ import {
 import { decideProjectOpen } from "../cloud.js";
 import {
   makeStarterProject,
+  claimDurableBrowserWork,
   readProjectLibrary,
   resetDurableStorageForTest,
   switchAccountScope,
@@ -128,7 +129,7 @@ describe("Studio #618 account isolation", () => {
     expect(useStudioStore.getState().project.name).toBe("A Private Cut");
   });
 
-  it("quarantines pre-#618 browser work until the explicit claim", async () => {
+  it("keeps unowned pre-#618 browser work quarantined even on claim", async () => {
     const legacy = makeStarterProject("Legacy Secret");
     localStorage.setItem("ocf.video-studio.project.v1", JSON.stringify(legacy));
     localStorage.setItem(
@@ -157,11 +158,8 @@ describe("Studio #618 account isolation", () => {
     const claim = [...el.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("Move browser work into my account"),
     );
-    expect(claim).toBeDefined();
-    act(() => claim!.click());
-    await flushAsync();
-    expect(el.textContent).toContain("Legacy Secret");
-    expect(el.textContent).toContain("Legacy Export.mp4");
+    expect(claim).toBeUndefined();
+    expect(claimBrowserWorkIntoAccount("user-b")).toBe(0);
   });
 
   it("moves guest work into an account only through the explicit claim", async () => {
@@ -303,4 +301,49 @@ describe("Studio #618 Advanced save failure", () => {
     expect(el.textContent).toContain("Project saved on this device");
     expect(el.textContent).not.toContain("Unsaved changes");
   });
+});
+
+it("preserves newer edits when a cloud write completes", () => {
+  const saved = useStudioStore.getState().project;
+  useStudioStore.setState({ project: { ...saved, name: "Later" }, cloudDirty: true });
+  useStudioStore.getState().markCloudSynced("revision", saved);
+  expect(useStudioStore.getState()).toMatchObject({ cloudDirty: true, cloudBaseUpdatedAt: "revision" });
+  useStudioStore.getState().markCloudSynced("next", useStudioStore.getState().project);
+  expect(useStudioStore.getState().cloudDirty).toBe(false);
+});
+
+it("isolates embed returns and pending work by account", async () => {
+  const { embedPendingStorageKey, embedReturnStorageKey } = await import("../embed");
+  for (const key of [embedPendingStorageKey, embedReturnStorageKey]) {
+    switchAccountScope("a");
+    const first = key("block");
+    switchAccountScope("b");
+    expect(key("block")).not.toBe(first);
+  }
+});
+
+it("leaves unowned durable history in place", async () => {
+  const kv = memoryKv();
+  setDurableKvAdapter(kv);
+  const key = "ocf.video-studio.project.v1";
+  await kv.put(key, { name: "Historical" });
+  switchAccountScope("b");
+  expect(await claimDurableBrowserWork("b")).toBe(0);
+  expect(await kv.get(key)).toEqual({ name: "Historical" });
+});
+
+it("opens only the active account's embed stash", () => {
+  const key = "ocf.video-studio.embed.block";
+  localStorage.setItem(key, JSON.stringify(makeStarterProject("Unowned")));
+  localStorage.setItem(scopedKeyForUser(key, "a"), JSON.stringify(makeStarterProject("Owned")));
+  const previous = location.href;
+  try {
+    history.replaceState(null, "", "?embed=block");
+    switchAccountScope("a");
+    expect(useStudioStore.getState().project.name).toBe("Owned");
+    switchAccountScope("b");
+    expect(useStudioStore.getState().project.name).toBe("Untitled video");
+  } finally {
+    history.replaceState(null, "", previous);
+  }
 });

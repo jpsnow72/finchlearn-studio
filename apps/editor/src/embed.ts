@@ -43,6 +43,7 @@
  */
 import type { VideoProject } from "@finch-studio/core";
 import { formatCaptions } from "./exportPresets";
+import { scopedKey } from "./accountScope";
 
 export const HANDOFF_VERSION = 1;
 export const HANDOFF_ISSUER = "finchlearn";
@@ -447,11 +448,11 @@ export function parseFinishPayload(raw: unknown): StudioFinishPayload | null {
 // ---------------------------------------------------------------------------
 
 export function embedReturnStorageKey(blockId: string): string {
-  return `ocf.video-studio.return.${blockId}`;
+  return scopedKey(`ocf.video-studio.return.${blockId}`);
 }
 
 export function embedPendingStorageKey(blockId: string): string {
-  return `finch-studio.embed-pending.${blockId}`;
+  return scopedKey(`finch-studio.embed-pending.${blockId}`);
 }
 
 interface MessageTarget {
