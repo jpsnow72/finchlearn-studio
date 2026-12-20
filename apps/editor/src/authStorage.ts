@@ -1,12 +1,4 @@
-/**
- * Shared .finchlearn.com cookie storage adapter for Supabase auth (Studio #67).
- *
- * Production hosts (finchlearn.com and non-dev/QA/localhost *.finchlearn.com)
- * persist the Supabase session JSON in a JS-readable cookie on .finchlearn.com
- * (chunked at 3,800 chars) so sign-in is shared across subdomains.
- * Non-production hosts delegate to localStorage unchanged.
- */
-
+// Studio production sessions use Secure, host-only cookies. Other hosts use localStorage.
 export interface AuthStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -21,30 +13,11 @@ export interface CookieEnv {
 }
 
 const CHUNK_SIZE = 3800;
-const COOKIE_DOMAIN = ".finchlearn.com";
 const COOKIE_MAX_AGE_SECONDS = 31536000; // 1 year
 
 export function isProductionFinchHost(hostname: string): boolean {
-  const lower = hostname.trim().toLowerCase();
-  if (!lower) return false;
-  if (lower === "finchlearn.com") return true;
-  if (!lower.endsWith(".finchlearn.com")) return false;
-
-  const sub = lower.slice(0, -".finchlearn.com".length);
-  if (!sub) return false;
-  const labels = sub.split(".");
-  for (const label of labels) {
-    if (
-      label === "dev" ||
-      label === "qa" ||
-      label === "localhost" ||
-      label.startsWith("dev-") ||
-      label.startsWith("qa-")
-    ) {
-      return false;
-    }
-  }
-  return true;
+  return ["finchlearn.com", "studio.finchlearn.com", "www.finchlearn.com", "app.finchlearn.com"]
+    .includes(hostname.trim().toLowerCase());
 }
 
 function parseCookies(cookieHeader: string): Map<string, string> {
@@ -83,10 +56,16 @@ function chunkEncodedValue(encoded: string, maxLen: number): string[] {
   return chunks;
 }
 
-function clearCookieChunk(env: CookieEnv, name: string): void {
-  env.setCookie(
-    `${name}=; Domain=${COOKIE_DOMAIN}; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax; Secure`,
-  );
+// Only expire the exact key and numeric chunks, including gaps after partial eviction.
+function clearChunks(env: CookieEnv, key: string, legacy: boolean, keep = 0): void {
+  const domain = legacy ? " Domain=.finchlearn.com;" : "";
+  for (const name of parseCookies(env.getCookie()).keys()) {
+    if (name !== key && !(name.startsWith(key + ".") && /^\d+$/.test(name.slice(key.length + 1)))) continue;
+    const index = name === key ? 0 : Number(name.slice(key.length + 1));
+    if (index >= keep) {
+      env.setCookie(`${name}=;${domain} Path=/; Max-Age=0; SameSite=Lax; Secure`);
+    }
+  }
 }
 
 function defaultEnv(): CookieEnv {
@@ -110,6 +89,8 @@ export function createStudioAuthStorage(env: CookieEnv = defaultEnv()): AuthStor
       if (!isProductionFinchHost(env.hostname)) {
         return env.localStorage?.getItem(key) ?? null;
       }
+      clearChunks(env, key, true);
+      key = "__Host-" + key;
       const cookies = parseCookies(env.getCookie());
       const first = cookies.get(key);
       if (first === undefined) {
@@ -135,37 +116,25 @@ export function createStudioAuthStorage(env: CookieEnv = defaultEnv()): AuthStor
         env.localStorage?.setItem(key, value);
         return;
       }
+      clearChunks(env, key, true);
+      key = "__Host-" + key;
       const encoded = encodeURIComponent(value);
       const chunks = chunkEncodedValue(encoded, CHUNK_SIZE);
-      const attrs = `Domain=${COOKIE_DOMAIN}; Path=/; Max-Age=${COOKIE_MAX_AGE_SECONDS}; SameSite=Lax; Secure`;
+      const attrs = `Path=/; Max-Age=${COOKIE_MAX_AGE_SECONDS}; SameSite=Lax; Secure`;
 
       chunks.forEach((chunk, idx) => {
         const name = idx === 0 ? key : `${key}.${idx}`;
         env.setCookie(`${name}=${chunk}; ${attrs}`);
       });
 
-      // Clear any leftover higher-index chunks from a previous larger session.
-      const existing = parseCookies(env.getCookie());
-      let staleIdx = chunks.length;
-      while (existing.has(`${key}.${staleIdx}`)) {
-        clearCookieChunk(env, `${key}.${staleIdx}`);
-        staleIdx += 1;
-      }
+      clearChunks(env, key, false, chunks.length);
     },
 
     removeItem(key: string): void {
-      if (!isProductionFinchHost(env.hostname)) {
-        env.localStorage?.removeItem(key);
-        return;
+      if (isProductionFinchHost(env.hostname)) {
+        clearChunks(env, key, true);
+        clearChunks(env, "__Host-" + key, false);
       }
-      const existing = parseCookies(env.getCookie());
-      clearCookieChunk(env, key);
-      let idx = 1;
-      while (existing.has(`${key}.${idx}`)) {
-        clearCookieChunk(env, `${key}.${idx}`);
-        idx += 1;
-      }
-      // Clear any stale localStorage residue on production hosts.
       env.localStorage?.removeItem(key);
     },
   };

@@ -3,7 +3,7 @@ import {
   createStudioAuthStorage,
   isProductionFinchHost,
   type CookieEnv,
-} from "./authStorage";
+} from "../authStorage";
 
 function createMockEnv(hostname: string): CookieEnv & {
   cookies: Map<string, string>;
@@ -72,20 +72,47 @@ describe("isProductionFinchHost", () => {
 
 describe("createStudioAuthStorage", () => {
   const KEY = "sb-proj123-auth-token";
+  const HOST_KEY = "__Host-" + KEY;
   let prodEnv: ReturnType<typeof createMockEnv>;
 
   beforeEach(() => {
     prodEnv = createMockEnv("studio.finchlearn.com");
   });
 
-  it("restores a shared cookie session on production host and ignores stale localStorage", () => {
+  it("restores a host cookie session on production host and ignores stale localStorage", () => {
     const sharedSession = JSON.stringify({ access_token: "shared-tok", user: { id: "u1" } });
     const staleLocal = JSON.stringify({ access_token: "stale-local", user: { id: "u-old" } });
     prodEnv.localMap.set(KEY, staleLocal);
-    prodEnv.cookies.set(KEY, encodeURIComponent(sharedSession));
+    prodEnv.cookies.set(HOST_KEY, encodeURIComponent(sharedSession));
 
     const storage = createStudioAuthStorage(prodEnv);
     expect(storage.getItem(KEY)).toBe(sharedSession);
+  });
+
+  it("keeps devstudio local and leaves production cookies untouched", () => {
+    const env = createMockEnv("devstudio.finchlearn.com");
+    expect(isProductionFinchHost(env.hostname)).toBe(false);
+    env.cookies.set(KEY, "legacy");
+    const storage = createStudioAuthStorage(env);
+    expect(storage.getItem(KEY)).toBeNull();
+    storage.setItem(KEY, "dev");
+    expect(env.localMap.get(KEY)).toBe("dev");
+    storage.removeItem(KEY);
+    expect(env.setCalls).toEqual([]);
+  });
+
+  it.each(["read", "sign-in", "sign-out"])("expires sparse legacy chunks on %s", (action) => {
+    const storage = createStudioAuthStorage(prodEnv);
+    prodEnv.cookies.set(KEY, "legacy");
+    prodEnv.cookies.set(KEY + ".4", "chunk");
+    prodEnv.cookies.set(KEY + ".other", "keep");
+    if (action === "read") expect(storage.getItem(KEY)).toBeNull();
+    if (action === "sign-in") storage.setItem(KEY, "new");
+    if (action === "sign-out") storage.removeItem(KEY);
+    expect([...prodEnv.cookies.keys()].filter(k => k.startsWith(KEY))).toEqual([KEY + ".other"]);
+    const shared = prodEnv.setCalls.filter(c => c.includes("Domain=.finchlearn.com"));
+    expect(shared).toHaveLength(2);
+    expect(shared.every(c => c.includes("=; Domain=") && c.includes("Max-Age=0"))).toBe(true);
   });
 
   it("returns null on production host when cookie is absent", () => {
@@ -101,9 +128,9 @@ describe("createStudioAuthStorage", () => {
     const storage = createStudioAuthStorage(prodEnv);
     storage.setItem(KEY, sessionJson);
 
-    expect(prodEnv.cookies.has(KEY)).toBe(true);
-    expect(prodEnv.cookies.has(`${KEY}.1`)).toBe(true);
-    expect(prodEnv.setCalls.every((c) => c.includes("Domain=.finchlearn.com"))).toBe(true);
+    expect(prodEnv.cookies.has(HOST_KEY)).toBe(true);
+    expect(prodEnv.cookies.has(`${HOST_KEY}.1`)).toBe(true);
+    expect(prodEnv.setCalls.every((c) => !c.includes("Domain="))).toBe(true);
     expect(prodEnv.setCalls.every((c) => c.includes("Path=/"))).toBe(true);
     expect(prodEnv.setCalls.every((c) => c.includes("SameSite=Lax"))).toBe(true);
     expect(prodEnv.setCalls.every((c) => c.includes("Secure"))).toBe(true);
@@ -118,13 +145,13 @@ describe("createStudioAuthStorage", () => {
     storage.setItem(KEY, largeSession);
     prodEnv.localMap.set(KEY, "stale-residue");
 
-    expect(prodEnv.cookies.has(KEY)).toBe(true);
-    expect(prodEnv.cookies.has(`${KEY}.1`)).toBe(true);
+    expect(prodEnv.cookies.has(HOST_KEY)).toBe(true);
+    expect(prodEnv.cookies.has(`${HOST_KEY}.1`)).toBe(true);
 
     storage.removeItem(KEY);
 
-    expect(prodEnv.cookies.has(KEY)).toBe(false);
-    expect(prodEnv.cookies.has(`${KEY}.1`)).toBe(false);
+    expect(prodEnv.cookies.has(HOST_KEY)).toBe(false);
+    expect(prodEnv.cookies.has(`${HOST_KEY}.1`)).toBe(false);
     expect(prodEnv.localMap.has(KEY)).toBe(false);
   });
 

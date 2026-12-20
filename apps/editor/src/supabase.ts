@@ -1,9 +1,7 @@
 /**
  * Shared Supabase client (issue #67). Same project as FinchLearn, so a
  * FinchLearn account signs in here with the same email and password.
- * Session persistence is the client's localStorage storage; true
- * cross-subdomain cookie SSO completes when FinchLearn's auth moves to
- * shared .finchlearn.com cookies.
+ * Session persistence is isolated to this host.
  */
 import { createClient, type Session } from "@supabase/supabase-js";
 import { createStudioAuthStorage } from "./authStorage";
