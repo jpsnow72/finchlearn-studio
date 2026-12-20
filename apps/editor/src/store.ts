@@ -98,6 +98,7 @@ import {
   scopeForUserId,
   setAccountScope,
 } from "./accountScope";
+import { sanitizeProjectText } from "./richText";
 import type { EmbedContext } from "./embed";
 import {
   applyTranscriptSentenceDeletion,
@@ -808,7 +809,7 @@ export function hydrateDurableStorage(options?: {
         (idbTs >= lsTs || !lsRaw)
       ) {
         const hydrated = deriveProjectDurations(
-          withProjectAspect(idbProject) as CaptionProject,
+          withProjectAspect(sanitizeProjectText(idbProject)) as CaptionProject,
         );
         hydratedStoredProject = true;
         patch.project = hydrated;
@@ -1168,7 +1169,9 @@ function rippleObjects(
 
 export const useStudioStore = create<VideoStudioState>()((set, get) => {
   const initial = deriveProjectDurations(
-    withProjectAspect(loadStored() ?? makeVideoProject("Untitled video")) as CaptionProject,
+    withProjectAspect(
+      sanitizeProjectText(loadStored() ?? makeVideoProject("Untitled video")),
+    ) as CaptionProject,
   );
   const params =
     typeof window !== "undefined"
@@ -1176,7 +1179,10 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
       : null;
   const embedObjectId: string | null = params?.get("embed") ?? null;
 
-  const commit = (project: CaptionProject) => {
+  const commit = (input: CaptionProject) => {
+    // Issue #619: store only supported rich-text markup, whichever
+    // path produced the project (typing, import, templates, sync).
+    const project = sanitizeProjectText(input);
     const state = get();
     const previous = state.project;
     if (project === previous) return;
@@ -1259,7 +1265,9 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
       }),
 
     loadProject: (p, options) => {
-      const project = deriveProjectDurations(withProjectAspect(p) as CaptionProject);
+      const project = deriveProjectDurations(
+        withProjectAspect(sanitizeProjectText(p)) as CaptionProject,
+      );
       const isOpen = options?.source === "open";
       const knownBase =
         readProjectLibrary().find((e) => e.project.id === project.id)?.cloudUpdatedAt ?? null;

@@ -12,6 +12,7 @@ import type { VideoProject } from "@finch-studio/core";
 import { useStudioStore } from "../store";
 import { durableKvAvailable, idbGet, idbPut } from "../localDb";
 import { scopedKey } from "../accountScope";
+import { validateImportedProject } from "../richText";
 
 interface Snapshot {
   id: string;
@@ -138,10 +139,13 @@ export function LibraryPanel() {
 
   const importFile = async (file: File) => {
     try {
-      const parsed = JSON.parse(await file.text()) as VideoProject;
-      if (!parsed || !Array.isArray(parsed.scenes)) throw new Error("not a studio project");
-      loadProject(parsed);
-      showNote(`Imported "${parsed.name ?? "project"}".`);
+      const parsed: unknown = JSON.parse(await file.text());
+      // Issue #619: an imported file is untrusted. Validate the scene
+      // and object schema and store only supported rich-text markup.
+      const validated = validateImportedProject<VideoProject>(parsed);
+      if (!validated) throw new Error("not a studio project");
+      loadProject(validated);
+      showNote(`Imported "${validated.name ?? "project"}".`);
     } catch {
       showNote("That file is not a studio project JSON.");
     }

@@ -42,6 +42,25 @@ export function xmlEscape(text: string): string {
     .replace(/'/g, "&apos;");
 }
 
+/**
+ * Serialize a value for embedding in an inline HTML <script> element
+ * (issue #619). JSON escaping alone leaves <, >, and & intact, so a
+ * string containing a script closing tag would end the script element
+ * in the HTML parser before JavaScript ever sees it. Escaping those
+ * characters, plus the U+2028 and U+2029 line separators, as unicode
+ * escapes keeps the value identical once parsed as JavaScript while
+ * making script-boundary markup impossible.
+ */
+export function serializeForInlineScript(value: unknown): string {
+  const json = JSON.stringify(value) ?? "null";
+  return json
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
 /** File-name-safe slug: lowercase words joined with hyphens. */
 export function slugifyFilePart(text: string): string {
   const slug = text

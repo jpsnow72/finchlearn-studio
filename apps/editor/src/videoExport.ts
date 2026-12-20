@@ -128,13 +128,14 @@ import { getCaptionAt, getCaptionStyle } from "./captions";
 import { getRenderViewport, projectStageDimensions } from "./exportPresets";
 import { bundledBackgroundFromRef } from "./content/bundledContent";
 import type { AudioObject } from "@finch-studio/core";
+import { richTextToPlainText } from "./richText";
 
 const FPS = 30;
 
 function stripHtml(html: string): string {
-  const div = document.createElement("div");
-  div.innerHTML = html;
-  return (div.textContent ?? "").trim();
+  // Issue #619: derive text from the sanitized form; assigning
+  // untrusted content to a DOM node can run active HTML.
+  return richTextToPlainText(html);
 }
 
 interface CharFrames {

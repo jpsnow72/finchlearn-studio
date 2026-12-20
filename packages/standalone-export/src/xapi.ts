@@ -34,6 +34,7 @@ import { buildZip, type ZipEntryInput } from "./zip.js";
 import {
   requireScenes,
   sceneFrameFileName,
+  serializeForInlineScript,
   slugifyFilePart,
   xmlEscape,
   type StandaloneVideoInput,
@@ -73,8 +74,10 @@ export function xapiManifest(input: StandaloneVideoInput): string {
 
 function playerPage(input: StandaloneVideoInput): string {
   const title = xmlEscape(input.name);
-  const activityId = JSON.stringify(xapiActivityId(input));
-  const activityName = JSON.stringify(input.name);
+  // Issue #619: author-controlled values in the inline script are
+  // serialized for the HTML script context, not plain JSON.
+  const activityId = serializeForInlineScript(xapiActivityId(input));
+  const activityName = serializeForInlineScript(input.name);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>

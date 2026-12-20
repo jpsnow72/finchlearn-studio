@@ -11,6 +11,7 @@ import {
   readZip,
   sceneNotesText,
   scenePngEntryName,
+  serializeForInlineScript,
   scormManifest,
   slideSizeEmu,
   xapiActivityId,
@@ -549,5 +550,52 @@ describe("png scene export", () => {
     bad.scenes[0].framePng = new TextEncoder().encode("definitely not a png.....");
     expect(() => buildScenePngZip(bad)).toThrow(/Not a PNG/);
     expect(() => buildPptx(bad)).toThrow(/Not a PNG/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Issue #619: author-controlled titles in inline scripts
+// ---------------------------------------------------------------------------
+
+describe("inline script serialization (issue #619)", () => {
+  it("escapes script-boundary characters while preserving the value", () => {
+    const payload = "</script><script>alert(1)</script> & <b>\u2028\u2029";
+    const serialized = serializeForInlineScript(payload);
+    expect(serialized).not.toContain("</script");
+    expect(serialized).not.toContain("<");
+    expect(serialized).not.toContain(">");
+    expect(serialized).not.toContain("&");
+    expect(serialized).not.toContain("\u2028");
+    expect(serialized).not.toContain("\u2029");
+    // The JavaScript value is unchanged once parsed.
+    expect(JSON.parse(serialized)).toBe(payload);
+  });
+
+  it("xAPI launch page cannot be broken out of by the project title", () => {
+    const title = '</script><script>alert("xapi")</script><img src=x onerror=alert(2)>';
+    const input = { ...videoProject(), name: title };
+    const entries = readZip(buildXapiPackage(input));
+    const player = decode(entries.find((e) => e.name === "index.html")!.data);
+    // Exactly one script element: the player's own.
+    expect(player.match(/<script>/g)).toHaveLength(1);
+    expect(player.match(/<\/script>/g)).toHaveLength(1);
+    expect(player).not.toContain("<img");
+    expect(player).not.toContain("<img src=x onerror");
+    // The title still reaches the statement definition name intact,
+    // in escaped form inside the script and as text in the title tag.
+    expect(player).toContain("\\u003c/script\\u003e");
+    expect(player).toContain("&lt;/script&gt;");
+  });
+
+  it("SCORM launch page carries no author data in its inline script", () => {
+    const title = '</script><script>alert("scorm")</script>';
+    const input = { ...videoProject(), name: title };
+    for (const version of ["1.2", "2004"] as const) {
+      const entries = readZip(buildScormPackage(input, version));
+      const player = decode(entries.find((e) => e.name === "index.html")!.data);
+      expect(player.match(/<script>/g)).toHaveLength(1);
+      expect(player.match(/<\/script>/g)).toHaveLength(1);
+      expect(player).toContain("&lt;/script&gt;");
+    }
   });
 });

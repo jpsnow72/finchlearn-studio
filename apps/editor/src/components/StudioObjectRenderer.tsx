@@ -68,6 +68,7 @@ import {
   isNeutralColorCorrection,
 } from "../colorCorrection";
 import { chartProgress, chartSvg } from "../chart";
+import { richTextToPlainText, sanitizeRichText } from "../richText";
 import { MATTE_HONEST_NOTE, parseHexColor, type RgbaFrame } from "@finch-studio/media";
 import {
   drawMattedFrame,
@@ -490,9 +491,9 @@ function FootageView({ object }: { object: VideoObject }) {
 }
 
 function stripHtml(html: string): string {
-  const div = document.createElement("div");
-  div.innerHTML = html;
-  return (div.textContent ?? "").trim();
+  // Issue #619: never assign untrusted content to a DOM node, even a
+  // detached one; derive text from the sanitized form instead.
+  return richTextToPlainText(html);
 }
 
 function TextView({ object }: { object: CourseObject }) {
@@ -531,7 +532,11 @@ function TextView({ object }: { object: CourseObject }) {
       className="studio-text"
       style={style}
       {...(dir ? { dir } : {})}
-      dangerouslySetInnerHTML={{ __html: (object as { content?: string }).content ?? "" }}
+      dangerouslySetInnerHTML={{
+        // Issue #619: content can arrive from imported project JSON,
+        // so only allowlisted rich text reaches the DOM.
+        __html: sanitizeRichText((object as { content?: string }).content ?? ""),
+      }}
     />
   );
 }
