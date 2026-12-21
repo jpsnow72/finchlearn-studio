@@ -28,10 +28,17 @@ export function ShareReviewPanel({
   tMs = 0,
   onSeek,
   reviewToken: reviewTokenProp,
+  canManageShare = true,
 }: {
   tMs?: number;
   onSeek?: (ms: number) => void;
   reviewToken?: string | null;
+  /**
+   * Owner-only link controls (Studio #621). False for guests, who must
+   * never be able to enable a link. A detected review token also
+   * forces reviewer mode regardless of this flag.
+   */
+  canManageShare?: boolean;
 }) {
   const project = useStudioStore((s) => s.project);
   const sceneId = useStudioStore((s) => s.currentSceneId);
@@ -47,6 +54,7 @@ export function ShareReviewPanel({
         ? parseShareReviewToken(window.location.search)
         : null;
   const isExternalReviewer = Boolean(detectedToken);
+  const canManage = canManageShare && !isExternalReviewer;
 
   const [authorName, setAuthorName] = useState("");
   const [commentBody, setCommentBody] = useState("");
@@ -86,7 +94,8 @@ export function ShareReviewPanel({
         return;
       }
 
-      if (!supabaseEnabled) return;
+      // Guests get no owner comment load and no link controls.
+      if (!canManage || !supabaseEnabled) return;
       try {
         const rows = await listOwnerProjectReviewComments(project.id);
         if (!cancelled) {
@@ -103,7 +112,7 @@ export function ShareReviewPanel({
     return () => {
       cancelled = true;
     };
-  }, [detectedToken, isExternalReviewer, project.id]);
+  }, [canManage, detectedToken, isExternalReviewer, project.id]);
 
   const handleToggleShare = async () => {
     const next = share?.enabled ? disableShareLink(project) : enableShareLink(project);
@@ -210,9 +219,18 @@ export function ShareReviewPanel({
   };
 
   return (
-    <div className="panel">
+    <div className="panel" data-testid="share-review-panel">
       <div className="panel-title">Share & Review</div>
-      {!isExternalReviewer && (
+      {!isExternalReviewer && !canManage && (
+        <div className="audio-clip">
+          <div className="audio-clip-name">Review link</div>
+          <p className="muted">
+            Sign in as the project owner to create a review link. Guests
+            cannot enable sharing for this project.
+          </p>
+        </div>
+      )}
+      {canManage && (
         <div className="audio-clip">
           <div className="audio-clip-name">Review link</div>
           <p className="muted">
@@ -232,6 +250,7 @@ export function ShareReviewPanel({
             <input
               type="text"
               readOnly
+              className="share-review-url"
               aria-label="Share review URL"
               value={shareUrl}
             />
@@ -245,6 +264,7 @@ export function ShareReviewPanel({
         </p>
       )}
 
+      {(isExternalReviewer || canManage) && (
       <div className="audio-clip">
         <div className="audio-clip-name">Comments ({comments.length})</div>
         <label>
@@ -306,6 +326,7 @@ export function ShareReviewPanel({
           </div>
         ))}
       </div>
+      )}
     </div>
   );
 }

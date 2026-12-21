@@ -1,5 +1,6 @@
 /** Top bar for project naming, export, and embedded copy-back. */
 import { useState } from "react";
+import { ShareReviewEntry } from "./ShareReviewEntry";
 import { accountGeneration, scopedKey } from "../accountScope";
 import { useStudioStore } from "../store";
 import {
@@ -38,7 +39,14 @@ import {
 
 type CaptionOutput = "burn-in" | "srt" | "vtt" | "none";
 
-export function TopBar() {
+export function TopBar({
+  tMs = 0,
+  onSeek,
+}: {
+  /** Playhead for share review comment timestamps (Studio #621). */
+  tMs?: number;
+  onSeek?: (ms: number) => void;
+} = {}) {
   const project = useStudioStore((s) => s.project);
   const embedObjectId = useStudioStore((s) => s.embedObjectId);
   const embedContext = useStudioStore((s) => s.embedContext);
@@ -401,6 +409,14 @@ export function TopBar() {
           <button type="button" onClick={copyBack}>
             ⤺ Copy back to course
           </button>
+        )}
+        {!embedContext && !embedObjectId && (
+          <ShareReviewEntry
+            label="Share review"
+            testId="topbar-share-review-btn"
+            tMs={tMs}
+            onSeek={onSeek}
+          />
         )}
         {embedContext ? (
           <>

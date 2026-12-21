@@ -23,6 +23,7 @@ import {
 import { InspectorPanel, PreviewStage, TimelineArea } from "./NlePanels";
 import { SimpleAdvancedModeSwitch } from "./SimpleAdvancedModeSwitch";
 import { FilmCraftAdvancedEditor } from "./FilmCraftAdvancedEditor";
+import { ShareReviewEntry } from "./ShareReviewEntry";
 import { RecordPanel } from "./RecordPanel";
 import { NleContextMenu, type NleContextMenuState } from "./NleContextMenu";
 import { FilmCraftTourOverlay } from "../studio-next/tour/FilmCraftTourOverlay";
@@ -1003,6 +1004,20 @@ export function FilmCraftStudioFrame({
             >
               Export to library
             </button>
+            {!embedContext && (
+              <ShareReviewEntry
+                label="Share review"
+                testId="filmcraft-share-review-btn"
+                tMs={nle.playheadMs}
+                onSeek={(ms) =>
+                  updateEphemeralNle((current) => ({
+                    ...current,
+                    playheadMs: clampPlayheadMs(current, ms),
+                  }))
+                }
+                canManageShare={ownerId !== "guest"}
+              />
+            )}
             {customRiggingEnabled && (
               <button
                 type="button"
@@ -1172,6 +1187,8 @@ export function FilmCraftStudioFrame({
           embeddedInMain
           workspaceKeyDownRef={advKeyDownRef}
           externalBridge={externalBridge}
+          canManageShareReview={ownerId !== "guest"}
+          showShareReview={!embedContext}
         />
       ) : (
         <>

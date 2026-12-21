@@ -267,7 +267,7 @@ export function App() {
 
   return (
     <div className="studio">
-      <TopBar />
+      <TopBar tMs={clock.tMs} onSeek={(ms) => clock.seek(ms)} />
       {storageWarning && (
         <div className="storage-warning" role="alert">
           {storageWarning}

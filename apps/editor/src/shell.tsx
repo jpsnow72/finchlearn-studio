@@ -16,6 +16,8 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { App } from "./App";
+import { ShareReviewPanel } from "./components/ShareReviewPanel";
+import { parseShareReviewToken } from "./shareReview";
 import { FilmCraftStudioFrame } from "./components/FilmCraftStudioFrame";
 import { supabase, currentSession, signIn, signInWithGoogle, signOut, supabaseEnabled } from "./supabase";
 import {
@@ -707,6 +709,29 @@ export function FrontPage({
   );
 }
 
+/**
+ * External reviewer landing for a share review link (Studio #621):
+ * origin/?review=<token>. Reviewers have no account, so this renders
+ * before the landing and hub surfaces. Owner controls never render
+ * here; the panel runs in token mode and can only list and post
+ * timestamped comments through the token RPCs.
+ */
+export function ShareReviewerPage({ token }: { token: string }) {
+  return (
+    <main className="share-review-page">
+      <h1>Review comments</h1>
+      <p className="muted">
+        You were invited to review this video. Leave timestamped comments
+        below. No account is needed.
+      </p>
+      <ShareReviewPanel reviewToken={token} canManageShare={false} />
+      <p>
+        <a href="/">Open FinchLearn Studio</a>
+      </p>
+    </main>
+  );
+}
+
 /** Error surface for a handoff that failed verification (issue #49).
  * Fail closed: no editor, no project, just plain guidance. */
 export function EmbedError({ reason }: { reason: HandoffRejectReason }) {
@@ -857,6 +882,13 @@ export function Root() {
     typeof window !== "undefined" &&
     (window.location.pathname === "/studio-next" ||
       new URLSearchParams(window.location.search).has("studio-next"));
+  const reviewToken =
+    typeof window !== "undefined"
+      ? parseShareReviewToken(window.location.search)
+      : null;
+  if (reviewToken && !studioNext && !embedded) {
+    return <ShareReviewerPage token={reviewToken} />;
+  }
   if (studioNext) {
     const embedContext = resolution?.kind === "handoff" ? resolution.context : null;
     const handoffUserId = embedContext?.userId ?? null;

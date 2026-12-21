@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MediaAsset } from "@finch-studio/media";
 import { SimpleAdvancedModeSwitch } from "./SimpleAdvancedModeSwitch";
+import { ShareReviewEntry } from "./ShareReviewEntry";
 import { FilmCraftAdvancedMediaRail } from "./FilmCraftAdvancedMediaRail";
 import {
   FilmCraftAdvancedMonitors,
@@ -117,6 +118,10 @@ export interface FilmCraftAdvancedEditorProps {
   >;
   /** Shared persistent bridge state owned by FilmCraftStudioFrame so mode switches never unmount/reload the WASM iframe (#606). */
   externalBridge?: ExternalFilmCraftBridgeState | null;
+  /** Owner may create or disable the share review link (Studio #621). Guests get the sign-in note. */
+  canManageShareReview?: boolean;
+  /** Hide the share review entry entirely, for embed contexts. */
+  showShareReview?: boolean;
 }
 
 const ASPECTS: NleAspect[] = ["16:9", "9:16", "1:1"];
@@ -170,6 +175,8 @@ export function FilmCraftAdvancedEditor({
   embeddedInMain = false,
   workspaceKeyDownRef,
   externalBridge = null,
+  canManageShareReview,
+  showShareReview = true,
 }: FilmCraftAdvancedEditorProps) {
   const initialSource =
     libraryItems.find((a) => a.name === "Lab_Demo_4K.mp4") ?? libraryItems[0] ?? null;
@@ -188,7 +195,6 @@ export function FilmCraftAdvancedEditor({
   const [sourceOutMs, setSourceOutMs] = useState(initialWindow.outMs);
   const [sourcePlaying, setSourcePlaying] = useState(false);
   const [programPlaying, setProgramPlaying] = useState(false);
-  const [reviewCopied, setReviewCopied] = useState(false);
   const [contextMenu, setContextMenu] = useState<NleContextMenuState | null>(null);
 
   const [browserCollapsed, setBrowserCollapsed] = useState<boolean>(() =>
@@ -781,16 +787,21 @@ export function FilmCraftAdvancedEditor({
             </button>
           )}
 
-          <button
-            type="button"
-            className="fc-share-btn"
-            onClick={() => {
-              setReviewCopied(true);
-              window.setTimeout(() => setReviewCopied(false), 2000);
-            }}
-          >
-            {reviewCopied ? "Review Link Ready" : "Share Review Link"}
-          </button>
+          {showShareReview && (
+            <ShareReviewEntry
+              label="Share Review Link"
+              className="fc-share-btn"
+              testId="advanced-share-review-btn"
+              tMs={state.playheadMs}
+              onSeek={(ms) =>
+                onEphemeralState((cur) => ({
+                  ...cur,
+                  playheadMs: clampPlayheadMs(cur, ms),
+                }))
+              }
+              canManageShare={canManageShareReview}
+            />
+          )}
 
           {onSaveAndReturn && (
             <button
