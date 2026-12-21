@@ -194,6 +194,34 @@ export async function listCloudExports(
   }));
 }
 
+/**
+ * Revision tokens are timestamps, and the same instant arrives in two
+ * spellings: the client stores ISO strings ending in Z, PostgREST
+ * reads the row back with a +00:00 offset (Studio #618). Comparing
+ * the strings made every post-insert edit false-conflict and no
+ * update was ever sent, so tokens compare as parsed instants.
+ * Unparseable tokens fall back to exact string equality, and a
+ * missing token only matches a missing token.
+ */
+export function revisionTokensEqual(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  if (!a || !b) return !a && !b;
+  const ai = Date.parse(a);
+  const bi = Date.parse(b);
+  if (Number.isNaN(ai) || Number.isNaN(bi)) return a === b;
+  return ai === bi;
+}
+
+/** Negative when a is the earlier instant, positive when later. */
+function compareRevisionTokens(a: string, b: string): number {
+  const ai = Date.parse(a);
+  const bi = Date.parse(b);
+  if (Number.isNaN(ai) || Number.isNaN(bi)) return a < b ? -1 : a > b ? 1 : 0;
+  return ai - bi;
+}
+
 export type CloudSyncResult =
   | { status: "saved"; updatedAt: string }
   | { status: "signed-out" }
@@ -217,10 +245,10 @@ export function decideProjectOpen(input: {
   const { localUpdatedAt, localCloudBaseUpdatedAt: base, cloudUpdatedAt } = input;
   if (!cloudUpdatedAt) return "local";
   if (base) {
-    if (cloudUpdatedAt <= base) return "local";
-    return localUpdatedAt > base ? "conflict" : "cloud";
+    if (compareRevisionTokens(cloudUpdatedAt, base) <= 0) return "local";
+    return compareRevisionTokens(localUpdatedAt, base) > 0 ? "conflict" : "cloud";
   }
-  return cloudUpdatedAt > localUpdatedAt ? "cloud" : "local";
+  return compareRevisionTokens(cloudUpdatedAt, localUpdatedAt) > 0 ? "cloud" : "local";
 }
 
 /**
@@ -256,7 +284,7 @@ export async function syncProjectToCloud(
   if (existing && existing.user_id !== userId) {
     return { status: "conflict", cloudUpdatedAt };
   }
-  if (cloudUpdatedAt !== expected) {
+  if (!revisionTokensEqual(cloudUpdatedAt, expected)) {
     return { status: "conflict", cloudUpdatedAt };
   }
   const updatedAt = new Date().toISOString();
@@ -276,13 +304,14 @@ export async function syncProjectToCloud(
     .update({ name: project.name, data: project, updated_at: updatedAt })
     .eq("id", project.id)
     .eq("user_id", userId)
-    .eq("updated_at", expected as string)
+    .eq("updated_at", cloudUpdatedAt as string)
     .select("updated_at");
   if (error) return { status: "error", message: error.message };
   if (!updated || updated.length === 0) {
     return { status: "conflict", cloudUpdatedAt };
   }
-  return { status: "saved", updatedAt };
+  const savedAt = (updated[0]?.updated_at as string | undefined) ?? updatedAt;
+  return { status: "saved", updatedAt: savedAt };
 }
 
 export async function listCloudProjects(
