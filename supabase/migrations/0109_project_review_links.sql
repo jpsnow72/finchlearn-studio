@@ -87,6 +87,9 @@ begin
   if v_uid is null then
     raise exception 'authentication_required';
   end if;
+  if p_project_id is null or char_length(trim(p_project_id)) = 0 then
+    raise exception 'invalid_project_id';
+  end if;
   perform pg_advisory_xact_lock(4, hashtext(v_uid::text || ':' || trim(p_project_id)));
   update public.studio_share_links set revoked_at = now()
   where owner_id = v_uid and project_id = trim(p_project_id)
