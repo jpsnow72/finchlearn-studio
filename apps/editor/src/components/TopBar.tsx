@@ -1,7 +1,13 @@
 /** Top bar for project naming, export, and embedded copy-back. */
 import { useState } from "react";
 import { ShareReviewEntry } from "./ShareReviewEntry";
-import { accountGeneration, scopedKey } from "../accountScope";
+import {
+  accountBindingChanged,
+  accountGeneration,
+  captureAccountBinding,
+  scopedKey,
+  type AccountBinding,
+} from "../accountScope";
 import { useStudioStore } from "../store";
 import {
   exportDescriptionTrackFiles,
@@ -13,7 +19,7 @@ import { runPreflight } from "../accessibility";
 import { projectInteractiveCues } from "../cuePoints";
 import type { DescriptionExportMode } from "@finch-studio/audio";
 import { projectTimeline } from "@finch-studio/animation";
-import { uploadExportToCloud } from "../cloud";
+import { ExportAccountChangedError, uploadExportToCloud } from "../cloud";
 import { requestServerRender, serverRenderConfigured } from "../serverRender";
 import { projectAspect } from "@finch-studio/animation";
 import {
@@ -120,6 +126,10 @@ export function TopBar({
       setStatus("Export failed. No captions were found. Add narration, then export captions again.");
       return;
     }
+    // Bind the export to the account that started it (Studio #618):
+    // rendering can outlive an in-place account switch, and the
+    // completion save must never land under the new identity.
+    const started = captureAccountBinding();
     setBusy(true);
     setProgress(0);
     try {
@@ -143,7 +153,7 @@ export function TopBar({
         if (captionOutput === "srt" || captionOutput === "vtt") {
           downloadSidecar(captionOutput, baseName);
         }
-        await saveToLibrary(blob, baseName, "MP4");
+        await saveToLibrary(blob, baseName, "MP4", started);
         if (adMode === "secondary") await downloadDescriptionTrack(baseName);
       } else {
         setStatus("Rendering in real time. Keep this tab in front until it finishes.");
@@ -158,7 +168,7 @@ export function TopBar({
         if (captionOutput === "srt" || captionOutput === "vtt") {
           downloadSidecar(captionOutput, baseName);
         }
-        await saveToLibrary(blob, baseName, extension.toUpperCase());
+        await saveToLibrary(blob, baseName, extension.toUpperCase(), started);
         if (adMode === "secondary") await downloadDescriptionTrack(baseName);
       }
     } catch (err) {
@@ -177,6 +187,7 @@ export function TopBar({
   ) => {
     const preset = getExportPreset(presetId);
     const dimensions = { width: preset.width ?? 1280, height: preset.height ?? 720 };
+    const started = captureAccountBinding();
     setBusy(true);
     setProgress(0);
     try {
@@ -202,7 +213,7 @@ export function TopBar({
               ? await exportStandaloneScenePngZip(project, dimensions)
               : await exportStandaloneScenePng(project, dimensions, sceneIndex);
       downloadBlob(result.blob, result.fileName);
-      await saveToLibrary(result.blob, exportFileBaseName(result.fileName), result.label);
+      await saveToLibrary(result.blob, exportFileBaseName(result.fileName), result.label, started);
     } catch (err) {
       setStatus(`Export failed. ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -223,6 +234,7 @@ export function TopBar({
       setStatus("No captions were found. Add narration, then export captions again.");
       return;
     }
+    const started = captureAccountBinding();
     setBusy(true);
     try {
       const baseName = exportFileBaseName(project.name || "video");
@@ -236,7 +248,7 @@ export function TopBar({
       if (captionOutput === "srt" || captionOutput === "vtt") {
         downloadSidecar(captionOutput, baseName);
       }
-      await saveToLibrary(blob, baseName, "MP4");
+      await saveToLibrary(blob, baseName, "MP4", started);
     } catch (err) {
       setStatus(`Server render failed. ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -268,12 +280,35 @@ export function TopBar({
   /** After the local download, save the same file to the user's cloud
    * media library (signed-in accounts). The download always stands on
    * its own; the status line says plainly which saves happened. */
-  const saveToLibrary = async (blob: Blob, baseName: string, label: string) => {
-    const gen = accountGeneration();
+  const saveToLibrary = async (
+    blob: Blob,
+    baseName: string,
+    label: string,
+    started: AccountBinding,
+  ) => {
+    const gen = started.generation;
+    const skippedForAccountChange = () =>
+      setStatus(
+        `${label} downloaded. It was not saved to your media library because the signed-in account changed during export.`,
+      );
+    // The generation must be the one captured when the export
+    // started, not a fresh one at completion (Studio #618). Reading
+    // it here alone let a finished export record under whichever
+    // account was active at completion.
+    if (accountBindingChanged(started)) {
+      skippedForAccountChange();
+      return;
+    }
     setStatus(`${label} downloaded. Saving to your media library…`);
     try {
       const totalMs = projectTimeline(project).totalMs;
-      const saved = await uploadExportToCloud(blob, baseName, project.id, totalMs);
+      const saved = await uploadExportToCloud(blob, baseName, project.id, totalMs, {
+        expectedUserId: started.userId,
+      });
+      if (accountBindingChanged(started)) {
+        skippedForAccountChange();
+        return;
+      }
       if (saved) {
         recordExport(baseName, saved.downloadUrl, gen);
         setStatus(`${label} downloaded and saved to your media library.`);
@@ -282,6 +317,10 @@ export function TopBar({
         setStatus(`${label} downloaded. Sign in to save exports to your media library.`);
       }
     } catch (err) {
+      if (err instanceof ExportAccountChangedError || accountBindingChanged(started)) {
+        skippedForAccountChange();
+        return;
+      }
       recordExport(baseName, undefined, gen);
       setStatus(
         `${label} downloaded. Cloud save failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -301,7 +340,8 @@ export function TopBar({
     if (!embedContext) return;
     setBusy(true);
     setProgress(0);
-    const gen = accountGeneration();
+    const started = captureAccountBinding();
+    const gen = started.generation;
     try {
       deliverFinish(
         buildFinishPayload({ context: embedContext, project, renderState: "rendering" }),
@@ -317,7 +357,21 @@ export function TopBar({
       const baseName = exportFileBaseName(project.name || "video");
       downloadBlob(blob, `${baseName}.mp4`);
       const totalMs = projectTimeline(project).totalMs;
-      const saved = await uploadExportToCloud(blob, baseName, project.id, totalMs);
+      if (accountBindingChanged(started)) {
+        setStatus(
+          "Your video downloaded, but it was not returned to the course because the signed-in account changed during export. Sign in with the account that started it, then press Save and Return again.",
+        );
+        return;
+      }
+      const saved = await uploadExportToCloud(blob, baseName, project.id, totalMs, {
+        expectedUserId: started.userId,
+      });
+      if (accountBindingChanged(started)) {
+        setStatus(
+          "Your video downloaded, but it was not returned to the course because the signed-in account changed during export. Sign in with the account that started it, then press Save and Return again.",
+        );
+        return;
+      }
       if (!saved) {
         setStatus(
           "Your video downloaded, but returning it to the course needs a signed in Studio session. Sign in, then press Save and Return again. Your project is saved in Studio either way.",
@@ -339,6 +393,12 @@ export function TopBar({
       );
       setStatus("Video returned to your course. You can close this tab now.");
     } catch (err) {
+      if (err instanceof ExportAccountChangedError || accountBindingChanged(started)) {
+        setStatus(
+          "Your video downloaded, but it was not returned to the course because the signed-in account changed during export. Sign in with the account that started it, then press Save and Return again.",
+        );
+        return;
+      }
       setStatus(
         `The render did not finish: ${err instanceof Error ? err.message : String(err)} Your project is saved in Studio and the course block keeps its place. Press Save and Return to try again.`,
       );

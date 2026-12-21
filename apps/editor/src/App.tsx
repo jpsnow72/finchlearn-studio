@@ -35,7 +35,13 @@ import { Timeline } from "./components/Timeline";
 import { useStudioStore, useCurrentScene, makeStudioShape, makeStudioText, makeStudioChart, characterVoiceId, isVoiceoverClip, hydrateDurableStorage } from "./store";
 import { narrationTts } from "./narrationProvider";
 import { fetchCloudProjectRecord, syncProjectToCloud } from "./cloud";
-import { accountGeneration, getAccountUserId, onAccountScopeChange } from "./accountScope";
+import {
+  accountBindingChanged,
+  accountGeneration,
+  captureAccountBinding,
+  getAccountUserId,
+  onAccountScopeChange,
+} from "./accountScope";
 
 /**
  * Narrow viewport (<=820px, matching the studio.css breakpoint): below
@@ -249,9 +255,19 @@ export function App() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   const loadCloudCopy = async () => {
-    const record = await fetchCloudProjectRecord(project.id);
+    // Bind this pending load to the account that started it (Studio
+    // #618): a switch while the read is in flight discards it.
+    const started = captureAccountBinding();
+    const record = await fetchCloudProjectRecord(project.id, {
+      expectedUserId: started.userId,
+    });
+    if (accountBindingChanged(started)) return;
     if (record) {
-      loadProject(record.project, { source: "open", cloudUpdatedAt: record.updatedAt });
+      loadProject(record.project, {
+        source: "open",
+        cloudUpdatedAt: record.updatedAt,
+        expectedGeneration: started.generation,
+      });
     }
   };
 

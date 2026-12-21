@@ -46,6 +46,30 @@ export function accountGeneration(): number {
   return generation;
 }
 
+export interface AccountBinding {
+  generation: number;
+  userId: string | null;
+  scope: string;
+}
+
+/** Bind an async operation to the account that started it (Studio
+ * #618). Capture this before the first await, then check
+ * accountBindingChanged before any completion effect that presents,
+ * persists, or records work: a pending open or export that finishes
+ * after an account switch must be discarded or skipped, never landed
+ * under the new identity. */
+export function captureAccountBinding(): AccountBinding {
+  return {
+    generation: generation,
+    userId: getAccountUserId(),
+    scope: currentScope,
+  };
+}
+
+export function accountBindingChanged(binding: AccountBinding): boolean {
+  return binding.generation !== generation;
+}
+
 export function onAccountScopeChange(fn: (scope: string) => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);

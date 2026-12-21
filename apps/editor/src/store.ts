@@ -902,8 +902,15 @@ interface VideoStudioState {
   newProject: () => void;
   loadProject: (
     p: VideoProject,
-    options?: { source?: "open" | "edit"; cloudUpdatedAt?: string | null },
-  ) => void;
+    options?: {
+      source?: "open" | "edit";
+      cloudUpdatedAt?: string | null;
+      /** Account generation captured when an async open started
+       * (Studio #618). A mismatch discards the load entirely: no
+       * presentation and no persistence under the new account. */
+      expectedGeneration?: number;
+    },
+  ) => boolean;
   undo: () => void;
   redo: () => void;
   setProjectName: (name: string) => void;
@@ -1269,6 +1276,12 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
       }),
 
     loadProject: (p, options) => {
+      if (
+        options?.expectedGeneration !== undefined &&
+        options.expectedGeneration !== accountGeneration()
+      ) {
+        return false;
+      }
       const project = deriveProjectDurations(
         withProjectAspect(sanitizeProjectText(p)) as CaptionProject,
       );
@@ -1297,6 +1310,7 @@ export const useStudioStore = create<VideoStudioState>()((set, get) => {
         selectedObjectIds: [],
         selectedTimelineClipId: null,
       });
+      return true;
     },
 
     newProject: () => {

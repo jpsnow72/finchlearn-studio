@@ -33,7 +33,8 @@ import {
   switchAccountScope,
 } from "./store";
 import {
-  accountGeneration,
+  accountBindingChanged,
+  captureAccountBinding,
   claimBrowserWorkIntoAccount,
   hasGuestBrowserWork,
   quarantineLegacyKeys,
@@ -73,6 +74,33 @@ export function readSession(): StudioSession | null {
     return raw ? (JSON.parse(raw) as StudioSession) : null;
   } catch {
     return null;
+  }
+}
+
+/** True for the Supabase auth session storage key (and its user
+ * companion), whose cross-tab replacement is an account switch. */
+function isAuthStorageKey(key: string | null): boolean {
+  return key === null || /(^|[-.])auth-token($|[-.])/.test(key);
+}
+
+/** Parse a stored Supabase session value written by another tab.
+ * Returns the session, null for a cleared value, or undefined when
+ * the value cannot be parsed and the client must be asked instead. */
+function parseStoredAuthSession(value: string | null): StudioSession | null | undefined {
+  if (value === null) return null;
+  try {
+    const parsed = JSON.parse(value) as {
+      user?: { id?: unknown; email?: unknown };
+      currentSession?: { user?: { id?: unknown; email?: unknown } };
+    };
+    const user = parsed.user ?? parsed.currentSession?.user;
+    if (typeof user?.id !== "string" || !user.id) return undefined;
+    return {
+      userId: user.id,
+      email: typeof user.email === "string" ? user.email : "",
+    };
+  } catch {
+    return undefined;
   }
 }
 
@@ -387,7 +415,7 @@ export function FrontPage({
   onSignOut,
 }: {
   session: StudioSession;
-  onOpenEditor: () => void;
+  onOpenEditor: (expectedUserId?: string) => void;
   onSignOut: () => void;
 }) {
   useShellCardsA11y();
@@ -440,10 +468,10 @@ export function FrontPage({
     // one account must never stay on screen after another signs in (#618).
     setCloudProjects([]);
     setCloudExports([]);
-    void listCloudProjects().then((rows) => {
+    void listCloudProjects({ expectedUserId: session.userId }).then((rows) => {
       if (live) setCloudProjects(rows);
     });
-    void listCloudExports().then((rows) => {
+    void listCloudExports({ expectedUserId: session.userId }).then((rows) => {
       if (live) setCloudExports(rows);
     });
     return () => {
@@ -464,7 +492,7 @@ export function FrontPage({
     setConfirmDeleteId(null);
     if (p.id === current.id) newProject();
     setRestoreNote(`Deleted "${p.name}".`);
-    void deleteCloudProject(p.id);
+    void deleteCloudProject(p.id, { expectedUserId: session.userId });
   };
   const deleteControls = (p: { id: string; name: string }) =>
     confirmDeleteId === p.id ? (
@@ -502,16 +530,24 @@ export function FrontPage({
     ),
   ];
   const openLocalProject = (id: string) => {
+    // Bind the open to the account that started it (Studio #618).
+    // Root also checks the expected user before entering the editor,
+    // so a stale hub closure cannot land the previous account
+    // project under the new identity.
+    const started = captureAccountBinding();
     if (id === current.id) {
-      onOpenEditor();
+      if (!accountBindingChanged(started)) onOpenEditor(session.userId);
       return;
     }
     const data = libraryProject(id);
     if (data) {
       // Opening is a load, not an edit (Studio #618): it must not mark
       // the project dirty or overwrite a newer cloud copy.
-      loadProject(data, { source: "open" });
-      onOpenEditor();
+      const loaded = loadProject(data, {
+        source: "open",
+        expectedGeneration: started.generation,
+      });
+      if (loaded) onOpenEditor(session.userId);
     } else {
       setRestoreNote("That project is not stored on this device. Check the cloud list below.");
     }
@@ -567,15 +603,21 @@ export function FrontPage({
       })),
   );
   const openCloudProject = async (id: string) => {
-    const openedFor = accountGeneration();
+    const started = captureAccountBinding();
     setRestoreNote("Loading from your library…");
-    const record = await fetchCloudProjectRecord(id);
+    const record = await fetchCloudProjectRecord(id, {
+      expectedUserId: session.userId,
+    });
     // An account change while the cloud read was in flight must not open
     // the previous account's project in the new account's scope (#618).
-    if (accountGeneration() !== openedFor) return;
+    if (accountBindingChanged(started)) return;
     if (record) {
-      loadProject(record.project, { source: "open", cloudUpdatedAt: record.updatedAt });
-      onOpenEditor();
+      const loaded = loadProject(record.project, {
+        source: "open",
+        cloudUpdatedAt: record.updatedAt,
+        expectedGeneration: started.generation,
+      });
+      if (loaded) onOpenEditor(session.userId);
     } else {
       setRestoreNote("That project could not be loaded. It may have been removed.");
     }
@@ -672,7 +714,7 @@ export function FrontPage({
               // New Project button must actually start a new project
               // (same store action the editor TopBar uses) before opening.
               newProject();
-              onOpenEditor();
+              onOpenEditor(session.userId);
             }}
           >
             New Project
@@ -751,6 +793,8 @@ export function Root() {
   const [sessionResolved, setSessionResolved] = useState(!supabaseEnabled);
   const [inEditor, setInEditor] = useState(false);
   const sessionRef = useRef<StudioSession | null>(session);
+  const resolutionRef = useRef(resolution);
+  resolutionRef.current = resolution;
   // Studio #618: every session change first switches browser
   // persistence to that verified account (or guest on sign-out),
   // clearing the previous account in-memory state and pending writes.
@@ -843,21 +887,92 @@ export function Root() {
   // project in edit mode.)
 
   useEffect(() => {
-    if (!supabaseEnabled) return;
     let live = true;
-    void currentSession().then((s) => {
-      if (!live) return;
-      applySession(s ? { userId: s.user.id, email: s.user.email ?? "" } : null);
-    });
-    const authSub = supabase?.auth.onAuthStateChange((_event, next) => {
-      const nextId = next?.user.id ?? null;
-      if (nextId === (sessionRef.current?.userId ?? null)) return;
+    let recheckSeq = 0;
+    // One entry point for every externally observed session change
+    // (Studio #618). The Supabase client only broadcasts auth changes
+    // made through a client in another tab; a stored session replaced
+    // in another tab, or a cookie session changed while this tab was
+    // hidden, produces no onAuthStateChange here. Without the storage
+    // and focus rechecks below, this tab kept presenting and
+    // persisting the previous account project under the new stored
+    // identity, which is exactly the pending-open race.
+    const applyExternalSession = (next: StudioSession | null) => {
+      setSessionResolved(true);
+      const nextId = next?.userId ?? null;
+      const currentResolution = resolutionRef.current;
+      if (currentResolution?.kind === "handoff") {
+        if (nextId !== currentResolution.context.userId) {
+          useStudioStore.getState().setEmbedContext(null);
+          setResolution({ kind: "invalid", reason: "account_access" });
+        }
+        return;
+      }
+      if (nextId === (sessionRef.current?.userId ?? null)) {
+        if (next && sessionRef.current && next.email !== sessionRef.current.email) {
+          sessionRef.current = next;
+          setSession(next);
+        }
+        return;
+      }
       setInEditor(false);
-      applySession(next ? { userId: next.user.id, email: next.user.email ?? "" } : null);
-    });
+      applySession(next);
+    };
+    const recheckSession = async () => {
+      const seq = ++recheckSeq;
+      if (!supabaseEnabled) {
+        applyExternalSession(readSession());
+        return;
+      }
+      let s;
+      try {
+        s = await currentSession();
+      } catch {
+        // A failed recheck proves nothing about identity; keep the
+        // current scope rather than guessing a sign-out.
+        return;
+      }
+      if (!live || seq !== recheckSeq) return;
+      applyExternalSession(s ? { userId: s.user.id, email: s.user.email ?? "" } : null);
+    };
+    if (supabaseEnabled) {
+      void recheckSession();
+    }
+    const authSub = supabaseEnabled
+      ? supabase?.auth.onAuthStateChange((_event, next) => {
+          applyExternalSession(
+            next ? { userId: next.user.id, email: next.user.email ?? "" } : null,
+          );
+        })
+      : null;
+    const onStorage = (event: StorageEvent) => {
+      if (supabaseEnabled) {
+        if (!isAuthStorageKey(event.key)) return;
+        const parsed = parseStoredAuthSession(event.newValue);
+        // Apply the stored identity synchronously so a pending open
+        // or export completion cannot land in between, then confirm
+        // with the client.
+        if (parsed !== undefined) applyExternalSession(parsed);
+      } else if (event.key !== SESSION_KEY && event.key !== null) {
+        return;
+      }
+      void recheckSession();
+    };
+    const onFocus = () => {
+      void recheckSession();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void recheckSession();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       live = false;
       authSub?.data.subscription.unsubscribe();
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
     // applySession is stable in effect terms: it only sets state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -933,7 +1048,12 @@ export function Root() {
   return (
     <FrontPage
       session={session}
-      onOpenEditor={() => setInEditor(true)}
+      onOpenEditor={(expectedUserId) => {
+        // A hub closure from the previous account must not enter the
+        // editor after a switch (Studio #618).
+        if (expectedUserId && sessionRef.current?.userId !== expectedUserId) return;
+        setInEditor(true);
+      }}
       onSignOut={() => {
         // Clear account-bound state first, then end the session.
         switchAccountScope(null);

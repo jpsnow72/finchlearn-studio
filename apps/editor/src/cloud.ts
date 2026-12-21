@@ -48,6 +48,16 @@ export interface CloudExport {
   savedAt: string;
 }
 
+/** Thrown when an export upload would land under a different account
+ * than the one that started the export (Studio #618). Callers must
+ * say the library save was skipped, never claim it saved. */
+export class ExportAccountChangedError extends Error {
+  constructor() {
+    super("the signed-in account changed during export");
+    this.name = "ExportAccountChangedError";
+  }
+}
+
 export interface CloudProjectSummary {
   id: string;
   name: string;
@@ -71,6 +81,7 @@ export async function uploadExportToCloud(
   name: string,
   projectId: string,
   durationMs: number | null,
+  options?: { expectedUserId?: string | null },
 ): Promise<CloudExport | null> {
   if (!supabaseEnabled || !supabase) return null;
   const token = await accessToken();
@@ -78,6 +89,17 @@ export async function uploadExportToCloud(
   const { data: userData } = await supabase.auth.getUser();
   const userId = userData.user?.id;
   if (!userId) return null;
+  // Bind the whole upload to the account that started the export
+  // (Studio #618). The stored session can already belong to the next
+  // account while the app scope has not caught up, so compare against
+  // the live auth user here, not only the caller's generation.
+  if (options?.expectedUserId !== undefined && options.expectedUserId !== userId) {
+    throw new ExportAccountChangedError();
+  }
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (sessionData.session?.user.id !== userId) {
+    throw new ExportAccountChangedError();
+  }
 
   const contentType = exportContentType(blob);
   if (!contentType) {
@@ -113,6 +135,13 @@ export async function uploadExportToCloud(
   });
   if (!put.ok) throw new Error(`the file upload failed (${put.status})`);
 
+  // Re-verify immediately before the account-bound row insert: an
+  // account switch during the file PUT must not record the export
+  // under the new identity (Studio #618).
+  const { data: latestUserData } = await supabase.auth.getUser();
+  if (latestUserData.user?.id !== userId) {
+    throw new ExportAccountChangedError();
+  }
   const kind = contentType === "video/webm" ? "webm" : contentType === "application/zip" ? "zip" : "mp4";
   const row = {
     id: crypto.randomUUID(),
@@ -136,11 +165,14 @@ export async function uploadExportToCloud(
   };
 }
 
-export async function listCloudExports(): Promise<CloudExport[]> {
+export async function listCloudExports(
+  options?: { expectedUserId?: string | null },
+): Promise<CloudExport[]> {
   if (!supabaseEnabled || !supabase) return [];
   const { data: userData } = await supabase.auth.getUser();
   const userId = userData.user?.id;
   if (!userId) return [];
+  if (options?.expectedUserId !== undefined && options.expectedUserId !== userId) return [];
   const { data, error } = await supabase
     .from("studio_exports")
     .select("id,name,object_key,kind,duration_ms,created_at")
@@ -253,11 +285,14 @@ export async function syncProjectToCloud(
   return { status: "saved", updatedAt };
 }
 
-export async function listCloudProjects(): Promise<CloudProjectSummary[]> {
+export async function listCloudProjects(
+  options?: { expectedUserId?: string | null },
+): Promise<CloudProjectSummary[]> {
   if (!supabaseEnabled || !supabase) return [];
   const { data: userData } = await supabase.auth.getUser();
   const userId = userData.user?.id;
   if (!userId) return [];
+  if (options?.expectedUserId !== undefined && options.expectedUserId !== userId) return [];
   const { data, error } = await supabase
     .from("studio_projects")
     .select("id,name,updated_at")
@@ -274,11 +309,15 @@ export async function listCloudProjects(): Promise<CloudProjectSummary[]> {
 
 /** Delete a cloud project row (issue #574). Returns false when
  * signed out or unconfigured, so local-only deletion still works. */
-export async function deleteCloudProject(id: string): Promise<boolean> {
+export async function deleteCloudProject(
+  id: string,
+  options?: { expectedUserId?: string | null },
+): Promise<boolean> {
   if (!supabaseEnabled || !supabase) return false;
   const { data: userData } = await supabase.auth.getUser();
   const userId = userData.user?.id;
   if (!userId) return false;
+  if (options?.expectedUserId !== undefined && options.expectedUserId !== userId) return false;
   const { error } = await supabase
     .from("studio_projects")
     .delete()
@@ -289,11 +328,13 @@ export async function deleteCloudProject(id: string): Promise<boolean> {
 
 export async function fetchCloudProjectRecord(
   id: string,
+  options?: { expectedUserId?: string | null },
 ): Promise<{ project: VideoProject; updatedAt: string } | null> {
   if (!supabaseEnabled || !supabase) return null;
   const { data: userData } = await supabase.auth.getUser();
   const userId = userData.user?.id;
   if (!userId) return null;
+  if (options?.expectedUserId !== undefined && options.expectedUserId !== userId) return null;
   const { data, error } = await supabase
     .from("studio_projects")
     .select("data,updated_at")
@@ -304,6 +345,9 @@ export async function fetchCloudProjectRecord(
   return { project: data.data as VideoProject, updatedAt: data.updated_at as string };
 }
 
-export async function fetchCloudProject(id: string): Promise<VideoProject | null> {
-  return (await fetchCloudProjectRecord(id))?.project ?? null;
+export async function fetchCloudProject(
+  id: string,
+  options?: { expectedUserId?: string | null },
+): Promise<VideoProject | null> {
+  return (await fetchCloudProjectRecord(id, options))?.project ?? null;
 }
