@@ -8,11 +8,14 @@ import {
   enableShareLink,
   formatTimestampMs,
   getProjectReview,
+  setProjectReview,
   parseShareReviewToken,
   toggleResolveReviewComment,
   type ReviewComment,
 } from "../shareReview";
 import {
+  activeProjectReviewLink,
+  revokeProjectReviewLinks,
   deleteOwnerReviewComment,
   listOwnerProjectReviewComments,
   listTokenReviewComments,
@@ -74,7 +77,31 @@ export function ShareReviewPanel({
       );
 
   const origin = typeof window !== "undefined" ? window.location.origin : "https://studio.finchlearn.com";
-  const shareUrl = share?.enabled && share.token ? buildShareReviewUrl(origin, share.token) : null;
+  const [registry, setRegistry] = useState<{
+    projectId: string;
+    active: boolean;
+    expiresAt?: string | null;
+    token?: string;
+  }>();
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const status = supabaseEnabled
+    ? registry?.projectId === project.id ? registry : undefined
+    : { active: !!share?.enabled, token: share?.token, expiresAt: share?.expiresAt };
+  const shareUrl = status?.active && status.token ? buildShareReviewUrl(origin, status.token) : null;
+
+  useEffect(() => {
+    setRegistry(undefined);
+    setLinkError(null);
+    if (!canManage || !supabaseEnabled) return;
+    let cancelled = false;
+    void activeProjectReviewLink(project.id).then((link) => {
+      if (!cancelled) setRegistry({ projectId: project.id, active: !!link, expiresAt: link?.expiresAt });
+    }).catch((err) => {
+      if (!cancelled) setLinkError(err instanceof Error ? err.message : "Could not check review link.");
+    });
+    return () => { cancelled = true; };
+  }, [canManage, project.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -115,29 +142,32 @@ export function ShareReviewPanel({
   }, [canManage, detectedToken, isExternalReviewer, project.id]);
 
   const handleToggleShare = async () => {
-    const next = share?.enabled ? disableShareLink(project) : enableShareLink(project);
+    if (!status || saving) return;
+    const next = status.active ? disableShareLink(project) : enableShareLink(project);
     setCopied(false);
-    const nextShare = getProjectReview(next).share;
-    if (supabaseEnabled && nextShare?.token) {
-      try {
-        await syncShareLinkRegistry(
-          project.id,
-          nextShare.token,
-          nextShare.enabled,
-          nextShare.expiresAt ?? null,
-        );
-        // Reflect the toggle only after the registry write lands, so a
-        // failed revocation cannot leave the old URL active while the
-        // UI shows it disabled (issue #621).
-        replaceProject(next);
-        setBackendError(null);
-      } catch (err) {
-        setBackendError(
-          err instanceof Error ? err.message : "Could not sync share link with the server.",
-        );
-      }
-    } else {
+    if (!supabaseEnabled) {
       replaceProject(next);
+      return;
+    }
+    const nextShare = getProjectReview(next).share;
+    setSaving(true);
+    try {
+      if (status.active) {
+        await revokeProjectReviewLinks(project.id);
+      } else {
+        if (!nextShare?.token) throw new Error("Missing review token.");
+        await syncShareLinkRegistry(project.id, nextShare.token, true, nextShare.expiresAt ?? null);
+      }
+      const current = useStudioStore.getState().project;
+      if (current.id !== project.id) return;
+      setRegistry({ projectId: project.id, active: !status.active,
+        token: nextShare?.token, expiresAt: nextShare?.expiresAt });
+      replaceProject(setProjectReview(current, { ...getProjectReview(current), share: nextShare }));
+      setLinkError(null);
+    } catch (err) {
+      setLinkError(err instanceof Error ? err.message : "Could not sync share link with the server.");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -237,8 +267,10 @@ export function ShareReviewPanel({
             Anyone with the link can view and leave timestamped comments without an account.
           </p>
           <div className="audio-kf-row">
-            <button type="button" onClick={() => void handleToggleShare()}>
-              {share?.enabled ? "Disable link" : "Create review link"}
+            {linkError && <p role="alert">{linkError}</p>}
+            {status?.active && status.expiresAt && <span>Expires {new Date(status.expiresAt).toLocaleString()}</span>}
+            <button type="button" disabled={!status || saving} onClick={() => void handleToggleShare()}>
+              {!status ? (linkError ? "Link status unavailable" : "Checking link...") : status.active ? "Disable link" : "Create review link"}
             </button>
             {shareUrl && (
               <button type="button" onClick={handleCopy}>

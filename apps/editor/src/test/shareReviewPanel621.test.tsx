@@ -12,6 +12,7 @@ import { createRoot, type Root } from "react-dom/client";
   .IS_REACT_ACT_ENVIRONMENT = true;
 
 const supabaseMock = vi.hoisted(() => ({
+  rpc: vi.fn(),
   rpcResult: {
     data: null as string | null,
     error: null as { message: string } | null,
@@ -19,25 +20,30 @@ const supabaseMock = vi.hoisted(() => ({
 }));
 
 vi.mock("../supabase", () => {
-  const query = {
-    select: () => query,
-    update: () => query,
-    eq: () => query,
-    is: () => query,
-    order: async () => ({ data: [], error: null }),
-  };
+  function from(table: string) {
+    const query = {
+      select: () => query,
+      eq: () => query,
+      is: () => query,
+      order: async () => ({
+        data: table === "studio_share_links" ? [{ expires_at: "2099-01-01T00:00:00Z" }] : [],
+        error: null,
+      }),
+    };
+    return query;
+  }
   return {
     supabaseEnabled: true,
     supabase: {
-      rpc: async () => supabaseMock.rpcResult,
-      from: () => query,
+      rpc: supabaseMock.rpc,
+      from,
     },
   };
 });
 
 import { ShareReviewPanel } from "../components/ShareReviewPanel";
 import { makeStarterProject, useStudioStore } from "../store";
-import { enableShareLink } from "../shareReview";
+
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -59,7 +65,8 @@ async function flush(): Promise<void> {
 }
 
 beforeEach(() => {
-  useStudioStore.setState({ project: enableShareLink(makeStarterProject("Review")) });
+  useStudioStore.setState({ project: makeStarterProject("Review") });
+  supabaseMock.rpc.mockReset().mockImplementation(async () => supabaseMock.rpcResult);
   supabaseMock.rpcResult = { data: "link-1", error: null };
 });
 
@@ -80,9 +87,13 @@ describe("share review toggle (#621)", () => {
       b.textContent?.includes("Disable link"),
     );
     expect(toggle).toBeDefined();
+    expect(el.textContent).toContain("Expires");
+    expect(el.textContent).not.toContain("Copy link");
     act(() => toggle!.click());
     await flush();
-    expect(useStudioStore.getState().project).toBeDefined();
+    expect(supabaseMock.rpc).toHaveBeenCalledWith("revoke_project_review_links", {
+      p_project_id: useStudioStore.getState().project.id,
+    });
     const buttons = [...el.querySelectorAll("button")].map((b) => b.textContent ?? "");
     expect(buttons.some((t) => t.includes("Create review link"))).toBe(true);
   });
@@ -95,6 +106,8 @@ describe("share review toggle (#621)", () => {
       b.textContent?.includes("Disable link"),
     );
     expect(toggle).toBeDefined();
+    expect(el.textContent).toContain("Expires");
+    expect(el.textContent).not.toContain("Copy link");
     act(() => toggle!.click());
     await flush();
     // The UI still shows the active link and surfaces the failure.

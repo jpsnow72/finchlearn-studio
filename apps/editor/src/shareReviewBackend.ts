@@ -187,3 +187,28 @@ export async function deleteOwnerReviewComment(
     throw new Error(error.message);
   }
 }
+
+export async function activeProjectReviewLink(projectId: string) {
+  const c = resolveClient();
+  if (!c) throw new Error("Review registry unavailable.");
+  const { data, error } = await c.from("studio_share_links")
+    .select("expires_at")
+    .eq("project_id", projectId.trim())
+    .is("revoked_at", null)
+    .order("expires_at", { ascending: false });
+  if (error) throw new Error(error.message);
+  for (const row of data ?? []) {
+    const expiry = row.expires_at;
+    if (expiry === null || (typeof expiry === "string" && Date.parse(expiry) > Date.now())) {
+      return { expiresAt: expiry };
+    }
+  }
+  return null;
+}
+
+export async function revokeProjectReviewLinks(projectId: string) {
+  const c = resolveClient();
+  if (!c) throw new Error("Review registry unavailable.");
+  const { error } = await c.rpc("revoke_project_review_links", { p_project_id: projectId });
+  if (error) throw new Error(error.message);
+}

@@ -58,3 +58,14 @@ describe("share review migration hardening (#621)", () => {
     expect(cfIdx).toBeLessThan(xffIdx);
   });
 });
+
+it("serializes project revocation and rotation, retiring prior tokens before insert", () => {
+  const sql = readFileSync(fileURLToPath(new URL(
+    "../../../../supabase/migrations/0109_project_review_links.sql", import.meta.url,
+  )), "utf8");
+  const [rotate, revoke] = sql.split("create or replace function public.revoke_project_review_links");
+  for (const body of [rotate, revoke]) {
+    expect(body).toMatch(/pg_advisory_xact_lock\(4, hashtext\(v_uid::text \|\| ':' \|\| trim\(p_project_id\)\)\);[\s\S]*update public.studio_share_links set revoked_at = now\(\)\s+where owner_id = v_uid and project_id = trim\(p_project_id\)\s+and revoked_at is null/);
+  }
+  expect(rotate).toMatch(/if p_enabled then\s+update[^;]+token_hash <> v_hash;[\s\S]*insert into public.studio_share_links/);
+});
