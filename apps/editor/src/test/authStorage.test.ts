@@ -89,16 +89,24 @@ describe("createStudioAuthStorage", () => {
     expect(storage.getItem(KEY)).toBe(sharedSession);
   });
 
-  it("keeps devstudio local and leaves production cookies untouched", () => {
+  it.each(["read", "sign-in", "sign-out"])("expires only legacy chunks on devstudio %s", (action) => {
     const env = createMockEnv("devstudio.finchlearn.com");
     expect(isProductionFinchHost(env.hostname)).toBe(false);
     env.cookies.set(KEY, "legacy");
+    env.cookies.set(KEY + ".4", "chunk");
+    env.cookies.set(KEY + ".other", "keep");
+    env.cookies.set(HOST_KEY, "keep");
+    env.localMap.set(KEY, "dev");
     const storage = createStudioAuthStorage(env);
-    expect(storage.getItem(KEY)).toBeNull();
-    storage.setItem(KEY, "dev");
-    expect(env.localMap.get(KEY)).toBe("dev");
-    storage.removeItem(KEY);
-    expect(env.setCalls).toEqual([]);
+
+    if (action === "read") expect(storage.getItem(KEY)).toBe("dev");
+    if (action === "sign-in") storage.setItem(KEY, "new");
+    if (action === "sign-out") storage.removeItem(KEY);
+
+    expect(env.localMap.get(KEY)).toBe(action === "sign-out" ? undefined : action === "sign-in" ? "new" : "dev");
+    expect([...env.cookies.keys()]).toEqual([KEY + ".other", HOST_KEY]);
+    expect(env.setCalls).toHaveLength(2);
+    expect(env.setCalls.every(c => c.includes("Domain=.finchlearn.com; Path=/; Max-Age=0"))).toBe(true);
   });
 
   it.each(["read", "sign-in", "sign-out"])("expires sparse legacy chunks on %s", (action) => {

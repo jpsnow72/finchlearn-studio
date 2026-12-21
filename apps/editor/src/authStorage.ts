@@ -86,10 +86,10 @@ function defaultEnv(): CookieEnv {
 export function createStudioAuthStorage(env: CookieEnv = defaultEnv()): AuthStorage {
   return {
     getItem(key: string): string | null {
+      clearChunks(env, key, true);
       if (!isProductionFinchHost(env.hostname)) {
         return env.localStorage?.getItem(key) ?? null;
       }
-      clearChunks(env, key, true);
       key = "__Host-" + key;
       const cookies = parseCookies(env.getCookie());
       const first = cookies.get(key);
@@ -112,11 +112,11 @@ export function createStudioAuthStorage(env: CookieEnv = defaultEnv()): AuthStor
     },
 
     setItem(key: string, value: string): void {
+      clearChunks(env, key, true);
       if (!isProductionFinchHost(env.hostname)) {
         env.localStorage?.setItem(key, value);
         return;
       }
-      clearChunks(env, key, true);
       key = "__Host-" + key;
       const encoded = encodeURIComponent(value);
       const chunks = chunkEncodedValue(encoded, CHUNK_SIZE);
@@ -131,8 +131,8 @@ export function createStudioAuthStorage(env: CookieEnv = defaultEnv()): AuthStor
     },
 
     removeItem(key: string): void {
+      clearChunks(env, key, true);
       if (isProductionFinchHost(env.hostname)) {
-        clearChunks(env, key, true);
         clearChunks(env, "__Host-" + key, false);
       }
       env.localStorage?.removeItem(key);
