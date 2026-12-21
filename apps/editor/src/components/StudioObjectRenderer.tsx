@@ -590,6 +590,7 @@ function LottieView({ object }: { object: LottieObject }) {
   return (
     <div
       style={{ width: "100%", height: "100%" }}
+      role="img"
       aria-label={object.name ?? "Lottie animation"}
       dangerouslySetInnerHTML={{ __html: svg }}
     />
@@ -602,6 +603,7 @@ function ChartView({ object }: { object: ChartObject }) {
   return (
     <div
       style={{ width: "100%", height: "100%" }}
+      role="img"
       aria-label={object.name ?? "Chart"}
       dangerouslySetInnerHTML={{ __html: chartSvg(object, progress) }}
     />
