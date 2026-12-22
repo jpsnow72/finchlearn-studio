@@ -2399,13 +2399,21 @@ export async function claimDurableBrowserWork(userId: string): Promise<number> {
   if (!durableKvAvailable() || !userId || userId === "local-user") return 0;
   const target = scopeForUserId(userId);
   if (target !== getAccountScope()) return 0;
+  // Studio #626: an account switch mid-claim aborts the move. Records
+  // already landed stay in the starting account's own scope; unlanded
+  // guest sources stay in place so a later claim by that account can
+  // retry, and nothing is ever landed or removed on behalf of an
+  // account that is no longer active.
+  const startedGeneration = accountGeneration();
   let moved = 0;
   for (const base of DURABLE_CLAIM_BASES) {
     for (const source of [scopedKey(base, GUEST_SCOPE)]) {
+      if (accountGeneration() !== startedGeneration) return moved;
       const raw = await idbGet<unknown>(source);
       if (raw === undefined) continue;
       const dest = scopedKey(base, target);
       const existing = await idbGet<unknown>(dest);
+      if (accountGeneration() !== startedGeneration) return moved;
       if (Array.isArray(raw)) {
         const existingList = Array.isArray(existing) ? existing : [];
         const seen = new Set<string>();

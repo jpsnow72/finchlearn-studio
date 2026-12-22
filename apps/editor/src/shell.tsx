@@ -437,9 +437,16 @@ export function FrontPage({
     session.userId !== "local-user" &&
     (guestDurableFound || hasGuestBrowserWork());
   const claimBrowserWork = () => {
+    // Bind the claim to the account that started it (Studio #626,
+    // residual of #618). If the account changes while the durable
+    // claim is in flight, the completion must be discarded: bouncing
+    // the store scope back to the starting account would surface that
+    // account's projects under the newly signed-in account.
+    const started = captureAccountBinding();
     claimBrowserWorkIntoAccount(session.userId);
     setClaimDone(true);
     void claimDurableBrowserWork(session.userId).then(() => {
+      if (accountBindingChanged(started)) return;
       // Reload in-memory state from this account scope so claimed work
       // is what the hub and editor now hold.
       switchAccountScope(null);
