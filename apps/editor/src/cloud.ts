@@ -336,8 +336,14 @@ export async function listCloudProjects(
   }));
 }
 
-/** Delete a cloud project row (issue #574). Returns false when
- * signed out or unconfigured, so local-only deletion still works. */
+/** Delete a cloud project (issue #574; revocation added by #627).
+ * Goes through the delete_studio_project RPC (migration 0111), which
+ * revokes the project's share review links in the same server-side
+ * operation as the row delete. Deleting the row directly would leave
+ * those links live for anyone holding the URL, because the review
+ * registry has no foreign key to the project row. Returns false when
+ * signed out, unconfigured, or the RPC fails, so a caller never
+ * claims a delete that left review links behind. */
 export async function deleteCloudProject(
   id: string,
   options?: { expectedUserId?: string | null },
@@ -347,11 +353,9 @@ export async function deleteCloudProject(
   const userId = userData.user?.id;
   if (!userId) return false;
   if (options?.expectedUserId !== undefined && options.expectedUserId !== userId) return false;
-  const { error } = await supabase
-    .from("studio_projects")
-    .delete()
-    .eq("id", id)
-    .eq("user_id", userId);
+  const { error } = await supabase.rpc("delete_studio_project", {
+    p_project_id: id,
+  });
   return !error;
 }
 

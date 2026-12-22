@@ -1,0 +1,1 @@
+{"dependencies":{},"description":"FinchLearn Studio translation service: Google Cloud Translation behind account authorization and per-account metering, provider key server-side only (Studio #627).","name":"finch-translate","private":true,"type":"module","version":"0.1.0"}

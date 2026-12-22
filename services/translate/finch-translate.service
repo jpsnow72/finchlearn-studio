@@ -1,0 +1,16 @@
+[Unit]
+Description=FinchLearn Studio translation service (Google Translate, account-metered)
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/finch-translate
+Environment=PORT=8800
+EnvironmentFile=/opt/finch-translate/translate.env
+ExecStart=/opt/node22/bin/node /opt/finch-translate/server.mjs
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

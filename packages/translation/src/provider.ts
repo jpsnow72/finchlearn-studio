@@ -9,11 +9,14 @@
  * product already has a Google API relationship (Google TTS voices,
  * Google sign-in).
  *
- * Credentials: the binding receives its API key from the caller, which
- * reads it from configuration. Only the secret NAMES are ever named in
- * code and copy: `GOOGLE_TRANSLATE_API_KEY` (server and tooling) and
- * `VITE_GOOGLE_TRANSLATE_API_KEY` (the editor build). No key value is
- * stored in this repo.
+ * Credentials: the Google binding receives its API key from the
+ * caller, which reads it from server configuration. Only the secret
+ * NAME is ever named in code and copy: `GOOGLE_TRANSLATE_API_KEY`,
+ * a server and tooling secret. No key value is stored in this repo,
+ * and no provider key is ever shipped to the browser: the editor
+ * binding is `ServerTranslationProvider`, which calls the
+ * finch-translate service with the signed-in user's token and holds
+ * no provider credential at all (Studio #627 item 3).
  *
  * Honest failure: when no key is configured the binding throws
  * `TranslationNotConfiguredError` before any request, and the variant
@@ -62,11 +65,14 @@ export class TranslationProviderError extends Error {
 }
 
 export const TRANSLATE_API_KEY_SECRET = "GOOGLE_TRANSLATE_API_KEY";
-export const TRANSLATE_API_KEY_SECRET_EDITOR = "VITE_GOOGLE_TRANSLATE_API_KEY";
+/** Build variable carrying the finch-translate service ADDRESS (not a
+ * credential): the only translation build variable the editor reads. */
+export const TRANSLATE_SERVER_ENDPOINT_ENV = "VITE_TRANSLATE_URL";
 
 export const NOT_CONFIGURED_MESSAGE =
-  "Translation is not configured. Set the GOOGLE_TRANSLATE_API_KEY secret " +
-  "(VITE_GOOGLE_TRANSLATE_API_KEY for the editor build) and try again. " +
+  "Translation is not configured. The translation service must be " +
+  "configured on the server (GOOGLE_TRANSLATE_API_KEY) and this build " +
+  "pointed at it (VITE_TRANSLATE_URL) before variants can be created. " +
   "No variant was created and nothing was translated.";
 
 /** The documented Google Cloud Translation API (v2) endpoint. */
@@ -199,16 +205,119 @@ export class GoogleTranslateProvider implements TranslationProvider {
 }
 
 /**
- * Build the default provider from a key getter (the editor passes one
- * that reads its build configuration; tooling reads its environment).
- * The returned provider reports `isConfigured` honestly; callers check
- * it before starting the flow.
+ * Build the Google provider from a key getter. SERVER AND TOOLING
+ * ONLY: the caller reads the key from its server environment. Never
+ * call this from browser code; the editor uses
+ * `serverTranslationProvider` so no provider key reaches the browser
+ * (Studio #627 item 3). The returned provider reports `isConfigured`
+ * honestly; callers check it before starting the flow.
  */
 export function googleTranslateProviderFromKey(
   getApiKey: () => string | null | undefined,
   fetchFn?: TranslationFetchFn,
 ): GoogleTranslateProvider {
   return new GoogleTranslateProvider({ apiKey: getApiKey() ?? null, fetchFn });
+}
+
+// ---------------------------------------------------------------------------
+// Server endpoint binding: the browser holds no provider key (#627)
+// ---------------------------------------------------------------------------
+
+export interface ServerTranslationOptions {
+  /** Base URL of the finch-translate service (an address, not a key). */
+  endpoint?: string | null;
+  /** The signed-in user's access token, fetched fresh per call. */
+  getAccessToken: () => Promise<string | null>;
+  fetchFn?: TranslationFetchFn;
+}
+
+/**
+ * Browser binding for the finch-translate service
+ * (services/translate). The service verifies the user's token,
+ * meters usage per account, and calls Google with the provider key
+ * from its host environment. This binding never sees that key: it
+ * sends only the texts and the user's own access token.
+ */
+export class ServerTranslationProvider implements TranslationProvider {
+  readonly providerId = "finch-translate-server";
+  private readonly endpoint: string | null;
+  private readonly getAccessToken: () => Promise<string | null>;
+  private readonly fetchFn: TranslationFetchFn;
+
+  constructor(opts: ServerTranslationOptions) {
+    this.endpoint = opts.endpoint?.trim()
+      ? opts.endpoint.trim().replace(/\/$/, "")
+      : null;
+    this.getAccessToken = opts.getAccessToken;
+    this.fetchFn = opts.fetchFn ?? defaultFetch;
+  }
+
+  get isConfigured(): boolean {
+    return this.endpoint !== null;
+  }
+
+  async translateBatch(texts: string[], req: TranslateRequest): Promise<string[]> {
+    if (!this.endpoint) {
+      throw new TranslationNotConfiguredError(NOT_CONFIGURED_MESSAGE);
+    }
+    if (texts.length === 0) return [];
+    const token = await this.getAccessToken();
+    if (!token) {
+      throw new TranslationProviderError(
+        "Sign in to translate this project. No variant was created.",
+      );
+    }
+    let res: TranslationFetchResponse;
+    try {
+      res = await this.fetchFn(this.endpoint, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ texts, from: req.from, to: req.to }),
+      });
+    } catch {
+      throw new TranslationProviderError(
+        "The translation service could not be reached. Check your connection and try again.",
+      );
+    }
+    if (!res.ok) {
+      throw new TranslationProviderError(
+        `Translation service unavailable (${res.status}). No variant was created.`,
+        res.status,
+      );
+    }
+    let body: unknown;
+    try {
+      body = await res.json();
+    } catch {
+      throw new TranslationProviderError(
+        "The translation service returned an unreadable response. No variant was created.",
+      );
+    }
+    const translations = (body as { translations?: unknown })?.translations;
+    if (!Array.isArray(translations) || translations.length !== texts.length) {
+      throw new TranslationProviderError(
+        "The translation service returned an unexpected result. No variant was created.",
+      );
+    }
+    return translations.map((t) => {
+      if (typeof t !== "string") {
+        throw new TranslationProviderError(
+          "The translation service returned an unexpected result. No variant was created.",
+        );
+      }
+      return decodeHtmlEntities(t);
+    });
+  }
+}
+
+/** Build the browser provider for the finch-translate service. */
+export function serverTranslationProvider(
+  opts: ServerTranslationOptions,
+): ServerTranslationProvider {
+  return new ServerTranslationProvider(opts);
 }
 
 // ---------------------------------------------------------------------------

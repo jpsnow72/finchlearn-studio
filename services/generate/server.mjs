@@ -45,6 +45,14 @@
  *     generation. Settle and release bind to a unique reservation
  *     attempt id, not just the request hash. In-flight duplicates in
  *     this process coalesce onto the first request's outcome.
+ *   - Promo debit failure blocks settlement (Studio #627, migration
+ *     0110): settle_ai_generation draws the promo pool before it
+ *     writes the charge or marks the reservation completed, and a
+ *     failed debit returns outcome "debit_failed" with nothing
+ *     charged and the reservation still reserved under the same
+ *     attempt, so a same-key retry reconciles instead of completing
+ *     an undebited generation. This service surfaces that outcome as
+ *     500 promo_debit_failed and never returns the image.
  *   - The allowance inputs resolve as before: effective_plan_level ->
  *     plan default (community 0, keeper 10, creator 40, studio 100
  *     content generations per month), else the ai_entitlements row,
@@ -780,6 +788,20 @@ async function executeGeneration({ userId, kind, body, idempotencyKey, requestHa
       body: {
         error: "The image was generated but its allowance record could not be written. The image was not saved to your library.",
         code: "meter_write_failed",
+      },
+    };
+  }
+  if (settled?.outcome === "debit_failed") {
+    // Studio #627: the promo debit was not confirmed, so the settle
+    // wrote no charge and left the reservation reserved under this
+    // attempt. Do not release (a same-key retry must reconcile the
+    // debit against this attempt) and do not return the image.
+    log("GEN_ERROR", { userId, kind, stage: "settle", error: "promo debit not confirmed" });
+    return {
+      status: 500,
+      body: {
+        error: "The image was generated but its promo credit could not be debited, so it was not saved to your library. Retry with the same request to finish it.",
+        code: "promo_debit_failed",
       },
     };
   }

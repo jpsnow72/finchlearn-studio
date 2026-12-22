@@ -94,8 +94,8 @@ export function TranslatePanel() {
       {!configured && (
         <p className="muted" role="status">
           Translation is not configured on this build. An administrator needs
-          to set the VITE_GOOGLE_TRANSLATE_API_KEY build secret before
-          variants can be created.
+          to configure the Studio translation service and point this build
+          at it (VITE_TRANSLATE_URL) before variants can be created.
         </p>
       )}
       <label className="field">
