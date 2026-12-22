@@ -5,6 +5,7 @@ import { createReadStream } from "node:fs";
 import { mkdir, rename, stat, rm } from "node:fs/promises";
 import { randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
 import puppeteer from "puppeteer-core";
+import { createEgressGuard } from "./egressPolicy.mjs";
 import { runMatteJob, validateMatteRequest } from "./matting.mjs";
 
 const PORT = Number(process.env.PORT ?? 8791);
@@ -13,6 +14,15 @@ const CHROME_PATH = process.env.CHROME_PATH ?? "/usr/bin/google-chrome-stable";
 const JOB_DIR = process.env.JOB_DIR ?? "/var/lib/finch-render/jobs";
 const PUBLIC_URL = (process.env.PUBLIC_URL ?? `http://127.0.0.1:${PORT}`).replace(/\/$/, "");
 const MAX_TOTAL_MS = 600_000;
+// Studio #628: extra operator trusted egress origins for the
+// render browser, comma separated in the service environment
+// only. The Studio app origin (STUDIO_URL) and the render
+// callback origin (PUBLIC_URL) are always trusted; a caller
+// can never add an origin.
+const RENDER_EGRESS_TRUSTED_ORIGINS = (process.env.RENDER_EGRESS_TRUSTED_ORIGINS ?? "")
+  .split(",")
+  .map((entry) => entry.trim())
+  .filter(Boolean);
 const RENDER_TIMEOUT_MS = 12 * 60_000;
 // Studio #620: the result upload is a single-use worker credential,
 // separate from the owner-authenticated download. Its byte cap is
@@ -153,6 +163,19 @@ async function processJob(job) {
       ],
     });
     const page = await browser.newPage();
+    // Studio #628 egress policy: every request this browser
+    // makes is validated before it continues, including every
+    // redirect hop and every caller selected media URL the
+    // export loads. Blocked requests are aborted before any
+    // connection is made and fail the job below.
+    const egress = createEgressGuard({
+      trustedOrigins: [STUDIO_URL, PUBLIC_URL, ...RENDER_EGRESS_TRUSTED_ORIGINS],
+      onBlocked: (entry) => console.error(`job ${job.id} egress blocked: ${entry.url} (${entry.reason})`),
+    });
+    if (typeof page.setRequestInterception === "function" && typeof page.on === "function") {
+      await page.setRequestInterception(true);
+      page.on("request", (request) => { void egress.handleRequest(request); });
+    }
     await page.evaluateOnNewDocument((projectJson) => {
       try {
         localStorage.setItem("ocf.video-studio.project.v1.acct.guest", projectJson);
@@ -180,6 +203,7 @@ async function processJob(job) {
       ),
     ]);
     if (!result?.ok) throw new Error(result?.error ?? "the render page reported failure");
+    egress.assertNoBlocked();
     job.state = "processing";
     const rawPath = `${dir}/raw.${job.rawExt ?? "mp4"}`;
     await stat(rawPath); // the callback must have landed the file

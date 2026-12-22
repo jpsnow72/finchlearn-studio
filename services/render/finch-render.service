@@ -9,6 +9,7 @@ WorkingDirectory=/opt/finch-render
 Environment=PORT=8797
 Environment=STUDIO_URL=https://studio.finchlearn.com
 Environment=PUBLIC_URL=https://render.finchlearn.com
+# Studio #628: RENDER_EGRESS_TRUSTED_ORIGINS may list extra operator trusted egress origins, comma separated. STUDIO_URL and PUBLIC_URL are always trusted; callers cannot add origins.
 Environment=CHROME_PATH=/usr/bin/google-chrome-stable
 Environment=JOB_DIR=/var/lib/finch-render/jobs
 EnvironmentFile=/opt/finch-render/render.env

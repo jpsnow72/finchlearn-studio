@@ -21,6 +21,25 @@ All job routes require the owner's Supabase bearer access token except the inter
 - GET /jobs/:id/file returns the finished MP4.
 - `GET /health`
 
+Egress policy (Studio #628): the render browser may only load
+public destinations. A worker level policy in
+`egressPolicy.mjs` runs on every request the headless browser
+makes, including every redirect hop (each hop is a fresh
+request and is re-validated): non http(s) schemes, credentialed
+URLs, local and metadata hostnames, bare single label names,
+and any destination that is, or resolves to, a private,
+loopback, link local, CGNAT, multicast, reserved, or
+documentation address are refused before any connection is
+made, and a job that attempted one fails with that reason.
+DNS is checked before the request continues and a mixed answer
+(any non public address) fails closed. The only exceptions are
+operator configured origins: STUDIO_URL (the Studio app the
+worker was pointed at), PUBLIC_URL (its own render callback),
+and any comma separated origins in
+RENDER_EGRESS_TRUSTED_ORIGINS. Callers cannot add trusted
+origins. Inline data and blob URLs are not network egress and
+are allowed. Legitimate public media renders unchanged.
+
 Caps: project ≤ 10 min, ≤ 1920×1080, one job at a time, result
 upload capped by project length as above, downloads streamed, job
 files swept after 2 hours. Deploy note (Studio #620): the render
