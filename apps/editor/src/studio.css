@@ -3811,7 +3811,13 @@ button.fc-zoom-btn.fc-zoom-btn:disabled:active {
   .scene-item { flex: 1 1 150px; max-width: 100%; }
   .scene-seam { flex: 1 1 96px; max-width: 100%; }
   .studio-main { flex-direction: column; overflow-y: auto; overflow-x: clip; }
-  .studio-rail { flex-direction: row; width: auto; overflow-x: auto; }
+  /* Rail at narrow widths (Studio #633, following the #552 scene-strip
+     precedent): the rail wraps onto its own rows instead of scrolling
+     sideways, so at 390px every destination (Add Text, Rigging
+     included) starts on screen; mobile scrolls up and down only. The
+     old overflow-x: auto strip left Add Text 36px and Rigging 106px
+     past the right edge of a 390px viewport. */
+  .studio-rail { flex-direction: row; flex-wrap: wrap; width: auto; overflow-x: clip; }
   .studio-panels-toggle { display: block; margin: 10px 12px 0; min-height: 44px; }
   .studio-main:not(.panels-open) .studio-rail, .studio-main:not(.panels-open) .studio-flyout { display: none; }
   .studio-rail button { flex: none; width: 64px; min-height: 44px; }

@@ -39,6 +39,20 @@ describe("studio editor narrow viewport layout", () => {
     expect(block).toContain("overflow-x: auto");
   });
 
+  it("wraps the rail onto its own rows instead of scrolling it sideways (issue #633)", () => {
+    const block = narrowBlock();
+    // At 390px the 7 rail buttons at 64px plus gaps total 484px, so a
+    // sideways-scroll strip starts Add Text and Rigging off the right
+    // edge. Wrapping keeps every destination on screen; the page
+    // scrolls up and down only.
+    expect(block).toContain(
+      ".studio-rail { flex-direction: row; flex-wrap: wrap; width: auto; overflow-x: clip; }",
+    );
+    expect(block).not.toContain(
+      ".studio-rail { flex-direction: row; width: auto; overflow-x: auto; }",
+    );
+  });
+
   it("clips document level horizontal overflow and wraps the top bar", () => {
     const block = narrowBlock();
     expect(block).toContain(".studio { overflow-x: clip; }");
