@@ -56,6 +56,28 @@ async function call(handler, user, url, body, bytes = "movie") {
   return { status, ...data };
 }
 
+
+async function callCapturing(handler, { user, url, method, origin, body, stream }) {
+  const headers = {};
+  if (user) headers.authorization = "Bearer " + user;
+  if (origin) headers.origin = origin;
+  if (body) {
+    headers["content-type"] = "application/octet-stream";
+    headers["x-job-metadata"] = encodeURIComponent(JSON.stringify(body));
+  }
+  const req = stream ?? Readable.from([Buffer.from("unused")]);
+  Object.assign(req, { method, url, headers });
+  let status;
+  let responseHeaders = {};
+  let data = null;
+  await handler(req, {
+    setHeader() {},
+    writeHead(code, hdrs) { status = code; responseHeaders = hdrs ?? {}; },
+    end(text) { data = text ? JSON.parse(text) : null; },
+  });
+  return { status, headers: responseHeaders, ...(data ?? {}) };
+}
+
 describe("account job authorization", () => {
   it("rejects shared keys at all admissions", async () => {
     for (const service of handlers) expect((await call(service, null, "/jobs", media)).status).toBe(401);
@@ -102,5 +124,34 @@ describe("account job authorization", () => {
   });
   it("rejects a declared clip hash that does not match the uploaded bytes", async () => {
     expect((await call(asr, "a", "/jobs", { ...media, contentHash: digest("other") })).status).toBe(400);
+  });
+  it("allows devstudio CORS preflight and omits unlisted origins (Studio #623)", async () => {
+    const ok = await callCapturing(asr, { url: "/jobs", method: "OPTIONS", origin: "https://devstudio.finchlearn.com" });
+    expect(ok.status).toBe(204);
+    expect(ok.headers["access-control-allow-origin"]).toBe("https://devstudio.finchlearn.com");
+    const no = await callCapturing(asr, { url: "/jobs", method: "OPTIONS", origin: "https://evil.example" });
+    expect(no.status).toBe(204);
+    expect(no.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+  it("rejects a saturated ASR queue before reading the upload body (Studio #623)", async () => {
+    expect((await call(asr, "asr-cap", "/jobs", { clipId: "cap-1", contentHash: digest("cap-one") }, "cap-one")).status).toBe(202);
+    expect((await call(asr, "asr-cap", "/jobs", { clipId: "cap-2", contentHash: digest("cap-two") }, "cap-two")).status).toBe(202);
+    let read = false;
+    const stream = new Readable({
+      read() {
+        read = true;
+        this.push(Buffer.from("cap-three"));
+        this.push(null);
+      },
+    });
+    const third = await callCapturing(asr, {
+      user: "asr-cap",
+      url: "/jobs",
+      method: "POST",
+      body: { clipId: "cap-3", contentHash: digest("cap-three") },
+      stream,
+    });
+    expect(third.status).toBe(429);
+    expect(read).toBe(false);
   });
 });
