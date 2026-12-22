@@ -12,6 +12,20 @@ export const CHART_COLORS = [
   "var(--muted)",
 ] as const;
 
+/**
+ * Chart text ink (Studio #632): chart value labels, category labels,
+ * and legend text sit directly on the scene background, which is
+ * white by default (sceneBackgroundCss falls back to #ffffff). They
+ * previously bound to the app chrome tokens var(--text) (#e8eaf0,
+ * 1.20:1 on white) and var(--muted) (#9aa0b4, 2.61:1), so a chart's
+ * own numbers were effectively invisible on the default stage. This
+ * is the same stage ink TextView uses for the identical failure
+ * (issues #178/#193/#194/#195): #14161c is 18.08:1 on white, past
+ * the 4.5:1 floor with no carve-out. Data-mark series colors are
+ * not text and keep the palette above.
+ */
+export const CHART_STAGE_INK = "#14161c";
+
 export function parseChartTable(csv: string): ChartData {
   // Row separators vary by paste source: LF, CRLF, or CR alone. Split on
   // all three. Deleting CRs instead (the old behavior) collapsed a
@@ -132,7 +146,7 @@ export function chartSvg(object: ChartObject, progress: number): string {
       const value = data.datasets[0]?.values[index] ?? 0;
       const ly = legendStartY + index * 26;
       const color = colors[index % colors.length];
-      return `<rect x="${legendX}" y="${ly - 10}" width="12" height="12" rx="3" fill="${color}"/><text x="${legendX + 20}" y="${ly}" fill="var(--text)" font-family="system-ui" font-size="14" dominant-baseline="middle">${escapeXml(label)}: ${formatChartValue(value)}</text>`;
+      return `<rect x="${legendX}" y="${ly - 10}" width="12" height="12" rx="3" fill="${color}"/><text x="${legendX + 20}" y="${ly}" fill="${CHART_STAGE_INK}" font-family="system-ui" font-size="14" dominant-baseline="middle">${escapeXml(label)}: ${formatChartValue(value)}</text>`;
     }).join("");
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="${type} chart">${sectors}${legend}</svg>`;
   }
@@ -149,7 +163,7 @@ export function chartSvg(object: ChartObject, progress: number): string {
   const legend = legendItems.map((dataset, dsIndex) => {
     const lx = padX + dsIndex * 120;
     const color = colors[dsIndex % colors.length];
-    return `<rect x="${lx}" y="12" width="12" height="12" rx="3" fill="${color}"/><text x="${lx + 18}" y="18" fill="var(--muted)" font-family="system-ui" font-size="13" dominant-baseline="middle">${escapeXml(dataset.label)}</text>`;
+    return `<rect x="${lx}" y="12" width="12" height="12" rx="3" fill="${color}"/><text x="${lx + 18}" y="18" fill="${CHART_STAGE_INK}" font-family="system-ui" font-size="13" dominant-baseline="middle">${escapeXml(dataset.label)}</text>`;
   }).join("");
 
   if (type === "line") {
@@ -168,12 +182,12 @@ export function chartSvg(object: ChartObject, progress: number): string {
       dataset.values.map((value, index) => {
         const x = padX + (groupCount <= 1 ? chartW / 2 : index * groupW);
         const y = topPad + chartH - (value / max) * chartH - 12;
-        return `<text x="${x}" y="${y}" text-anchor="middle" fill="var(--text)" font-family="system-ui" font-size="13">${formatChartValue(value)}</text>`;
+        return `<text x="${x}" y="${y}" text-anchor="middle" fill="${CHART_STAGE_INK}" font-family="system-ui" font-size="13">${formatChartValue(value)}</text>`;
       }),
     ).join("");
     const categoryLabels = data.labels.map((label, index) => {
       const x = padX + (groupCount <= 1 ? chartW / 2 : index * groupW);
-      return `<text x="${x}" y="${axisY + 22}" text-anchor="middle" fill="var(--text)" font-family="system-ui" font-size="14">${escapeXml(label)}</text>`;
+      return `<text x="${x}" y="${axisY + 22}" text-anchor="middle" fill="${CHART_STAGE_INK}" font-family="system-ui" font-size="14">${escapeXml(label)}</text>`;
     }).join("");
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="line chart">${axisLine}${legend}${lines}${valueLabels}${categoryLabels}</svg>`;
   }
@@ -198,12 +212,12 @@ export function chartSvg(object: ChartObject, progress: number): string {
       const bh = (value / max) * chartH * progress;
       const x = padX + groupIndex * groupW + (groupW - barW * datasetCount) / 2 + dsIndex * barW + Math.max(2, barW - 2) / 2;
       const y = topPad + chartH - bh - 6;
-      return `<text x="${x}" y="${y}" text-anchor="middle" fill="var(--text)" font-family="system-ui" font-size="13">${formatChartValue(value)}</text>`;
+      return `<text x="${x}" y="${y}" text-anchor="middle" fill="${CHART_STAGE_INK}" font-family="system-ui" font-size="13">${formatChartValue(value)}</text>`;
     }),
   ).join("");
   const categoryLabels = data.labels.map((label, groupIndex) => {
     const x = padX + groupIndex * groupW + groupW / 2;
-    return `<text x="${x}" y="${axisY + 22}" text-anchor="middle" fill="var(--text)" font-family="system-ui" font-size="14">${escapeXml(label)}</text>`;
+    return `<text x="${x}" y="${axisY + 22}" text-anchor="middle" fill="${CHART_STAGE_INK}" font-family="system-ui" font-size="14">${escapeXml(label)}</text>`;
   }).join("");
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="bar chart">${axisLine}${legend}${bars}${valueLabels}${categoryLabels}</svg>`;
 }
@@ -216,8 +230,10 @@ export function drawChartCanvas(ctx: CanvasRenderingContext2D, object: ChartObje
   const x = pos.x ?? 0;
   const y = pos.y ?? 0;
   const colors = safeChartColors(object.chart?.colors).map(resolveChartColor);
-  const textColor = resolveChartColor("var(--text)");
-  const mutedColor = resolveChartColor("var(--muted)");
+  // Chart text ink (#632): the stage ink, not the chrome tokens;
+  // the legend text uses the same ink as every other chart label.
+  const textColor = CHART_STAGE_INK;
+  const mutedColor = CHART_STAGE_INK;
   const lineColor = resolveChartColor("var(--line)");
   if (!data.labels.length || !data.datasets.length) return;
 

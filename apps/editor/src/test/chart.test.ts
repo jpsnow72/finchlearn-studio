@@ -2,7 +2,8 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
-import { chartProgress, chartSvg, drawChartCanvas, parseChartTable } from "../chart.js";
+import { CHART_STAGE_INK, chartProgress, chartSvg, drawChartCanvas, parseChartTable } from "../chart.js";
+import { contrastRatio } from "../accessibility.js";
 import { PropsPanel } from "../components/PropsPanel.js";
 import { makeStudioChart, useStudioStore } from "../store.js";
 
@@ -180,7 +181,65 @@ describe("chart elements", () => {
       if (kind !== "pie") {
         expect(svg).toContain("Sales");
       }
-      expect(svg).toContain("var(--text)");
+      expect(svg).toContain(CHART_STAGE_INK);
+    }
+  });
+
+  it("paints every chart text element in the stage ink at 4.5:1 or better on the default white stage (issue #632)", () => {
+    expect(contrastRatio(CHART_STAGE_INK, "#ffffff")!).toBeGreaterThanOrEqual(4.5);
+    for (const kind of ["bar", "line", "pie"] as const) {
+      const chart = makeStudioChart(kind) as Extract<
+        ReturnType<typeof makeStudioChart>,
+        { type: "chart" }
+      >;
+      const withData = {
+        ...chart,
+        chart: {
+          ...chart.chart,
+          csv: "Month,Sales\nJan,10\nFeb,25\nMar,18",
+        },
+      } as typeof chart;
+      const svg = chartSvg(withData, 1);
+      const textFills = [...svg.matchAll(/<text[^>]* fill="([^"]+)"/g)].map((m) => m[1]);
+      expect(textFills.length).toBeGreaterThan(0);
+      // No chart text may bind to the chrome tokens that measured
+      // 1.20:1 (--text) and 2.61:1 (--muted) on the white stage.
+      for (const fill of textFills) expect(fill).toBe(CHART_STAGE_INK);
+    }
+  });
+
+  it("draws canvas chart text in the stage ink, not the chrome tokens (issue #632)", () => {
+    for (const kind of ["bar", "line", "pie"] as const) {
+      const chart = makeStudioChart(kind) as Extract<
+        ReturnType<typeof makeStudioChart>,
+        { type: "chart" }
+      >;
+      const withData = {
+        ...chart,
+        chart: {
+          ...chart.chart,
+          csv: "Month,Sales\nJan,10\nFeb,25",
+        },
+      } as typeof chart;
+      const inks: string[] = [];
+      const ctx = {
+        save: vi.fn(),
+        restore: vi.fn(),
+        translate: vi.fn(),
+        beginPath: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        arc: vi.fn(),
+        closePath: vi.fn(),
+        roundRect: vi.fn(),
+        fill: vi.fn(),
+        stroke: vi.fn(),
+        fillStyle: "",
+        fillText: vi.fn(() => inks.push(String(ctx.fillStyle))),
+      } as unknown as CanvasRenderingContext2D;
+      drawChartCanvas(ctx, withData, 1);
+      expect(inks.length).toBeGreaterThan(0);
+      for (const ink of inks) expect(ink).toBe(CHART_STAGE_INK);
     }
   });
 
