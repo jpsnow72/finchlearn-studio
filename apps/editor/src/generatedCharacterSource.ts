@@ -21,6 +21,7 @@
  * before any provider call; nothing fakes a character.
  */
 import {
+  AssetAccountChangedError,
   generateAndSaveAsset,
   outputDefaultsForKind,
   type AssetGenerationProvider,
@@ -36,6 +37,11 @@ import {
   type CharacterSourceRequest,
 } from "@finch-studio/characters";
 import { assetGenerationProvider, localGeneratedLibrary } from "./aiAssets";
+import {
+  accountBindingChanged,
+  captureAccountBinding,
+  getAccountScope,
+} from "./accountScope";
 
 export class AiAssetsGeneratedSource implements CharacterSourcePort {
   readonly kind = "generated" as const;
@@ -80,6 +86,18 @@ export class AiAssetsGeneratedSource implements CharacterSourcePort {
     const explicitStyle: ExplicitStyle | undefined = request.styleFamily
       ? { family: request.styleFamily }
       : undefined;
+    // Bind the flow to the starting account (Studio #630): a switch
+    // during the provider call discards the character art instead of
+    // saving it into the next account's generated media library.
+    const binding = captureAccountBinding();
+    const boundLibrary: MediaLibraryPort = {
+      save: async (asset) => {
+        if (accountBindingChanged(binding)) {
+          throw new AssetAccountChangedError();
+        }
+        return this.library.save(asset);
+      },
+    };
     const result = await generateAndSaveAsset(
       {
         description: request.prompt,
@@ -91,8 +109,15 @@ export class AiAssetsGeneratedSource implements CharacterSourcePort {
           ? { projectStyle: this.styleContexts.project }
           : {}),
       },
-      { provider: this.provider, library: this.library },
+      {
+        provider: this.provider,
+        library: boundLibrary,
+        accountToken: () => getAccountScope(),
+      },
     );
+    if (accountBindingChanged(binding)) {
+      throw new AssetAccountChangedError();
+    }
     const asset = result.asset;
     const imageRef = asset.remoteUrl ?? asset.r2Key;
     if (!imageRef) {

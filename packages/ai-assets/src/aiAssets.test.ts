@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CourseObject } from "@finch-studio/core";
 import {
   AI_ALLOWANCE_SCOPE,
+  AssetAccountChangedError,
   AssetAllowanceError,
   AssetGenerationNotConfiguredError,
   AssetGenerationProviderError,
@@ -463,5 +464,56 @@ describe("provider bindings", () => {
         allowanceScope: AI_ALLOWANCE_SCOPE,
       }),
     ).rejects.toBeInstanceOf(AssetGenerationProviderError);
+  });
+});
+
+describe("account switch during generation (Studio #630)", () => {
+  it("discards the result and saves nothing when the account changes during the provider call", async () => {
+    let account: string | null = "user-a";
+    const library = new MemoryLibrary();
+    const provider = new FakeProvider();
+    const baseGenerate = provider.generate.bind(provider);
+    provider.generate = async (req: GenerateAssetRequest) => {
+      const result = await baseGenerate(req);
+      account = "user-b";
+      return result;
+    };
+    await expect(
+      generateAndSaveAsset(
+        { description: "a brass lamp", kind: "prop" },
+        deps({ provider, library, accountToken: () => account }),
+      ),
+    ).rejects.toBeInstanceOf(AssetAccountChangedError);
+    expect(library.saved).toHaveLength(0);
+  });
+
+  it("discards before the provider call when the account changes during the allowance check", async () => {
+    let account: string | null = "user-a";
+    const library = new MemoryLibrary();
+    const provider = new FakeProvider();
+    const allowance: AiAllowancePort = {
+      checkAllowance: async () => {
+        account = "user-b";
+        return { allowed: true, remaining: 3 };
+      },
+    };
+    await expect(
+      generateAndSaveAsset(
+        { description: "a brass lamp", kind: "prop" },
+        deps({ provider, library, allowance, accountToken: () => account }),
+      ),
+    ).rejects.toBeInstanceOf(AssetAccountChangedError);
+    expect(provider.calls).toHaveLength(0);
+    expect(library.saved).toHaveLength(0);
+  });
+
+  it("saves as before when the account does not change", async () => {
+    const library = new MemoryLibrary();
+    const { asset } = await generateAndSaveAsset(
+      { description: "a brass lamp", kind: "prop" },
+      deps({ library, accountToken: () => "user-a" }),
+    );
+    expect(asset.id).toBe("gen-test-1");
+    expect(library.saved).toHaveLength(1);
   });
 });

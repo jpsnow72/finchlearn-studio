@@ -337,6 +337,14 @@ export function FilmCraftStudioFrame({
 
   const [dirty, setDirty] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
+  // Durable restore gate (Studio #630): while the IndexedDB restore
+  // below is still pending, autosave stays off. The state visible at
+  // mount is only the synchronous localStorage snapshot (or a fresh
+  // project when localStorage had refused the earlier save), and an
+  // autosave of it would be stamped with a fresh savedAt, outranking
+  // and effectively overwriting the newer IndexedDB recovery copy
+  // before the restore ever reads it.
+  const [durableRestoreDone, setDurableRestoreDone] = useState(!activePersistKey);
   const editedRef = useRef(false);
   const [legacyAvailable, setLegacyAvailable] = useState<boolean>(() => {
     if (!legacyPersistKey || restoredRef.current) return false;
@@ -377,6 +385,9 @@ export function FilmCraftStudioFrame({
   // when localStorage refuses.
   useEffect(() => {
     if (!activePersistKey) return;
+    // Studio #630: no autosave until the initial durable restore has
+    // settled (see durableRestoreDone above).
+    if (!durableRestoreDone) return;
     const payload = {
       nleState: nle,
       mode,
@@ -402,7 +413,7 @@ export function FilmCraftStudioFrame({
     return () => {
       live = false;
     };
-  }, [activePersistKey, libraryItems, mode, nle]);
+  }, [activePersistKey, durableRestoreDone, libraryItems, mode, nle]);
 
   // Restore the IndexedDB copy when localStorage had refused an
   // earlier save, unless the author has already started editing. A
@@ -410,15 +421,28 @@ export function FilmCraftStudioFrame({
   useEffect(() => {
     if (!activePersistKey) return;
     let live = true;
-    void loadStudioNextProjectDurable(activePersistKey).then((loaded) => {
-      if (!live || !loaded || editedRef.current) return;
-      const current = restoredRef.current;
-      if (current && !(loaded.savedAt > current.savedAt)) return;
-      restoredRef.current = loaded;
-      setHistory(createNleHistory(loaded.nleState));
-      setMode(loaded.mode);
-      if (loaded.localAssets.length > 0) setLibraryItems(loaded.localAssets);
-    });
+    void loadStudioNextProjectDurable(activePersistKey)
+      .then((loaded) => {
+        if (!live) return;
+        // Studio #630: edits made while the restore was pending win.
+        // The author has been working from the visible state, so the
+        // restored copy must not clobber their edits; autosave (now
+        // unblocked) persists the edited state from here.
+        if (!loaded || editedRef.current) return;
+        const current = restoredRef.current;
+        if (current && !(loaded.savedAt > current.savedAt)) return;
+        restoredRef.current = loaded;
+        setHistory(createNleHistory(loaded.nleState));
+        setMode(loaded.mode);
+        if (loaded.localAssets.length > 0) setLibraryItems(loaded.localAssets);
+      })
+      .catch(() => {
+        // A failed durable read leaves the visible state in place;
+        // the restore still counts as settled for autosave gating.
+      })
+      .finally(() => {
+        if (live) setDurableRestoreDone(true);
+      });
     return () => {
       live = false;
     };

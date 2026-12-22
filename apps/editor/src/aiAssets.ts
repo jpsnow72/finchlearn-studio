@@ -24,8 +24,15 @@
  * Both ride the x-finch-studio extension conventions; no schema change.
  */
 import type { CourseObject, VideoProject, VideoScene } from "@finch-studio/core";
-import { scopedKey } from "./accountScope";
 import {
+  accountBindingChanged,
+  captureAccountBinding,
+  getAccountScope,
+  scopedKey,
+  type AccountBinding,
+} from "./accountScope";
+import {
+  AssetAccountChangedError,
   assetProviderFromConfig,
   generateAndSaveAsset,
   type AssetGenerationProvider,
@@ -91,12 +98,12 @@ export function assetGenerationConfigured(): boolean {
 // ---------------------------------------------------------------------------
 
 export const GENERATED_MEDIA_KEY = "finch-studio.generated-media";
-const generatedMediaKey = () => scopedKey(GENERATED_MEDIA_KEY);
 
-export function loadGeneratedAssets(): GeneratedLibraryAsset[] {
+/** Load the generated assets recorded under one explicit scope. */
+export function loadGeneratedAssetsForScope(scope: string): GeneratedLibraryAsset[] {
   try {
     const parsed = JSON.parse(
-      localStorage.getItem(generatedMediaKey()) ?? "[]",
+      localStorage.getItem(scopedKey(GENERATED_MEDIA_KEY, scope)) ?? "[]",
     ) as GeneratedLibraryAsset[];
     return Array.isArray(parsed)
       ? parsed.filter((a) => a && a.generated?.origin === "ai-generated")
@@ -106,17 +113,55 @@ export function loadGeneratedAssets(): GeneratedLibraryAsset[] {
   }
 }
 
+export function loadGeneratedAssets(): GeneratedLibraryAsset[] {
+  return loadGeneratedAssetsForScope(getAccountScope());
+}
+
+function writeGeneratedAsset(asset: GeneratedLibraryAsset, scope: string): GeneratedLibraryAsset {
+  const next = [
+    asset,
+    ...loadGeneratedAssetsForScope(scope).filter((a) => a.id !== asset.id),
+  ];
+  try {
+    localStorage.setItem(scopedKey(GENERATED_MEDIA_KEY, scope), JSON.stringify(next));
+  } catch {
+    // Storage full or unavailable: the asset still lands on the stage
+    // for this session, like user uploads in the media panel.
+  }
+  return asset;
+}
+
+/**
+ * Save a generated asset under the account that started its
+ * generation (Studio #630). The write is addressed to the starting
+ * binding's scope explicitly, never to whichever scope is current
+ * when the save happens, and a binding that has already moved on is
+ * refused outright: the asset is discarded rather than recorded
+ * under the new account.
+ */
+export function saveGeneratedAssetForBinding(
+  asset: GeneratedLibraryAsset,
+  binding: AccountBinding,
+): GeneratedLibraryAsset {
+  if (accountBindingChanged(binding)) {
+    throw new AssetAccountChangedError();
+  }
+  return writeGeneratedAsset(asset, binding.scope);
+}
+
+/** A library port bound to one starting account (Studio #630). */
+export function generatedLibraryForBinding(binding: AccountBinding): MediaLibraryPort {
+  return {
+    async save(asset: GeneratedLibraryAsset): Promise<GeneratedLibraryAsset> {
+      return saveGeneratedAssetForBinding(asset, binding);
+    },
+  };
+}
+
 /** The library port the generation flow saves through. */
 export const localGeneratedLibrary: MediaLibraryPort = {
   async save(asset: GeneratedLibraryAsset): Promise<GeneratedLibraryAsset> {
-    const next = [asset, ...loadGeneratedAssets().filter((a) => a.id !== asset.id)];
-    try {
-      localStorage.setItem(generatedMediaKey(), JSON.stringify(next));
-    } catch {
-      // Storage full or unavailable: the asset still lands on the stage
-      // for this session, like user uploads in the media panel.
-    }
-    return asset;
+    return writeGeneratedAsset(asset, getAccountScope());
   },
 };
 
@@ -189,7 +234,12 @@ export async function generateAssetForScene(input: {
   explicitStyle?: ExplicitStyle;
 }): Promise<GeneratedAssetResult> {
   const scene = input.project.scenes.find((s) => s.id === input.sceneId);
-  return generateAndSaveAsset(
+  // Bind the whole flow to the account that started it (Studio #630):
+  // the package flow rechecks the token before the library save, the
+  // library port refuses a stale binding, and the placement check
+  // below keeps a late result off the new account's stage.
+  const binding = captureAccountBinding();
+  const result = await generateAndSaveAsset(
     {
       description: input.description,
       kind: input.kind,
@@ -197,6 +247,14 @@ export async function generateAssetForScene(input: {
       sceneStyle: sceneStyleContext(scene),
       projectStyle: projectStyleContext(input.project),
     },
-    { provider: assetGenerationProvider(), library: localGeneratedLibrary },
+    {
+      provider: assetGenerationProvider(),
+      library: generatedLibraryForBinding(binding),
+      accountToken: () => getAccountScope(),
+    },
   );
+  if (accountBindingChanged(binding)) {
+    throw new AssetAccountChangedError();
+  }
+  return result;
 }

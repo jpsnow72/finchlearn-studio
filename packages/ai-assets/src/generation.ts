@@ -198,6 +198,23 @@ export class AssetAllowanceError extends Error {
   }
 }
 
+/**
+ * The signed in account changed while a generation was in flight
+ * (Studio #630). The generated image is discarded: it is never saved
+ * into the new account's library and never placed on the new
+ * account's stage. The caller can retry under the account that is
+ * signed in now.
+ */
+export class AssetAccountChangedError extends Error {
+  readonly code = "asset-account-changed";
+  constructor(
+    message = "The signed-in account changed during generation, so the generated asset was discarded instead of being saved under the new account. Generate it again to keep it.",
+  ) {
+    super(message);
+    this.name = "AssetAccountChangedError";
+  }
+}
+
 /** The request itself is unusable (for example an empty description). */
 export class AssetRequestError extends Error {
   readonly code = "asset-request-invalid";
@@ -228,6 +245,16 @@ export interface GenerateAssetDeps {
   provider: AssetGenerationProvider;
   library: MediaLibraryPort;
   allowance?: AiAllowancePort;
+  /**
+   * Account identity source (Studio #630): a token for the account
+   * that owns the library right now (for example its account scope).
+   * The flow captures the token before the allowance check and the
+   * provider call, then rechecks it after each await and immediately
+   * before the library save. When the token has moved on, the result
+   * is discarded with AssetAccountChangedError and nothing is saved,
+   * so a pending generation can never land in the next account.
+   */
+  accountToken?: () => string | null | undefined;
   /** Injectable clock and id source for deterministic tests. */
   now?: () => string;
   makeId?: (provenance: GeneratedProvenance) => string;
@@ -310,6 +337,16 @@ export async function generateAndSaveAsset(
   if (!description) {
     throw new AssetRequestError("Describe the asset in plain words first.");
   }
+  // Capture the starting account before any await (Studio #630): the
+  // provider call below can outlive an account switch, and its result
+  // belongs to this account only.
+  const startingAccount = deps.accountToken ? deps.accountToken() : undefined;
+  const assertAccountUnchanged = () => {
+    if (!deps.accountToken) return;
+    if (deps.accountToken() !== startingAccount) {
+      throw new AssetAccountChangedError();
+    }
+  };
   const style = resolveStyleFamily({
     explicit: input.explicitStyle,
     scene: input.sceneStyle,
@@ -332,6 +369,9 @@ export async function generateAndSaveAsset(
     }
     allowanceRemaining = verdict.remaining;
   }
+  // The account may have switched during the allowance check; do not
+  // spend a provider call for an account that is no longer signed in.
+  assertAccountUnchanged();
 
   const request: GenerateAssetRequest = {
     userPrompt: description,
@@ -343,6 +383,9 @@ export async function generateAndSaveAsset(
     allowanceScope: AI_ALLOWANCE_SCOPE,
   };
   const result = await deps.provider.generate(request);
+  // The account may have switched during the provider call; discard
+  // the image instead of saving it into the next account.
+  assertAccountUnchanged();
   if (!result.r2Key && !result.remoteUrl) {
     throw new AssetGenerationProviderError(
       "The asset generation service returned no image location. No asset was created.",
@@ -371,6 +414,10 @@ export async function generateAndSaveAsset(
     generatedAt,
     id: deps.makeId ? deps.makeId(provenanceDraft) : defaultAssetId(),
   });
+  // Final check immediately before the save: this is the write that
+  // would land the image in whichever account is current, so it is
+  // the write the starting account is enforced on.
+  assertAccountUnchanged();
   const saved = await deps.library.save(asset);
   return {
     asset: saved,

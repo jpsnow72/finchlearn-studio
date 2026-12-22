@@ -27,6 +27,10 @@ import {
 } from "@finch-studio/ai-assets";
 import { useStudioStore } from "../store";
 import {
+  accountBindingChanged,
+  captureAccountBinding,
+} from "../accountScope";
+import {
   assetGenerationConfigured,
   generateAssetForScene,
   probeGenerationService,
@@ -81,6 +85,10 @@ export function GenerateAssetPanel() {
 
   const generate = async () => {
     if (busy || !ready || !description.trim()) return;
+    // Capture the starting account before the provider call (Studio
+    // #630): a result that arrives after an account switch is never
+    // placed on the new account's stage or listed in its library.
+    const binding = captureAccountBinding();
     setBusy(true);
     setStatus("Generating your asset. This can take a moment.");
     try {
@@ -91,6 +99,13 @@ export function GenerateAssetPanel() {
         kind,
         explicitStyle,
       });
+      if (accountBindingChanged(binding)) {
+        setSaved(loadGeneratedAssets());
+        setStatus(
+          "The signed-in account changed during generation, so the generated asset was discarded instead of being added under the new account. Generate it again to keep it.",
+        );
+        return;
+      }
       addObject(object);
       setSaved(loadGeneratedAssets());
       setStatus(
