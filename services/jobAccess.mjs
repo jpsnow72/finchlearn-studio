@@ -182,3 +182,107 @@ export function createPeakAggregator(buckets, expectedSamples, maxSamples) {
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// Retained artefact disk budgets and encoder output caps (Studio #629).
+// The #617/#620 bounds cover active jobs and individual uploads only;
+// finished and failed artefacts used to sit on the volume until the 24
+// hour sweep with no byte budget at all, and the ffmpeg proxy and
+// thumbnail calls wrote files with no output cap. The pure decisions
+// live here so they are unit testable; the ingest server measures the
+// real directories, feeds entries in, and applies the evictions.
+// An entry is { id, owner, status, bytes, updatedAtMs } where bytes is
+// the measured size of that job's retained directory.
+// ---------------------------------------------------------------------------
+export const MAX_RETAINED_PER_ACCOUNT_BYTES = 8 * 1024 ** 3;
+export const MAX_RETAINED_PER_PROCESS_BYTES = 32 * 1024 ** 3;
+export const MAX_PROXY_OUTPUT_BYTES = 2 * 1024 ** 3;
+export const MAX_THUMBNAIL_OUTPUT_BYTES = 64 * 1024 ** 2;
+// Failed job files are cleaned up promptly (their partial artefacts are
+// useless: a retry re-runs ffmpeg from the re-uploaded source), and the
+// in-processJob cleanup removes them immediately; this retention is the
+// backstop for records whose files reappear or were never cleaned.
+export const FAILED_JOB_RETENTION_MS = 3600_000;
+export const DONE_JOB_RETENTION_MS = 24 * 3600_000;
+
+const EVICTABLE = new Set(["done", "failed"]);
+
+export function retainedUsage(entries) {
+  const byOwner = new Map();
+  let total = 0;
+  for (const e of entries) {
+    total += e.bytes;
+    byOwner.set(e.owner, (byOwner.get(e.owner) ?? 0) + e.bytes);
+  }
+  return { total, byOwner };
+}
+
+/**
+ * Choose retained jobs to evict, oldest first, until the entries fit
+ * the per account and per process budgets and no expired entry is
+ * left. Queued and running jobs are never evicted. Returns job ids.
+ */
+export function selectEvictions(entries, {
+  perAccountBytes = MAX_RETAINED_PER_ACCOUNT_BYTES,
+  perProcessBytes = MAX_RETAINED_PER_PROCESS_BYTES,
+  failedRetentionMs = FAILED_JOB_RETENTION_MS,
+  doneRetentionMs = DONE_JOB_RETENTION_MS,
+  now = Date.now(),
+} = {}) {
+  const evict = [];
+  const gone = new Set();
+  const candidates = entries
+    .filter((e) => EVICTABLE.has(e.status))
+    .sort((a, b) => a.updatedAtMs - b.updatedAtMs);
+  const drop = (e) => { gone.add(e.id); evict.push(e.id); };
+  for (const e of candidates) {
+    const retention = e.status === "failed" ? failedRetentionMs : doneRetentionMs;
+    if (now - e.updatedAtMs > retention) drop(e);
+  }
+  const remaining = () => entries.filter((e) => !gone.has(e.id));
+  let usage = retainedUsage(remaining());
+  for (const e of candidates) {
+    if (usage.total <= perProcessBytes) break;
+    if (gone.has(e.id)) continue;
+    drop(e);
+    usage = retainedUsage(remaining());
+  }
+  for (const e of candidates) {
+    if (gone.has(e.id)) continue;
+    if ((usage.byOwner.get(e.owner) ?? 0) <= perAccountBytes) continue;
+    drop(e);
+    usage = retainedUsage(remaining());
+  }
+  return evict;
+}
+
+/**
+ * True when, even after evicting every evictable retained job, the
+ * owner or the process would still be over budget (the retained bytes
+ * belong to active jobs). Admission must refuse new work then instead
+ * of filling the volume.
+ */
+export function overRetainedBudget(entries, owner, {
+  perAccountBytes = MAX_RETAINED_PER_ACCOUNT_BYTES,
+  perProcessBytes = MAX_RETAINED_PER_PROCESS_BYTES,
+} = {}) {
+  const gone = new Set(selectEvictions(entries, {
+    perAccountBytes,
+    perProcessBytes,
+    failedRetentionMs: Number.POSITIVE_INFINITY,
+    doneRetentionMs: Number.POSITIVE_INFINITY,
+  }));
+  const usage = retainedUsage(entries.filter((e) => !gone.has(e.id)));
+  return usage.total > perProcessBytes || (usage.byOwner.get(owner) ?? 0) > perAccountBytes;
+}
+
+/** Insert ffmpeg's -fs output size limit just before the output path. */
+export function withOutputSizeLimit(args, maxBytes) {
+  return [...args.slice(0, -1), "-fs", String(maxBytes), args[args.length - 1]];
+}
+
+export function assertOutputWithinCap(size, maxBytes, label) {
+  if (size > maxBytes) {
+    throw new Error(`${label} output exceeds the ${maxBytes} byte encoder limit`);
+  }
+}

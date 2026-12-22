@@ -1,11 +1,15 @@
 import {
   account, full, owns, inputOptions, receive, uploadMetadata, ingestId,
   createPeakAggregator, MAX_ACTIVE_PER_ACCOUNT, MAX_ACTIVE_PER_PROCESS,
+  selectEvictions, overRetainedBudget, withOutputSizeLimit,
+  assertOutputWithinCap, MAX_RETAINED_PER_ACCOUNT_BYTES,
+  MAX_RETAINED_PER_PROCESS_BYTES, MAX_PROXY_OUTPUT_BYTES,
+  MAX_THUMBNAIL_OUTPUT_BYTES,
 } from "../jobAccess.mjs";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
-import { mkdir, writeFile, stat, rm } from "node:fs/promises";
+import { mkdir, writeFile, stat, rm, readdir } from "node:fs/promises";
 
 const PORT = Number(process.env.PORT ?? 8799);
 const JOB_DIR = process.env.JOB_DIR ?? "/var/lib/finch-ingest/jobs";
@@ -19,6 +23,14 @@ const UPLOAD_TIMEOUT_MS = 15 * 60_000;
 const MAX_DURATION_MS = 4 * 3600_000;
 const WAVEFORM_SAMPLE_RATE = 8000;
 const MAX_PROBE_BYTES = 16 * 1024 * 1024;
+// Studio #629 bounds: retained artefacts (finished and failed job
+// files) count against per account and per process disk budgets, and
+// ffmpeg file outputs carry byte caps. Defaults live in jobAccess.mjs;
+// each is overridable from the service environment.
+const RETAINED_PER_ACCOUNT_BYTES = Number(process.env.INGEST_RETAINED_PER_ACCOUNT_BYTES ?? MAX_RETAINED_PER_ACCOUNT_BYTES);
+const RETAINED_PER_PROCESS_BYTES = Number(process.env.INGEST_RETAINED_PER_PROCESS_BYTES ?? MAX_RETAINED_PER_PROCESS_BYTES);
+const MAX_PROXY_BYTES = Number(process.env.INGEST_MAX_PROXY_BYTES ?? MAX_PROXY_OUTPUT_BYTES);
+const MAX_THUMBNAIL_BYTES = Number(process.env.INGEST_MAX_THUMBNAIL_BYTES ?? MAX_THUMBNAIL_OUTPUT_BYTES);
 const ALLOWED_ORIGINS = new Set([
   "https://studio.finchlearn.com",
   "https://finchlearn-studio.pages.dev",
@@ -140,6 +152,63 @@ function run(cmd, args, timeoutMs, { maxOutputBytes = MAX_PROBE_BYTES, onStdout 
 }
 
 // ---------------------------------------------------------------------------
+// Retained artefact accounting (Studio #629)
+// ---------------------------------------------------------------------------
+
+function jobEntries() {
+  return [...jobs.values()].map((job) => ({
+    id: job.id,
+    owner: job.owner,
+    status: job.status,
+    bytes: job.retainedBytes ?? 0,
+    updatedAtMs: Date.parse(job.updatedAt) || 0,
+  }));
+}
+
+async function dirBytes(dir) {
+  let total = 0;
+  try {
+    for (const name of await readdir(dir)) {
+      const info = await stat(`${dir}/${name}`).catch(() => null);
+      if (!info) continue;
+      const isFile = typeof info.isFile === "function" ? info.isFile() : true;
+      if (isFile) total += info.size;
+    }
+  } catch {
+    return 0;
+  }
+  return total;
+}
+
+async function refreshRetainedBytes(job) {
+  job.retainedBytes = await dirBytes(`${JOB_DIR}/${job.id}`);
+}
+
+async function assertFileWithinCap(path, maxBytes, label) {
+  const info = await stat(path);
+  try {
+    assertOutputWithinCap(info.size, maxBytes, label);
+  } catch (err) {
+    await rm(path, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+// Evict retained jobs per the #629 policy (expired first, then oldest
+// done or failed until the budgets fit). Active jobs are never evicted.
+async function enforceRetainedBudgets() {
+  const ids = selectEvictions(jobEntries(), {
+    perAccountBytes: RETAINED_PER_ACCOUNT_BYTES,
+    perProcessBytes: RETAINED_PER_PROCESS_BYTES,
+  });
+  for (const id of ids) {
+    jobs.delete(id);
+    await rm(`${JOB_DIR}/${id}`, { recursive: true, force: true }).catch(() => {});
+  }
+  return ids;
+}
+
+// ---------------------------------------------------------------------------
 // The FFmpeg work
 // ---------------------------------------------------------------------------
 
@@ -179,7 +248,8 @@ async function processJob(job) {
       if (hasAudio) ffArgs.push("-c:a", "aac", "-b:a", "128k");
       else ffArgs.push("-an");
       ffArgs.push("-movflags", "+faststart", proxyPath);
-      await run("ffmpeg", ffArgs, JOB_TIMEOUT_MS);
+      await run("ffmpeg", withOutputSizeLimit(ffArgs, MAX_PROXY_BYTES), JOB_TIMEOUT_MS);
+      await assertFileWithinCap(proxyPath, MAX_PROXY_BYTES, "proxy");
       const proxyProbe = JSON.parse(
         (await run("ffprobe", ["-v", "quiet", "-print_format", "json", "-show_streams", proxyPath], 30_000)).toString("utf8"),
       );
@@ -198,9 +268,10 @@ async function processJob(job) {
       const durationSec = Math.max(1, (probed.durationMs ?? 10_000) / 1000);
       await run(
         "ffmpeg",
-        ["-y", ...inputOptions, "-i", sourcePath, "-vf", `fps=${(count / durationSec).toFixed(6)},scale=${plan.thumbnailStrip.width}:-1,tile=${count}x1`, "-frames:v", "1", `${dir}/thumbs-strip.jpg`],
+        withOutputSizeLimit(["-y", ...inputOptions, "-i", sourcePath, "-vf", `fps=${(count / durationSec).toFixed(6)},scale=${plan.thumbnailStrip.width}:-1,tile=${count}x1`, "-frames:v", "1", `${dir}/thumbs-strip.jpg`], MAX_THUMBNAIL_BYTES),
         JOB_TIMEOUT_MS,
       );
+      await assertFileWithinCap(`${dir}/thumbs-strip.jpg`, MAX_THUMBNAIL_BYTES, "thumbnail strip");
       outputs.thumbnails = {
         stripR2Key: derivedIngestKey(input.contentHash, "thumbs-strip.jpg"),
         frameWidth: plan.thumbnailStrip.width,
@@ -209,7 +280,8 @@ async function processJob(job) {
     }
 
     if (input.kind === "image") {
-      await run("ffmpeg", ["-y", ...inputOptions, "-i", sourcePath, "-vf", `scale=${plan.thumbnailStrip.width}:-1`, "-frames:v", "1", `${dir}/thumbs-strip.jpg`], 60_000);
+      await run("ffmpeg", withOutputSizeLimit(["-y", ...inputOptions, "-i", sourcePath, "-vf", `scale=${plan.thumbnailStrip.width}:-1`, "-frames:v", "1", `${dir}/thumbs-strip.jpg`], MAX_THUMBNAIL_BYTES), 60_000);
+      await assertFileWithinCap(`${dir}/thumbs-strip.jpg`, MAX_THUMBNAIL_BYTES, "thumbnail strip");
       outputs.thumbnails = {
         stripR2Key: derivedIngestKey(input.contentHash, "thumbs-strip.jpg"),
         frameWidth: plan.thumbnailStrip.width,
@@ -263,11 +335,19 @@ async function processJob(job) {
     job.outputs = outputs;
     job.status = "done";
     job.updatedAt = new Date().toISOString();
+    await refreshRetainedBytes(job);
+    await enforceRetainedBudgets();
   } catch (err) {
     job.status = "failed";
     job.error = err instanceof Error ? err.message : String(err);
     job.updatedAt = new Date().toISOString();
     console.error(`job ${job.id} failed (attempt ${job.attempts}):`, job.error);
+    // Prompt cleanup (Studio #629): a failed attempt's partial
+    // artefacts are never served and a retry re-runs ffmpeg from the
+    // re-uploaded source, so remove them now instead of letting them
+    // sit until the sweep. The job record stays for status and retry.
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    job.retainedBytes = 0;
   } finally {
     await rm(sourcePath, { force: true }).catch(() => {});
   }
@@ -286,16 +366,19 @@ async function pump() {
   }
 }
 
-// Sweep finished job files after 24 hours (artefacts live in R2 by then
-// in the deployed flow; the local copies are the handoff, not the store).
+// Sweep retained job files (Studio #629): done jobs are kept 24 hours
+// (artefacts live in R2 by then in the deployed flow; the local copies
+// are the handoff, not the store), failed jobs 1 hour, and either kind
+// is evicted early, oldest first, whenever the retained budgets are
+// exceeded. Sizes are re-measured from disk each sweep so files left
+// by earlier code or a crashed process still count once tracked.
 setInterval(async () => {
-  const cutoff = Date.now() - 24 * 3600_000;
-  for (const [id, job] of jobs) {
-    if ((job.status === "done" || job.status === "failed") && Date.parse(job.updatedAt) < cutoff) {
-      jobs.delete(id);
-      await rm(`${JOB_DIR}/${id}`, { recursive: true, force: true }).catch(() => {});
+  for (const job of jobs.values()) {
+    if (job.status === "done" || job.status === "failed") {
+      await refreshRetainedBytes(job);
     }
   }
+  await enforceRetainedBudgets();
 }, 600_000).unref();
 
 const ARTEFACT_FILES = new Set(["proxy-720p.mp4", "peaks.json", "thumbs-strip.jpg"]);
@@ -326,6 +409,17 @@ const server = createServer(async (req, res) => {
         return sendJson(req, res, 400, { error: "kind must be video, audio, or image" });
       }
 
+      // Retained budget admission (Studio #629): evict what the
+      // policy allows first; if active jobs alone hold the volume
+      // over budget, refuse before accepting any upload bytes.
+      await enforceRetainedBudgets();
+      if (overRetainedBudget(jobEntries(), owner, {
+        perAccountBytes: RETAINED_PER_ACCOUNT_BYTES,
+        perProcessBytes: RETAINED_PER_PROCESS_BYTES,
+      })) {
+        return sendJson(req, res, 507, { error: "retained artefact disk budget exceeded" });
+      }
+
       if (
         uploadsTotal >= MAX_ACTIVE_PER_PROCESS ||
         (uploadsByOwner.get(owner) ?? 0) >= MAX_ACTIVE_PER_ACCOUNT
@@ -352,6 +446,7 @@ const server = createServer(async (req, res) => {
         if (existing.status === "failed" && existing.attempts < MAX_ATTEMPTS) {
           if (full(jobs, owner)) return sendJson(req, res, 429, { error: "job limit reached" });
           existing.sourcePath = upload.path;
+          existing.retainedBytes = upload.size;
           upload = null;
           existing.status = "queued";
           existing.error = undefined;
@@ -370,6 +465,7 @@ const server = createServer(async (req, res) => {
       const job = {
         owner,
         sourcePath: upload.path,
+        retainedBytes: upload.size,
         id,
         status: "queued",
         attempts: 0,

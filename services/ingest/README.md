@@ -54,7 +54,18 @@ streamed to a private file under total (15 minute) and idle
 (60 second) upload deadlines, 2 active jobs or uploads per account
 and 16 per process, 4 hour source duration cap, waveform peaks
 aggregated incrementally from the bounded decode, finished job
-files swept after 24 hours.
+files swept after 24 hours. Retained artefacts also count against
+disk budgets (8 GB per account, 32 GB per process by default):
+the sweep and job admission evict the oldest finished or failed
+jobs first when a budget is exceeded, failed job files are removed
+as soon as the attempt fails, and admission is refused with 507
+when active jobs alone hold the volume over budget. FFmpeg file
+outputs are capped (proxy 2 GB, thumbnail strip 64 MB) through
+the ffmpeg -fs limit plus a post-run size check. Budget and cap
+defaults live in services/jobAccess.mjs and can be overridden
+with INGEST_RETAINED_PER_ACCOUNT_BYTES,
+INGEST_RETAINED_PER_PROCESS_BYTES, INGEST_MAX_PROXY_BYTES and
+INGEST_MAX_THUMBNAIL_BYTES.
 
 ## Deploy (VPS, Ubuntu 24.04, alongside finch-render)
 
