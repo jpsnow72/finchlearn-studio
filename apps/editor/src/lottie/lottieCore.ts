@@ -137,9 +137,13 @@ interface PaintColorRef {
   rgb: number[];
 }
 
-function collectPaintColors(node: unknown, out: PaintColorRef[]): void {
+function collectPaintColors(node: unknown, out: PaintColorRef[], depth = 0): void {
+  // Imported animations are untrusted (Studio #623): bound the walk
+  // so deeply nested or sprawling documents cannot exhaust the stack
+  // or grow the slot list without limit before rendering even starts.
+  if (depth > 64 || out.length > 4096) return;
   if (Array.isArray(node)) {
-    for (const item of node) collectPaintColors(item, out);
+    for (const item of node) collectPaintColors(item, out, depth + 1);
     return;
   }
   if (!isRecord(node)) return;
@@ -148,7 +152,7 @@ function collectPaintColors(node: unknown, out: PaintColorRef[]): void {
     const rgb = staticColorValue(k);
     if (rgb) out.push({ sid: typeof node.c.sid === "string" ? node.c.sid : undefined, rgb });
   }
-  for (const value of Object.values(node)) collectPaintColors(value, out);
+  for (const value of Object.values(node)) collectPaintColors(value, out, depth + 1);
 }
 
 function staticColorValue(k: unknown): number[] | null {
@@ -530,11 +534,21 @@ function paintAttrs(
  * geometry collected since the previous paint, matching Lottie group
  * semantics. Groups recurse with their own transform and opacity.
  */
+export const LOTTIE_MAX_GROUP_DEPTH = 32;
+export const LOTTIE_MAX_LAYER_DEPTH = 64;
+export const LOTTIE_MAX_GEOMETRY_ELEMENTS = 4096;
+
+interface GeometryBudget {
+  remaining: number;
+}
+
 function renderShapeItems(
   items: unknown[],
   frame: number,
   layerOpacity: number,
   ctx: RenderCtx,
+  budget: GeometryBudget = { remaining: LOTTIE_MAX_GEOMETRY_ELEMENTS },
+  depth = 0,
 ): string {
   const trims: Trim[] = [];
   for (const raw of items) {
@@ -559,6 +573,7 @@ function renderShapeItems(
   for (const raw of items) {
     if (!isRecord(raw)) continue;
     if (raw.ty === "gr") {
+      if (depth >= LOTTIE_MAX_GROUP_DEPTH) continue;
       const inner = Array.isArray(raw.it) ? raw.it : [];
       const tr = inner.find((i) => isRecord(i) && i.ty === "tr") as
         | Record<string, unknown>
@@ -570,6 +585,8 @@ function renderShapeItems(
         frame,
         layerOpacity * groupOpacity,
         ctx,
+        budget,
+        depth + 1,
       );
       if (body) out += `<g${matAttr(mat)}>${body}</g>`;
     } else if (raw.ty === "fl" || raw.ty === "st") {
@@ -577,8 +594,16 @@ function renderShapeItems(
     } else if (raw.ty === "tm" || raw.ty === "tr") {
       continue;
     } else {
+      // Per shape point counts were already bounded (Studio #623);
+      // the total element count is bounded too, so a document with
+      // thousands of individually legal shapes cannot produce an
+      // unbounded SVG string or DOM.
+      if (budget.remaining <= 0) continue;
       const geo = geometryElement(raw, frame);
-      if (geo) pending.push(geo);
+      if (geo) {
+        budget.remaining -= 1;
+        pending.push(geo);
+      }
     }
   }
   return out;
@@ -594,6 +619,8 @@ function renderLayer(
   frame: number,
   ctx: RenderCtx,
   inheritedOpacity: number,
+  budget: GeometryBudget = { remaining: LOTTIE_MAX_GEOMETRY_ELEMENTS },
+  depth = 0,
 ): string {
   const ip = typeof layer.ip === "number" ? layer.ip : 0;
   const op = typeof layer.op === "number" ? layer.op : Number.POSITIVE_INFINITY;
@@ -607,13 +634,17 @@ function renderLayer(
   const mat = transformMatrix(ks, localFrame);
   let body = "";
   if (layer.ty === 4 && Array.isArray(layer.shapes)) {
-    body += renderShapeItems(layer.shapes, localFrame, opacity, ctx);
+    body += renderShapeItems(layer.shapes, localFrame, opacity, ctx, budget);
   }
   const children = (layer.ind !== undefined ? childrenOf.get(layer.ind) : undefined) ?? [];
   // Children paint above their parent layer's own shapes, later array
-  // entries first in Lottie order, so iterate in reverse.
-  for (let i = children.length - 1; i >= 0; i--) {
-    body += renderLayer(children[i], childrenOf, frame, ctx, opacity);
+  // entries first in Lottie order, so iterate in reverse. Parent
+  // chains in imported data are depth bounded (Studio #623) so a
+  // long crafted chain cannot exhaust the stack.
+  if (depth < LOTTIE_MAX_LAYER_DEPTH) {
+    for (let i = children.length - 1; i >= 0; i--) {
+      body += renderLayer(children[i], childrenOf, frame, ctx, opacity, budget, depth + 1);
+    }
   }
   if (!body) return "";
   return `<g${matAttr(mat)}>${body}</g>`;
@@ -669,10 +700,11 @@ export function renderLottieFrameSvg(
     }
   }
   const ctx: RenderCtx = { colors: options.colors };
+  const budget: GeometryBudget = { remaining: LOTTIE_MAX_GEOMETRY_ELEMENTS };
   let body = "";
   const roots = layers.filter((l) => typeof l.parent !== "number" || !byInd.has(l.parent));
   for (let i = roots.length - 1; i >= 0; i--) {
-    body += renderLayer(roots[i], childrenOf, frame, ctx, 1);
+    body += renderLayer(roots[i], childrenOf, frame, ctx, 1, budget);
   }
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${fmt(w)} ${fmt(h)}"` +

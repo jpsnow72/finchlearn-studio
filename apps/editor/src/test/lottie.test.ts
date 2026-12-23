@@ -507,3 +507,49 @@ it("skips oversized stars while preserving normal geometry", () => {
   shapes[0].pt = 10000;
   expect(renderLottieSvg(anim, 500)).not.toContain("<polygon");
 });
+
+describe("lottie geometry bounds (Studio #623)", () => {
+  it("bounds the total geometry elements in one frame", () => {
+    const anim = fixtureAnimation();
+    const rect = { ty: "rc", p: { a: 0, k: [50, 50] }, s: { a: 0, k: [40, 40] }, r: { a: 0, k: 4 } };
+    const fill = { ty: "fl", c: { a: 0, k: [1, 0, 0, 1] }, o: { a: 0, k: 100 }, r: 1 };
+    (anim.layers as { shapes: unknown[] }[])[0].shapes = [
+      ...Array.from({ length: 5000 }, () => rect),
+      fill,
+    ];
+    const svg = renderLottieSvg(anim, 500);
+    expect((svg.match(/<rect/g) ?? []).length).toBeLessThanOrEqual(4096);
+  });
+
+  it("does not recurse without limit through nested groups", () => {
+    const anim = fixtureAnimation();
+    let inner: Record<string, unknown> = {
+      ty: "rc", p: { a: 0, k: [50, 50] }, s: { a: 0, k: [40, 40] }, r: { a: 0, k: 4 },
+    };
+    for (let i = 0; i < 200; i++) inner = { ty: "gr", it: [inner] };
+    const fill = { ty: "fl", c: { a: 0, k: [1, 0, 0, 1] }, o: { a: 0, k: 100 }, r: 1 };
+    (anim.layers as { shapes: unknown[] }[])[0].shapes = [inner, fill];
+    const svg = renderLottieSvg(anim, 500);
+    expect(svg).not.toContain("<rect");
+  });
+
+  it("does not recurse without limit through parented layers", () => {
+    const base = fixtureAnimation();
+    const layers: Record<string, unknown>[] = [];
+    for (let i = 0; i < 300; i++) {
+      const layer = JSON.parse(JSON.stringify((base.layers as unknown[])[0])) as Record<string, unknown>;
+      layer.ind = i + 1;
+      if (i > 0) layer.parent = i;
+      layers.push(layer);
+    }
+    const anim = { ...base, layers } as LottieAnimationData;
+    expect(() => renderLottieSvg(anim, 500)).not.toThrow();
+  });
+
+  it("bounds the color slot walk on deeply nested data", () => {
+    let node: unknown = { ty: "fl", c: { a: 0, k: [1, 0, 0, 1], sid: "deep" } };
+    for (let i = 0; i < 500; i++) node = [node];
+    const anim = { ...fixtureAnimation(), layers: [node] } as unknown as LottieAnimationData;
+    expect(() => discoverColorSlots(anim)).not.toThrow();
+  });
+});

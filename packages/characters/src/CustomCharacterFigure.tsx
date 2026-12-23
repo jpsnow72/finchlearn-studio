@@ -78,28 +78,58 @@ export function worldJoints(
   return out;
 }
 
+/** Bounds for rebuilt template geometry (Studio #623): the per path
+ * point bound in the Lottie renderer has a sibling here, because an
+ * imported template with unbounded elements or attribute text could
+ * otherwise grow the rebuilt markup and the DOM without limit. */
+export const SVG_GROUP_MAX_ELEMENTS = 4096;
+export const SVG_GROUP_MAX_ATTR_CHARS = 32768;
+export const SVG_GROUP_MAX_INPUT_CHARS = 2000000;
+
+/** Escape one allowlisted attribute value for serialization. The
+ * allowlists below already reject quotes and angle brackets; escaping
+ * is defense in depth so a future allowlist widening cannot turn a
+ * value into markup at this trust boundary. */
+function escapeAttrValue(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;");
+}
+
 /** Extract one named group's inner markup from template SVG text. */
 export function svgGroupInner(svgText: string, group: string): string | null {
   if (typeof DOMParser === "undefined" || /<!DOCTYPE/i.test(svgText)) return null;
+  if (svgText.length > SVG_GROUP_MAX_INPUT_CHARS) return null;
   const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
   const root = doc.getElementById(group);
   if (root?.tagName !== "g" || doc.querySelector("parsererror")) return null;
   // Rebuild geometry only. Never copy markup, styles, links or event handlers.
+  let elements = 0;
+  let exceeded = false;
   function geometry(node: Element, depth: number): string {
     const tag = node.tagName;
     if (depth > 32 || !/^(g|path|rect|circle|ellipse|line|polygon|polyline)$/.test(tag)) return "";
+    elements += 1;
+    if (elements > SVG_GROUP_MAX_ELEMENTS) {
+      exceeded = true;
+      return "";
+    }
     let attrs = "";
     for (const { name, value } of Array.from(node.attributes)) {
+      if (value.length > SVG_GROUP_MAX_ATTR_CHARS) continue;
       if (/^(fill|stroke)$/.test(name)) {
         if (!/^(#[a-f0-9]{3,8}|[a-z]+|rgba?\([0-9., %]+\))$/i.test(value)) continue;
       } else if (!/^(d|points|x|y|x1|x2|y1|y2|width|height|rx|ry|cx|cy|r|transform|opacity|stroke-width|stroke-linecap|stroke-linejoin|fill-rule)$/.test(name)
         || !/^[a-z0-9., ()%+ -]+$/i.test(value)) continue;
-      attrs += ` ${name}="${value}"`;
+      attrs += ` ${name}="${escapeAttrValue(value)}"`;
     }
     const children = Array.from(node.children, child => geometry(child, depth + 1)).join("");
     return `<${tag}${attrs}>${children}</${tag}>`;
   }
-  return Array.from(root.children, child => geometry(child, 0)).join("") || null;
+  const inner = Array.from(root.children, child => geometry(child, 0)).join("");
+  if (exceeded) return null;
+  return inner || null;
 }
 
 const SLOT_BONE: Record<string, BoneId> = {

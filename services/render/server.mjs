@@ -295,6 +295,11 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "POST" && url.pathname === "/matting/jobs") {
+      // Queue admission before the body is read (Studio #623): a
+      // saturated queue refuses without consuming the request body,
+      // the same order the ASR service was fixed to. The check runs
+      // again after parsing, before the job is queued.
+      if (full(jobs, owner)) return sendJson(req, res, 429, { error: "job limit reached" });
       const body = JSON.parse((await readBody(req, 1024 * 1024)).toString("utf8"));
       const invalid = validateMatteRequest(body);
       if (invalid) return sendJson(req, res, 400, { error: invalid });
@@ -325,6 +330,11 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "POST" && url.pathname === "/jobs") {
+      // Queue admission before the body is read (Studio #623): the
+      // project body can be 32 MB, so a saturated queue must refuse
+      // before those bytes are received and parsed. The existing
+      // check after validation still runs before queueing.
+      if (full(jobs, owner)) return sendJson(req, res, 429, { error: "job limit reached" });
       const body = JSON.parse((await readBody(req, 32 * 1024 * 1024)).toString("utf8"));
       const project = body?.project;
       const width = Number(body?.width ?? 1280);

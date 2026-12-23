@@ -133,6 +133,29 @@ describe("account job authorization", () => {
     expect(no.status).toBe(204);
     expect(no.headers["access-control-allow-origin"]).toBeUndefined();
   });
+  it("rejects a saturated render queue before reading the request body (Studio #623)", async () => {
+    const project = { project: { scenes: [{ durationMs: 10 }] } };
+    expect((await call(render, "render-cap", "/jobs", project)).status).toBe(202);
+    expect((await call(render, "render-cap", "/matting/jobs", {})).status).toBe(202);
+    for (const url of ["/jobs", "/matting/jobs"]) {
+      let read = false;
+      const stream = new Readable({
+        read() {
+          read = true;
+          this.push(Buffer.from(JSON.stringify(project)));
+          this.push(null);
+        },
+      });
+      const third = await callCapturing(render, {
+        user: "render-cap",
+        url,
+        method: "POST",
+        stream,
+      });
+      expect(third.status).toBe(429);
+      expect(read).toBe(false);
+    }
+  });
   it("rejects a saturated ASR queue before reading the upload body (Studio #623)", async () => {
     expect((await call(asr, "asr-cap", "/jobs", { clipId: "cap-1", contentHash: digest("cap-one") }, "cap-one")).status).toBe(202);
     expect((await call(asr, "asr-cap", "/jobs", { clipId: "cap-2", contentHash: digest("cap-two") }, "cap-two")).status).toBe(202);

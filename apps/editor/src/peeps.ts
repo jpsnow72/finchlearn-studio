@@ -251,6 +251,33 @@ function extractSvgInner(svgText: string): string {
   return svgText.slice(start + 1, end);
 }
 
+/**
+ * Peep colors come from project JSON, which is untrusted on import
+ * (Studio #623, sibling of the #619 chart color rule): they are
+ * interpolated into SVG fill attributes in the composed markup that
+ * PeepFigure renders, so only strictly shaped color values survive
+ * and anything else falls back to the default palette color for
+ * that slot. A crafted color can therefore never break out of its
+ * attribute or smuggle markup into the figure.
+ */
+const SAFE_PEEP_COLOR =
+  /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{1,30}|rgba?\(\s*[0-9]{1,3}\s*,\s*[0-9]{1,3}\s*,\s*[0-9]{1,3}\s*(,\s*(0|1|0?\.[0-9]+)\s*)?\)|hsla?\(\s*[0-9]{1,3}(deg)?\s*,\s*[0-9]{1,3}%\s*,\s*[0-9]{1,3}%\s*(,\s*(0|1|0?\.[0-9]+)\s*)?\))$/;
+
+export function safePeepColor(color: unknown, fallback: string): string {
+  return typeof color === "string" && SAFE_PEEP_COLOR.test(color.trim())
+    ? color.trim()
+    : fallback;
+}
+
+export function safePeepColors(colors: PeepColors | undefined): PeepColors {
+  const defaults = defaultPeepDef().colors;
+  return {
+    skin: safePeepColor(colors?.skin, defaults.skin),
+    clothing: safePeepColor(colors?.clothing, defaults.clothing),
+    ink: safePeepColor(colors?.ink, defaults.ink),
+  };
+}
+
 function recolorAtom(inner: string, bgColor: string, inkColor: string): string {
   return inner
     .replace(/(id=["']🎨-Background["'][^>]*fill=["'])[^"']*(["'])/g, `$1${bgColor}$2`)
@@ -260,28 +287,32 @@ function recolorAtom(inner: string, bgColor: string, inkColor: string): string {
 }
 
 export function composePeepSvg(def: PeepDef, atomSvgs: Record<string, string>): string {
+  // Sanitize at the trust boundary: every color that reaches the
+  // composed markup passes the allowlist above, whatever the
+  // project JSON that carried this def claimed (Studio #623).
+  const colors = safePeepColors(def.colors);
   const poseInner = recolorAtom(
     extractSvgInner(atomSvgs[def.pose] ?? ""),
-    def.colors.clothing,
-    def.colors.ink,
+    colors.clothing,
+    colors.ink,
   );
   const headInner = recolorAtom(
     extractSvgInner(atomSvgs[def.head] ?? ""),
-    def.colors.skin,
-    def.colors.ink,
+    colors.skin,
+    colors.ink,
   );
   const faceInner = recolorAtom(
     extractSvgInner(atomSvgs[def.face] ?? ""),
-    def.colors.skin,
-    def.colors.ink,
+    colors.skin,
+    colors.ink,
   );
   const facialHairInner =
     def.facialHair && !def.facialHair.endsWith("*-none")
-      ? recolorAtom(extractSvgInner(atomSvgs[def.facialHair] ?? ""), def.colors.skin, def.colors.ink)
+      ? recolorAtom(extractSvgInner(atomSvgs[def.facialHair] ?? ""), colors.skin, colors.ink)
       : "";
   const accessoryInner =
     def.accessory && !def.accessory.endsWith("*-none")
-      ? recolorAtom(extractSvgInner(atomSvgs[def.accessory] ?? ""), def.colors.skin, def.colors.ink)
+      ? recolorAtom(extractSvgInner(atomSvgs[def.accessory] ?? ""), colors.skin, colors.ink)
       : "";
 
   return [

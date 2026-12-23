@@ -88,3 +88,42 @@ describe("peeps vendored pack", () => {
     expect(svg).toContain("#111111");
   });
 });
+
+describe("peep colors from imported project JSON (Studio #623)", () => {
+  it("never lets a crafted color break out of its fill attribute", () => {
+    const hostile = 'red" onload="alert(1)';
+    const def = {
+      ...defaultPeepDef(),
+      colors: { skin: hostile, clothing: hostile, ink: hostile },
+    };
+    const atom = '<svg><path fill="#FFFFFF"/><path fill="#000000"/></svg>';
+    const atomSvgs: Record<string, string> = {
+      [def.pose]: atom,
+      [def.head]: atom,
+      [def.face]: atom,
+    };
+    const svg = composePeepSvg(def, atomSvgs);
+    expect(svg).not.toContain("onload");
+    expect(svg).not.toContain("alert(1)");
+    // Hostile values fall back to the default palette.
+    expect(svg).toContain("#FDE2C8");
+    expect(svg).toContain("#000000");
+  });
+
+  it("keeps strictly shaped colors working", () => {
+    const def = {
+      ...defaultPeepDef(),
+      colors: { skin: "#123456", clothing: "rgb(1, 2, 3)", ink: "navy" },
+    };
+    const atom = '<svg><path fill="#FFFFFF"/><path fill="#000000"/></svg>';
+    const atomSvgs: Record<string, string> = {
+      [def.pose]: atom,
+      [def.head]: atom,
+      [def.face]: atom,
+    };
+    const svg = composePeepSvg(def, atomSvgs);
+    expect(svg).toContain("#123456");
+    expect(svg).toContain("rgb(1, 2, 3)");
+    expect(svg).toContain("navy");
+  });
+});
