@@ -7,12 +7,64 @@ import { jobAuth } from "./jobAuth";
  * 1080p projects that would tie up a tab. Configured by build env:
  * VITE_RENDER_URL. When unconfigured the
  * feature hides and local export is the only path.
+ *
+ * Issue #638: failures reach the user only as plain language from
+ * serverRenderFailureMessage(). Raw status codes and service detail
+ * go to console.error for diagnostics, never into a message the UI
+ * can show. The service contract (jobAuth headers, endpoints) is
+ * unchanged.
  */
 import type { VideoProject } from "@finch-studio/core";
 
 const RENDER_URL = (import.meta.env.VITE_RENDER_URL as string | undefined) ?? "";
 
 export const serverRenderConfigured = Boolean(RENDER_URL);
+
+export type ServerRenderFailureKind =
+  | "not-configured"
+  | "unavailable"
+  | "timeout"
+  | "job-failed"
+  | "download-failed";
+
+const DOWNLOAD_POINTER =
+  "You can still make your video here. Use the Download button below.";
+
+function plainMessage(kind: ServerRenderFailureKind): string {
+  if (kind === "timeout") {
+    return `Server rendering took too long and stopped. ${DOWNLOAD_POINTER}`;
+  }
+  if (kind === "download-failed") {
+    return `Your video finished on the server, but the file could not be downloaded. ${DOWNLOAD_POINTER}`;
+  }
+  return `Server rendering is not available right now. ${DOWNLOAD_POINTER}`;
+}
+
+/** A server render failure. Its message is the plain user wording,
+ * so nothing that displays it can leak service internals. `detail`
+ * is diagnostics only: logged with console.error, never shown. */
+export class ServerRenderError extends Error {
+  readonly kind: ServerRenderFailureKind;
+  readonly detail?: string;
+  constructor(kind: ServerRenderFailureKind, detail?: string) {
+    super(plainMessage(kind));
+    this.name = "ServerRenderError";
+    this.kind = kind;
+    this.detail = detail;
+  }
+}
+
+/** The only server render failure wording the UI may show (#638).
+ * Plain words, no status codes or service internals, and a pointer
+ * to the local Download fallback in the same export panel. */
+export function serverRenderFailureMessage(err: unknown): string {
+  return plainMessage(err instanceof ServerRenderError ? err.kind : "unavailable");
+}
+
+function fail(kind: ServerRenderFailureKind, detail: string): never {
+  console.error(`Server render failed (${kind}): ${detail}`);
+  throw new ServerRenderError(kind, detail);
+}
 
 export async function requestServerRender(
   project: VideoProject,
@@ -21,15 +73,16 @@ export async function requestServerRender(
   onStatus: (text: string) => void,
 ): Promise<Blob> {
   if (!serverRenderConfigured) {
-    throw new Error("Server rendering is not configured in this build.");
+    fail("not-configured", "Server rendering is not configured in this build.");
   }
   const fetchRender = async (input: string, init?: RequestInit): Promise<Response> => {
     const auth = { ...init?.headers, ...await jobAuth() };
     try {
       return await fetch(input, { ...init, headers: auth, redirect: "error" });
-    } catch {
-      throw new Error(
-        "the render service could not be reached. It may be offline, or this site is not on its allowed list.",
+    } catch (cause) {
+      fail(
+        "unavailable",
+        `the render service could not be reached: ${cause instanceof Error ? cause.message : String(cause)}`,
       );
     }
   };
@@ -50,21 +103,21 @@ export async function requestServerRender(
     } catch {
       // keep the status-based message
     }
-    throw new Error(`the render service refused the job (${begin.status})${detail ? `: ${detail}` : ""}`);
+    fail("unavailable", `the render service refused the job (${begin.status})${detail ? `: ${detail}` : ""}`);
   }
   const { jobId } = (await begin.json()) as { jobId: string };
   onStatus("Server render queued…");
 
   const deadline = Date.now() + 15 * 60_000;
   for (;;) {
-    if (Date.now() > deadline) throw new Error("the server render timed out (15 minutes)");
+    if (Date.now() > deadline) fail("timeout", "the server render timed out (15 minutes)");
     await new Promise((r) => setTimeout(r, 3000));
     const poll = await fetchRender(`${RENDER_URL}/jobs/${jobId}`);
     if (!poll.ok) continue;
     const state = (await poll.json()) as { state: string; error?: string | null };
     if (state.state === "done") break;
     if (state.state === "error") {
-      throw new Error(state.error ?? "the server render failed");
+      fail("job-failed", state.error ?? "the server render failed");
     }
     onStatus(
       state.state === "processing"
@@ -74,6 +127,6 @@ export async function requestServerRender(
   }
 
   const file = await fetchRender(`${RENDER_URL}/jobs/${jobId}/file`);
-  if (!file.ok) throw new Error(`the finished video could not be downloaded (${file.status})`);
+  if (!file.ok) fail("download-failed", `the finished video could not be downloaded (${file.status})`);
   return await file.blob();
 }

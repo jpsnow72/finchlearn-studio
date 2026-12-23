@@ -190,7 +190,7 @@ describe("#571 tablists carry tab children", () => {
 
 
 describe("#573 server render fetch failure wording", () => {
-  it("reports an unreachable render service in plain language, not a raw fetch error", async () => {
+  it("reports an unreachable render service in plain language, not a raw fetch error (#638: no service internals in the message)", async () => {
     vi.stubEnv("VITE_RENDER_URL", "https://render.example.invalid");
     vi.resetModules();
     vi.stubGlobal(
@@ -204,7 +204,7 @@ describe("#573 server render fetch failure wording", () => {
       const project = useStudioStore.getState().project;
       await expect(
         requestServerRender(project, { width: 1280, height: 720 }, false, () => {}),
-      ).rejects.toThrow(/could not be reached/i);
+      ).rejects.toThrow(/not available right now/i);
     } finally {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
