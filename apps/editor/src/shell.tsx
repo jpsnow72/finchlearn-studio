@@ -501,20 +501,37 @@ export function FrontPage({
     setRestoreNote(`Deleted "${p.name}".`);
     void deleteCloudProject(p.id, { expectedUserId: session.userId });
   };
+  // Studio #634: Delete is destructive and subordinate, never the
+  // solid lavender primary fill Open carries. The danger-outline
+  // classes below (studio.css) paint it transparent with the danger
+  // token, matching the established .danger-zone treatment. The
+  // two-step confirm itself is the #574 flow verified for #634:
+  // the first click only arms this inline confirm, the second click
+  // ("Delete project") is what actually deletes, and there is no
+  // undo after it, which the confirm copy states plainly.
   const deleteControls = (p: { id: string; name: string }) =>
     confirmDeleteId === p.id ? (
       <span>
         <span>Delete this project? This cannot be undone.</span>{" "}
-        <button type="button" onClick={() => deleteProject(p)}>
+        <button
+          type="button"
+          className="shell-card-delete"
+          onClick={() => deleteProject(p)}
+        >
           Delete project
         </button>{" "}
-        <button type="button" onClick={() => setConfirmDeleteId(null)}>
+        <button
+          type="button"
+          className="shell-card-cancel"
+          onClick={() => setConfirmDeleteId(null)}
+        >
           Cancel
         </button>
       </span>
     ) : (
       <button
         type="button"
+        className="shell-card-delete"
         aria-label={`Delete ${p.name}`}
         onClick={() => setConfirmDeleteId(p.id)}
       >
@@ -629,6 +646,14 @@ export function FrontPage({
       setRestoreNote("That project could not be loaded. It may have been removed.");
     }
   };
+  // Issue #283: entering the editor alone reopened whatever project
+  // the store had restored from autosave, so starting a new project
+  // must run the store action (same one the editor TopBar uses)
+  // before opening the editor.
+  const startNewProject = () => {
+    newProject();
+    onOpenEditor(session.userId);
+  };
   return (
     <main className="shell">
       <header className="shell-header">
@@ -637,6 +662,12 @@ export function FrontPage({
           <p className="shell-empty">Pick up where you left off.</p>
         </div>
         <div className="shell-account">
+          {/* Studio #635: creation leads the hub. New Project lives in
+              the header so it is reachable at phone widths without
+              scrolling past the whole Continue Editing list. */}
+          <button type="button" className="shell-cta" onClick={startNewProject}>
+            New Project
+          </button>
           <span className="shell-empty">{session.email}</span>
           <button type="button" className="shell-signout" onClick={onSignOut}>Sign out</button>
         </div>
@@ -712,20 +743,6 @@ export function FrontPage({
           <a className="shell-cta secondary" href="/studio-next">
             FinchVideo Advanced
           </a>
-          <button
-            type="button"
-            className="shell-cta"
-            onClick={() => {
-              // Issue #283: entering the editor alone reopened whatever
-              // project the store had restored from autosave, so the hub
-              // New Project button must actually start a new project
-              // (same store action the editor TopBar uses) before opening.
-              newProject();
-              onOpenEditor(session.userId);
-            }}
-          >
-            New Project
-          </button>
         </div>
       </section>
       <section className="shell-lane">

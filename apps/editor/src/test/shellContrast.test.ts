@@ -108,6 +108,23 @@ describe("workspace shell card contrast", () => {
     expect(ratio!).toBeGreaterThanOrEqual(4.5);
   });
 
+  it("differentiates the card Delete action from the lavender primary (#634)", () => {
+    const del = ruleBody(".shell-card button.shell-card-delete");
+    // Subordinate: no fill at all, so it can never read as the solid
+    // lavender primary the Open button carries.
+    expect(backgroundOf(del)).toBe("transparent");
+    expect(del).not.toContain("var(--studio-primary)");
+    // Destructive: danger token text on the glass card, past AA.
+    expect(rootVar("danger").toLowerCase()).toBe("#ef7d72");
+    const ratio = contrastRatio(resolveColor(del), "#14171d");
+    expect(ratio!).toBeGreaterThanOrEqual(4.5);
+    // And it must not collapse back to the primary pair.
+    const primary = ruleBody(".shell-card button");
+    expect(resolveColor(del).toLowerCase()).not.toBe(
+      resolveColor(primary).toLowerCase(),
+    );
+  });
+
   it("paints the cloud badge in the emerald pass pair", () => {
     const rule = ruleBody(".shell-badge");
     expect(backgroundOf(rule).toLowerCase()).toBe("#133129");

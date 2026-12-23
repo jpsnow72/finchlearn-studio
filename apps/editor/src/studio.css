@@ -689,6 +689,15 @@ body:has(.shell) { background: var(--studio-stage); }
   .shell-card { min-width: 0; max-width: none; }
 }
 .shell-card button { margin-top: 10px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--studio-primary); background: var(--studio-primary); color: var(--studio-on-primary); font-weight: 600; cursor: pointer; }
+/* Project card Delete (Studio #634): subordinate destructive styling,
+   never the solid lavender primary fill the Open button carries.
+   Transparent surface with the danger token for border and text, the
+   same treatment as .danger-zone buttons elsewhere in the app.
+   #ef7d72 on the glass card (#14171d) is 6.71:1, past the 4.5:1 floor,
+   pinned in shellContrast.test.ts. The confirm state's Cancel is a
+   plain neutral outline so only the destructive action reads danger. */
+.shell-card button.shell-card-delete { background: transparent; border-color: var(--danger); color: var(--danger); }
+.shell-card button.shell-card-cancel { background: transparent; border-color: var(--studio-line-strong); color: var(--text); }
 .shell-empty { color: var(--muted); font-size: 14px; }
 /* Card metadata (#522, updated #530): #9aa0b4 on the glass card is
    about 6.9:1, comfortably past AA. */
