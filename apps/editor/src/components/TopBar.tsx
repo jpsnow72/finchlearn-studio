@@ -425,7 +425,10 @@ export function TopBar({
 
   return (
     <header className="topbar">
-      <div className="brand">🎬 FinchLearn Studio</div>
+      <div className="brand">
+        <img className="brand-mark" src="/finch-mark-64.png" alt="" />
+        FinchLearn Studio
+      </div>
       <input
         className="project-name"
         defaultValue={project.name}

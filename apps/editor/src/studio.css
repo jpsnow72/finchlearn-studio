@@ -238,7 +238,9 @@ input[type="range"] { accent-color: var(--accent); }
   background: var(--bg2);
   border-bottom: 1px solid var(--line);
 }
-.brand { font-weight: 700; font-size: 16px; white-space: nowrap; }
+.brand { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 16px; white-space: nowrap; }
+/* #631: shared finch brand mark replaces the OS emoji clapperboard. */
+.brand-mark { display: block; height: 20px; width: auto; }
 .project-name {
   font-weight: 600; font-size: 15px;
   background: transparent; border-color: transparent;
@@ -842,7 +844,9 @@ body:has(.shell) { background: var(--studio-stage); }
 /* Sales landing page */
 .landing { max-width: 1080px; margin: 0 auto; padding: 20px 20px 48px; text-align: left; }
 .landing-nav { display: flex; justify-content: space-between; align-items: center; padding: 8px 0 24px; }
-.landing-brand { font-weight: 700; font-size: 18px; }
+.landing-brand { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 18px; }
+.landing-footer-brand { display: inline-flex; align-items: center; gap: 6px; }
+.landing-footer .brand-mark { height: 16px; }
 .landing-hero { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 36px; align-items: start; }
 @media (max-width: 820px) { .landing-hero { grid-template-columns: 1fr; } }
 .landing-copy h1 { font-size: 40px; margin: 8px 0 12px; line-height: 1.15; }

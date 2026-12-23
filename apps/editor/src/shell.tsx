@@ -167,7 +167,10 @@ export function LandingPage({
   return (
     <main className="shell landing">
       <header className="landing-nav">
-        <div className="landing-brand">🎬 FinchLearn Studio</div>
+        <div className="landing-brand">
+          <img className="brand-mark" src="/finch-mark-64.png" alt="" />
+          FinchLearn Studio
+        </div>
         <a className="shell-cta secondary" href="#signin">
           Sign in
         </a>
@@ -323,7 +326,10 @@ export function LandingPage({
       </section>
 
       <footer className="landing-footer">
-        <span>🎬 FinchLearn Studio</span>
+        <span className="landing-footer-brand">
+          <img className="brand-mark" src="/finch-mark-64.png" alt="" />
+          FinchLearn Studio
+        </span>
         <span>
           Questions? <a href="mailto:support@finchlearn.com">support@finchlearn.com</a>
         </span>
