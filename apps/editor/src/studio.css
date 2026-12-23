@@ -639,6 +639,24 @@ body:has(.shell) { background: var(--studio-stage); }
   display: flex;
   align-items: center;
   gap: 10px;
+  /* Studio #636 (follow-on to #635): the account row must be able to
+     wrap and shrink inside the header. As a nowrap row, New Project
+     (moved into the header by #635) plus the account email plus Sign
+     out measured 367px starting at x 24, so its right edge landed at
+     390.9px on a 390px viewport and the hub scrolled 1px sideways.
+     Wrapping only takes effect when the row does not fit, so the
+     desktop hub look is unchanged. */
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+/* Phone widths: the account row takes the full header width so its
+   items wrap within the header content box instead of past the
+   viewport, and the two buttons never shrink below their labels. */
+@media (max-width: 480px) {
+  .shell-account { width: 100%; }
+  .shell-account .shell-cta,
+  .shell-account .shell-signout { flex-shrink: 0; }
 }
 .shell-signout {
   padding: 6px 12px;
@@ -699,6 +717,12 @@ body:has(.shell) { background: var(--studio-stage); }
 .shell-card button.shell-card-delete { background: transparent; border-color: var(--danger); color: var(--danger); }
 .shell-card button.shell-card-cancel { background: transparent; border-color: var(--studio-line-strong); color: var(--text); }
 .shell-empty { color: var(--muted); font-size: 14px; }
+/* Studio #636: the account email can shrink and break inside the
+   wrapping .shell-account row instead of pushing it past the viewport. */
+.shell-account .shell-empty {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 /* Card metadata (#522, updated #530): #9aa0b4 on the glass card is
    about 6.9:1, comfortably past AA. */
 .shell-card .shell-empty { color: #9aa0b4; }
