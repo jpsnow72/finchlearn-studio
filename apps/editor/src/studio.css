@@ -524,7 +524,20 @@ input[type="range"] { accent-color: var(--accent); }
    layout at all times, so the toggle only exists on narrow viewports
    (see the <=820px block at the end of this file). */
 .studio-panels-toggle { display: none; }
-.studio-advanced-link { margin: 10px 12px 0; font-size: 13px; font-weight: 600; }
+/* FinchVideo Advanced entry (#637): styled like the hub action buttons
+   (the .finchphoto-link pattern further down), not a plain underlined
+   link. Accent on the button surface is 6.07:1 in the root theme and
+   6.12:1 in the light frame theme, past the 4.5:1 floor; the 44px
+   minimum height keeps it a comfortable touch target at every width,
+   so the narrow-width rule at the end of this file no longer has to
+   carry the height on its own. */
+.studio-advanced-link { display: inline-flex; align-items: center; min-height: 44px; margin: 10px 12px 0; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg3); color: var(--accent); font-size: 13px; font-weight: 600; text-decoration: none; }
+.studio-advanced-link:hover { background: #2c3142; text-decoration: underline; }
+.studio-advanced-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Light frame hover (#637): the sibling hover surface #2c3142 would
+   drop the light accent under the floor, so the light frame hover
+   uses its own button hover surface (#e2e8f0, 5.44:1). */
+.filmcraft-studio-frame[data-theme="light"] .studio-advanced-link:hover { background: #e2e8f0; }
 /* Playhead and clip boundary fields (#519, SC 2.5.7): numeric time
    fields and step controls sit beside the scrub slider and the clip
    lanes, so no timeline value is reachable only by dragging. */

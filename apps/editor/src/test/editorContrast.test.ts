@@ -112,3 +112,29 @@ describe("editor stage text default ink", () => {
     expect(overrideAt).toBeGreaterThan(inkAt);
   });
 });
+
+describe("FinchVideo Advanced entry contrast (#637)", () => {
+  it("binds the entry text to the accent token on the button surface token", () => {
+    const rule = ruleBody(".studio-advanced-link");
+    expect(rule).toContain("background: var(--bg3)");
+    expect(rule).toContain("color: var(--accent)");
+    expect(rule).toContain("text-decoration: none");
+  });
+
+  it("keeps accent text on the button surface at WCAG AA in the root theme", () => {
+    // Same pairing the sibling .finchphoto-link comment records at
+    // 6.07:1; computed here from the shipped tokens.
+    const ratio = contrastRatio(rootVar("accent"), rootVar("bg3"));
+    expect(ratio).not.toBeNull();
+    expect(ratio!).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("keeps accent text at WCAG AA on both hover surfaces", () => {
+    // Root theme hover surface (the sibling pattern) and the light
+    // frame hover surface pinned as literals in studio.css.
+    expect(contrastRatio(rootVar("accent"), "#2c3142")!).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#1d4ed8", "#e2e8f0")!).toBeGreaterThanOrEqual(4.5);
+    // Light frame resting pair, also pinned as literals in studio.css.
+    expect(contrastRatio("#1d4ed8", "#f1f5f9")!).toBeGreaterThanOrEqual(4.5);
+  });
+});

@@ -60,3 +60,28 @@ describe("FinchVideo Advanced entry (#563)", () => {
     expect(SWITCH).toContain("FinchVideo Advanced NLE");
   });
 });
+
+describe("FinchVideo Advanced entry button treatment (#637)", () => {
+  it("styles the entry like the hub action buttons, not a plain underlined link", () => {
+    const start = CSS.indexOf(".studio-advanced-link {");
+    expect(start).toBeGreaterThan(-1);
+    const rule = CSS.slice(start, CSS.indexOf("}", start));
+    expect(rule).toContain("display: inline-flex");
+    expect(rule).toContain("min-height: 44px");
+    expect(rule).toContain("padding: 6px 12px");
+    expect(rule).toContain("border: 1px solid var(--line)");
+    expect(rule).toContain("border-radius: 8px");
+    expect(rule).toContain("background: var(--bg3)");
+    expect(rule).toContain("color: var(--accent)");
+    expect(rule).toContain("text-decoration: none");
+  });
+
+  it("underlines only on hover, like the sibling editor entries", () => {
+    expect(CSS).toContain(
+      ".studio-advanced-link:hover { background: #2c3142; text-decoration: underline; }",
+    );
+    expect(CSS).toContain(
+      ".studio-advanced-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }",
+    );
+  });
+});
