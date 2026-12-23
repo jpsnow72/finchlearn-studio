@@ -20,7 +20,11 @@ import { projectInteractiveCues } from "../cuePoints";
 import type { DescriptionExportMode } from "@finch-studio/audio";
 import { projectTimeline } from "@finch-studio/animation";
 import { ExportAccountChangedError, uploadExportToCloud } from "../cloud";
-import { requestServerRender, serverRenderConfigured } from "../serverRender";
+import {
+  requestServerRender,
+  serverRenderConfigured,
+  serverRenderFailureMessage,
+} from "../serverRender";
 import { projectAspect } from "@finch-studio/animation";
 import {
   buildFinishPayload,
@@ -66,6 +70,10 @@ export function TopBar({
   const storageWarning = useStudioStore((s) => s.storageWarning);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  // Issue #638: server render failures live in this panel-only state,
+  // never in the shared status line, so the header bar cannot
+  // duplicate the export panel error.
+  const [exportError, setExportError] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [presetId, setPresetId] = useState<ExportPresetId>("lms");
@@ -224,18 +232,19 @@ export function TopBar({
   const doServerRender = async () => {
     const preset = selectedPreset;
     if (preset.kind !== "mp4" && preset.kind !== "video") {
-      setStatus("Server rendering produces MP4. Choose a video preset first.");
+      setExportError("Server rendering produces MP4. Choose a video preset first.");
       return;
     }
     if (
       (captionOutput === "srt" || captionOutput === "vtt") &&
       !formatCaptions(project, captionOutput).replace(/^WEBVTT\s*/, "").trim()
     ) {
-      setStatus("No captions were found. Add narration, then export captions again.");
+      setExportError("No captions were found. Add narration, then export captions again.");
       return;
     }
     const started = captureAccountBinding();
     setBusy(true);
+    setExportError("");
     try {
       const baseName = exportFileBaseName(project.name || "video");
       const blob = await requestServerRender(
@@ -250,7 +259,13 @@ export function TopBar({
       }
       await saveToLibrary(blob, baseName, "MP4", started);
     } catch (err) {
-      setStatus(`Server render failed. ${err instanceof Error ? err.message : String(err)}`);
+      // Issue #638: the failure lands once, in the export panel, in
+      // plain words. Technical detail goes to the console only, and
+      // the shared status line is cleared so the header bar cannot
+      // duplicate the panel message.
+      console.error("Server render failed.", err);
+      setStatus("");
+      setExportError(serverRenderFailureMessage(err));
     } finally {
       setBusy(false);
     }
@@ -682,7 +697,11 @@ export function TopBar({
                 <progress id="render-progress" max={100} value={progress} />
               </div>
             )}
-            {status && <div className="export-status" role="status">{status}</div>}
+            {exportError ? (
+              <div className="export-status" role="status">{exportError}</div>
+            ) : (
+              status && <div className="export-status" role="status">{status}</div>
+            )}
             </div>
             <div className="export-actions export-footer">
               <button type="button" onClick={() => setDialogOpen(false)} disabled={busy}>
