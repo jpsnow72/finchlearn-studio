@@ -132,3 +132,16 @@ describe("workspace shell card contrast", () => {
     expect(ratio!).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+describe("shell CTA link treatment (#637 residual)", () => {
+  it("shell CTAs never render the UA anchor underline at rest", () => {
+    // The hub FinchVideo Advanced entry and the landing Sign in entry are
+    // anchors styled as buttons via .shell-cta; without an explicit reset
+    // the browser default underline shows at rest (#637 residual, Dec 24).
+    expect(ruleBody(".shell-cta")).toContain("text-decoration: none");
+  });
+
+  it("shell CTA anchors underline on hover only, like the other link-buttons", () => {
+    expect(ruleBody("a.shell-cta:hover")).toContain("text-decoration: underline");
+  });
+});

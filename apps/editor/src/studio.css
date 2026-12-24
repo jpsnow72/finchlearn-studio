@@ -639,8 +639,9 @@ body:has(.shell) { background: var(--studio-stage); }
 .shell-hero h1 { font-size: 40px; margin: 0 0 12px; }
 .shell-hero p { font-size: 18px; max-width: 640px; }
 .shell-ctas { display: flex; gap: 12px; margin-top: 24px; }
-.shell-cta { padding: 12px 20px; border-radius: 8px; border: 1px solid var(--studio-primary); background: var(--studio-primary); color: var(--studio-on-primary); font-size: 15px; font-weight: 600; cursor: pointer; }
+.shell-cta { padding: 12px 20px; border-radius: 8px; border: 1px solid var(--studio-primary); background: var(--studio-primary); color: var(--studio-on-primary); font-size: 15px; font-weight: 600; cursor: pointer; text-decoration: none; }
 .shell-cta.secondary { background: var(--studio-pill); color: var(--studio-pill-text); border-color: var(--studio-pill-line); }
+a.shell-cta:hover { text-decoration: underline; }
 .shell-lane { margin-top: 36px; }
 .shell-header {
   display: flex;
