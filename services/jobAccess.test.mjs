@@ -23,7 +23,7 @@ vi.mock("./render/matting.mjs", () => ({
 }));
 vi.stubEnv("SUPABASE_URL", "https://auth.example");
 vi.stubEnv("SUPABASE_ANON_KEY", "fixture");
-vi.stubEnv("OPENAI_API_KEY", "fixture");
+vi.stubEnv("GEMINI_API_KEY", "fixture");
 vi.stubEnv("JOB_DIR", "jobs");
 const NO_FLAG = new Set(["basic", "plan-studio", "plan-creator"]);
 const PLANS = { "plan-studio": "studio", "plan-creator": "creator" };

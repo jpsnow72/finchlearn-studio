@@ -15,7 +15,7 @@ vi.mock("../jobAccess.mjs", async (original) => ({
   receive: vi.fn(),
 }));
 const { receive } = await import("../jobAccess.mjs");
-vi.stubEnv("OPENAI_API_KEY", "fixture");
+vi.stubEnv("GEMINI_API_KEY", "fixture");
 await import("./server.mjs");
 vi.unstubAllEnvs();
 

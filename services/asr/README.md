@@ -29,13 +29,15 @@ GET /health is public.
 
 ## Engine
 
-First binding: an OpenAI Whisper style endpoint,
-`POST {WHISPER_API_URL}/audio/transcriptions` with
-`response_format=verbose_json` and word plus segment timestamp
-granularities. The binding is swappable: a self hosted compatible
-endpoint only changes `WHISPER_API_URL` and `WHISPER_MODEL`, and a
-different engine family replaces the one `transcribeWithWhisper`
-function behind the same job API.
+Current binding (Studio #617, reworked 2026-12-25): the Google
+Gemini API. The service sends the extracted 16 kHz mono WAV to
+`POST /v1beta/models/{GEMINI_MODEL}:generateContent` (default model
+`gemini-3.5-flash-lite`, inline audio up to 15 MB, larger clips via the
+Gemini Files API) and prompts for verbose transcript JSON: full text
+plus word and segment timings in seconds, mapped onto the same
+ClipTranscript contract the Whisper binding produced. The engine
+family lives behind the one `transcribeWithGemini` function, so a
+future engine swap keeps the same job API.
 
 ## Deploy (VPS, Ubuntu 24.04)
 
@@ -45,8 +47,8 @@ function behind the same job API.
    - Copy services/jobAccess.mjs to /opt/jobAccess.mjs alongside the service directories.
    Set SUPABASE_URL and SUPABASE_ANON_KEY in the server environment for the
    Studio project. Configure VITE_ASR_URL in the editor.
-   - `OPENAI_API_KEY` — engine key for the Whisper style binding.
-   - Optional: `WHISPER_API_URL`, `WHISPER_MODEL`.
+   - `GEMINI_API_KEY` — engine key for the Gemini binding.
+   - Optional: `GEMINI_MODEL` (default `gemini-3.5-flash-lite`).
 4. `finch-asr.service` → `/etc/systemd/system/`, enable + start.
 5. TLS/reverse proxy: `nginx-asr.conf` → `/etc/nginx/sites-available/asr` and `certbot --nginx -d asr.finchlearn.com`. DNS: `asr.finchlearn.com` A → the VPS, DNS-only.
 6. Proof: queue a real voice clip, poll until done, and confirm the returned transcript carries word level timestamps and the job's content hash.
