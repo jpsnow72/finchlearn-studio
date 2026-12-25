@@ -60,7 +60,10 @@ silent voice swap.
 3. Copy services/jobAccess.mjs to /opt/jobAccess.mjs alongside the service directories.
    Set SUPABASE_URL and SUPABASE_ANON_KEY in the server environment for the
    Studio project. Configure VITE_RENDER_URL in the editor.
-   Grant studio_render=true in server-managed app_metadata only to eligible users.
+   Render access is auto-granted at Studio tier and above: jobAccess resolves the
+   caller's effective plan via the effective_plan_level() RPC (Studio #617). A
+   server-managed app_metadata studio_render=true flag remains an additional
+   grant path for ops and test accounts.
    Both /jobs and /matting/jobs count toward two active jobs per user and 16 per process.
 4. `finch-render.service` → `/etc/systemd/system/`, enable + start.
 5. TLS/reverse proxy: the VPS already runs nginx on 80/443, so use

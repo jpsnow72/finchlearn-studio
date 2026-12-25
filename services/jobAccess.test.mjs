@@ -25,11 +25,16 @@ vi.stubEnv("SUPABASE_URL", "https://auth.example");
 vi.stubEnv("SUPABASE_ANON_KEY", "fixture");
 vi.stubEnv("OPENAI_API_KEY", "fixture");
 vi.stubEnv("JOB_DIR", "jobs");
+const NO_FLAG = new Set(["basic", "plan-studio", "plan-creator"]);
+const PLANS = { "plan-studio": "studio", "plan-creator": "creator" };
 const auth = vi.fn(async (url, { headers, redirect }) => {
-  expect(String(url)).toBe("https://auth.example/auth/v1/user");
   expect(redirect).toBe("error");
   const id = headers.authorization.slice(7);
-  return Response.json({ id, app_metadata: { studio_render: id !== "basic" } });
+  if (String(url).includes("/rest/v1/rpc/effective_plan_level")) {
+    return Response.json(PLANS[id] ?? "community");
+  }
+  expect(String(url)).toBe("https://auth.example/auth/v1/user");
+  return Response.json({ id, app_metadata: { studio_render: !NO_FLAG.has(id) } });
 });
 vi.stubGlobal("fetch", auth);
 await import("./render/server.mjs");
@@ -96,6 +101,17 @@ describe("account job authorization", () => {
       expect((await call(render, "b", "/jobs/" + job.jobId + suffix)).status).toBe(404);
     }
     expect(full(Array.from({length: 16}, (_, owner) => ({owner, state: "queued"})), "new")).toBe(true);
+  });
+  it("auto-grants render at Studio plan tier without a manual flag (Studio #617)", async () => {
+    const project = { project: { scenes: [{ durationMs: 10 }] } };
+    // Studio plan, no app_metadata flag: admitted on both render queues.
+    expect((await call(render, "plan-studio", "/matting/jobs", {})).status).toBe(202);
+    // Creator plan (below Studio), no flag: still rejected.
+    expect((await call(render, "plan-creator", "/jobs", project)).status).toBe(401);
+    expect((await call(render, "plan-creator", "/matting/jobs", {})).status).toBe(401);
+    // The plan path never applies to the other services' callers here:
+    // ingest and ASR keep plain account auth (no render check at all).
+    expect((await call(ingest, "plan-creator", "/jobs", media)).jobId).toBeTruthy();
   });
   it("checks actual bytes before ingest deduplication and isolates files", async () => {
     const a = await call(ingest, "a", "/jobs", media);

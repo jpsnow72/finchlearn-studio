@@ -30,10 +30,43 @@ export async function account(req, service, env = process.env, request = fetch) 
     if (!response.ok) return null;
     const user = await response.json();
     if (user.is_anonymous || typeof user.id !== "string" || !user.id) return null;
-    if (service === "render" && user.app_metadata?.studio_render !== true) return null;
+    if (service === "render" && user.app_metadata?.studio_render !== true
+        && !(await planGrantsRender(env, authorization, user.id, request))) return null;
     return user.id;
   } catch {
     return null;
+  }
+}
+
+// Auto-grant (Studio #617, Justin approved 2026-12-24): Studio tier and
+// above carry render access by plan, with no manual app_metadata grant.
+// The caller's effective plan is resolved through the same
+// effective_plan_level() RPC the editor uses, presented with the
+// caller's own bearer token, so the answer can only ever describe the
+// caller. A manual studio_render flag remains an additional grant path
+// (ops and test accounts). Fail closed on any error.
+const RENDER_PLAN_LEVELS = new Set(["studio", "enterprise"]);
+
+export async function planGrantsRender(env, authorization, userId, request = fetch) {
+  try {
+    const url = new URL("/rest/v1/rpc/effective_plan_level", env.SUPABASE_URL);
+    if (url.protocol !== "https:") return false;
+    const response = await request(url, {
+      method: "POST",
+      headers: {
+        authorization,
+        apikey: env.SUPABASE_ANON_KEY,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ p_user_id: userId }),
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return false;
+    const level = await response.json();
+    return typeof level === "string" && RENDER_PLAN_LEVELS.has(level);
+  } catch {
+    return false;
   }
 }
 
