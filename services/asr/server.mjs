@@ -6,16 +6,16 @@ import { randomUUID } from "node:crypto";
 
 const PORT = Number(process.env.PORT ?? 8799);
 const ENGINE_KEY = process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY ?? "";
-const ENGINE_MODEL = process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite";
+const ENGINE_MODEL = process.env.GEMINI_MODEL ?? "gemini-transcribe-1";
 const ENGINE_BASE = "https://generativelanguage.googleapis.com/v1beta";
 const ENGINE_UPLOAD_BASE = "https://generativelanguage.googleapis.com/upload/v1beta";
-const ENGINE_ID = "gemini-api";
+const ENGINE_ID = "gemini-transcribe";
 const JOB_DIR = process.env.JOB_DIR ?? "/var/lib/finch-asr/jobs";
 const MAX_CLIP_BYTES = 512 * 1024 * 1024;
 const JOB_TIMEOUT_MS = 15 * 60_000;
 // Inline audio keeps the request self-contained; larger clips go
 // through the Gemini Files API instead (base64 inflates bytes by a
-// third and the generateContent request cap is ~20 MB).
+// third and the interactions request cap is ~20 MB).
 const INLINE_AUDIO_LIMIT = 15 * 1024 * 1024;
 const ALLOWED_ORIGINS = new Set([
   "https://devstudio.finchlearn.com",
@@ -25,7 +25,7 @@ const ALLOWED_ORIGINS = new Set([
 ]);
 
 if (!ENGINE_KEY) {
-  console.error("GEMINI_API_KEY is required for the gemini-api binding");
+  console.error("GEMINI_API_KEY is required for the gemini-transcribe binding");
   process.exit(1);
 }
 
@@ -79,14 +79,13 @@ function run(cmd, args, timeoutMs) {
 
 const sToMs = (s) => Math.round(s * 1000);
 
-/** Map the engine's verbose transcript JSON (text plus word and
- * segment timings in seconds) onto the ClipTranscript contract. This
- * mirrors the shape @finch-studio/media (transcript.ts) consumes;
- * the service is plain Node with no build step, so the mapping is
- * kept here in step with that module. The Gemini binding prompts the
- * model for this exact JSON shape, so the mapping stays
- * engine-agnostic. Confidence is carried only where the engine
- * reports it (the Gemini binding does not, so it is omitted). */
+/** Map the engine's transcript (text plus word timings in seconds,
+ * with segments synthesized from the words) onto the ClipTranscript
+ * contract. This mirrors the shape @finch-studio/media
+ * (transcript.ts) consumes; the service is plain Node with no build
+ * step, so the mapping is kept here in step with that module.
+ * Confidence is carried only where the engine reports it (the
+ * gemini-transcribe binding does not, so it is omitted). */
 function mapTranscriptResponse(raw, job) {
   const words = (raw.words ?? []).map((w) => {
     const word = { word: w.word, startMs: sToMs(w.start), endMs: sToMs(w.end) };
@@ -155,30 +154,91 @@ function mapTranscriptResponse(raw, job) {
   };
 }
 
-function transcriptionPrompt(language) {
-  return [
-    "Transcribe this audio exactly, word for word.",
-    language
-      ? `The spoken language is "${language}"; transcribe in that language.`
-      : "Detect the spoken language.",
-    "Return ONLY a JSON object, no markdown fences, with this exact shape:",
-    '{"language":"<english name of the language, e.g. english>","duration":<audio length in seconds, number>,"text":"<the full transcript>","segments":[{"id":0,"start":<start seconds>,"end":<end seconds>,"text":"<segment text>"}],"words":[{"word":"<one word>","start":<start seconds>,"end":<end seconds>}]}',
-    "Segments break at sentence or pause boundaries. The words array lists every word of the transcript in order with its start and end time in seconds; timings must be non-decreasing and within the audio duration.",
-  ].join("\n");
+/** Parse a protobuf-style duration ("0.560s") to seconds. Plain
+ * numbers pass through; anything else is null. */
+function offsetSeconds(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const n = Number.parseFloat(value.replace(/s$/, ""));
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
 }
 
-async function geminiGenerate(body) {
-  const res = await fetch(`${ENGINE_BASE}/models/${ENGINE_MODEL}:generateContent`, {
+/** One interactions-API call to the dedicated transcription model.
+ * Verbatim mode with word granularities returns force-aligned
+ * word_info annotations: a real start/end offset per word plus the
+ * detected BCP-47 language. The model reports no confidence scores.
+ * The transcription config has no language-hint parameter (the API
+ * rejects one as unknown), so a job's requested language cannot be
+ * passed through; the model detects instead. */
+async function geminiTranscribe(audioPart) {
+  const res = await fetch(`${ENGINE_BASE}/interactions`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-goog-api-key": ENGINE_KEY },
-    body: JSON.stringify(body),
+    body: JSON.stringify({
+      model: ENGINE_MODEL,
+      input: [audioPart],
+      generation_config: {
+        transcription_config: { mode: "verbatim", timestamp_granularities: ["word"] },
+      },
+    }),
     signal: AbortSignal.timeout(10 * 60_000),
   });
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
     throw new Error(`Transcription engine returned ${res.status}${detail ? `: ${detail.slice(0, 200)}` : ""}`);
   }
-  return res.json();
+  const out = await res.json();
+  if (out.status && out.status !== "completed") {
+    throw new Error(`Transcription engine interaction ended ${out.status}`);
+  }
+  let text = "";
+  let language;
+  const words = [];
+  for (const step of out.steps ?? []) {
+    for (const part of step.content ?? []) {
+      if (typeof part?.text === "string") text += part.text;
+      for (const ann of part?.annotations ?? []) {
+        if (ann?.type !== "word_info" || typeof ann.text !== "string") continue;
+        const start = offsetSeconds(ann.start_offset);
+        if (start === null) continue;
+        words.push({ word: ann.text, start, end: offsetSeconds(ann.end_offset) });
+        if (!language && typeof ann.language_code === "string" && ann.language_code) {
+          language = ann.language_code;
+        }
+      }
+    }
+  }
+  return { text: text.trim(), language, words };
+}
+
+/** The transcription model returns words only, no segments.
+ * Synthesize caption segments from the words: break at sentence
+ * punctuation and at pauses of 0.6 s or more, the same grouping the
+ * old Whisper segments approximated. Runs on sanitized words, so
+ * segment bounds are real word bounds. */
+function synthesizeSegments(words) {
+  const segments = [];
+  let group = [];
+  const flush = () => {
+    if (group.length === 0) return;
+    segments.push({
+      id: segments.length,
+      start: group[0].start,
+      end: group[group.length - 1].end,
+      text: group.map((w) => w.word).join(" "),
+    });
+    group = [];
+  };
+  for (const w of words) {
+    const prev = group[group.length - 1];
+    if (prev && w.start - prev.end >= 0.6) flush();
+    group.push(w);
+    if (/[.!?…]["'”’)]?$/.test(w.word)) flush();
+  }
+  flush();
+  return segments;
 }
 
 async function uploadToGeminiFiles(bytes, fileName) {
@@ -250,10 +310,11 @@ function wavDurationSeconds(bytes) {
   }
 }
 
-/** The model sometimes omits a word end or reports an estimated
- * duration. Fill gaps from neighbours, clamp everything to the
- * measured duration, and prefer the measured duration so the stored
- * contract never carries NaN or null timings. */
+/** The engine occasionally omits a word end, and a word end can
+ * stretch across a following pause. Fill gaps from neighbours,
+ * clamp ends against the next word's start and the measured
+ * duration, and prefer the measured duration so the stored contract
+ * never carries NaN or null timings. */
 function sanitizeRawTranscript(raw, measuredDuration) {
   if (typeof measuredDuration === "number" && measuredDuration > 0) {
     raw.duration = measuredDuration;
@@ -276,6 +337,21 @@ function sanitizeRawTranscript(raw, measuredDuration) {
       }
       if (end < start) end = start;
       if (duration !== null && end > duration) end = duration;
+      const nextRaw = words[i + 1];
+      const nextStart = nextRaw && typeof nextRaw.start === "number" && Number.isFinite(nextRaw.start)
+        ? nextRaw.start
+        : null;
+      if (nextStart !== null && nextStart > start) {
+        // A word's end never reaches into the next word. The engine
+        // sometimes stretches an end across a following pause all
+        // the way to the next word's start; when the start-to-start
+        // span is a long pause and the end covers most of it, end
+        // the word at the span's midpoint rather than over silence.
+        if (end > nextStart) end = nextStart;
+        const span = nextStart - start;
+        if (span > 0.8 && end - start > span / 2) end = start + span / 2;
+      }
+      if (end < start) end = start;
       prevEnd = end;
       return { ...w, start, end };
     });
@@ -297,40 +373,23 @@ async function transcribeWithGemini(audioPath, fileName, language) {
   let audioPart;
   let uploadedName = null;
   if (bytes.length <= INLINE_AUDIO_LIMIT) {
-    audioPart = { inlineData: { mimeType: "audio/wav", data: bytes.toString("base64") } };
+    audioPart = { type: "audio", mime_type: "audio/wav", data: bytes.toString("base64") };
   } else {
     const file = await uploadToGeminiFiles(bytes, fileName);
     uploadedName = file.name;
-    audioPart = { fileData: { mimeType: "audio/wav", fileUri: file.uri } };
+    audioPart = { type: "audio", mime_type: "audio/wav", uri: file.uri };
   }
   try {
-    const out = await geminiGenerate({
-      contents: [{ role: "user", parts: [audioPart, { text: transcriptionPrompt(language) }] }],
-      generationConfig: { temperature: 0, responseMimeType: "application/json" },
-    });
-    const text = (out.candidates?.[0]?.content?.parts ?? [])
-      .map((p) => (typeof p?.text === "string" ? p.text : ""))
-      .join("");
-    let raw = null;
-    try {
-      raw = JSON.parse(text);
-    } catch {
-      const match = text.match(/\{[\s\S]*\}/);
-      if (match) {
-        try {
-          raw = JSON.parse(match[0]);
-        } catch {
-          raw = null;
-        }
-      }
-    }
-    if (
-      !raw || typeof raw !== "object" ||
-      (typeof raw.text !== "string" && !Array.isArray(raw.words) && !Array.isArray(raw.segments))
-    ) {
+    const { text, language: detected, words } = await geminiTranscribe(audioPart);
+    if (words.length === 0 && !text) {
       throw new Error("Transcription engine returned an unparseable transcript");
     }
-    return sanitizeRawTranscript(raw, wavDurationSeconds(bytes));
+    const raw = sanitizeRawTranscript(
+      { language: detected, text, words },
+      wavDurationSeconds(bytes),
+    );
+    raw.segments = synthesizeSegments(raw.words ?? []);
+    return raw;
   } finally {
     if (uploadedName) {
       await fetch(`${ENGINE_BASE}/${uploadedName}`, {

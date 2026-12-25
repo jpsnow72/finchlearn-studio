@@ -29,12 +29,17 @@ GET /health is public.
 
 ## Engine
 
-Current binding (Studio #617, reworked 2026-12-25): the Google
-Gemini API. The service sends the extracted 16 kHz mono WAV to
-`POST /v1beta/models/{GEMINI_MODEL}:generateContent` (default model
-`gemini-3.5-flash-lite`, inline audio up to 15 MB, larger clips via the
-Gemini Files API) and prompts for verbose transcript JSON: full text
-plus word and segment timings in seconds, mapped onto the same
+Current binding (Studio #617, reworked 2026-12-25): Google's
+dedicated transcription model `gemini-transcribe-1` on the Gemini
+interactions API. The service sends the extracted 16 kHz mono WAV to
+`POST /v1beta/interactions` (inline audio up to 15 MB, larger clips
+via the Gemini Files API) with a verbatim transcription config at
+word timestamp granularity. The model returns force-aligned
+`word_info` annotations: a real start/end offset per word and the
+detected BCP-47 language; it reports no confidence scores. Word ends
+are clamped against the next word's start (an end can stretch across
+a following pause), and caption segments are synthesized from the
+words by sentence punctuation and pauses, mapped onto the same
 ClipTranscript contract the Whisper binding produced. The engine
 family lives behind the one `transcribeWithGemini` function, so a
 future engine swap keeps the same job API.
@@ -48,7 +53,7 @@ future engine swap keeps the same job API.
    Set SUPABASE_URL and SUPABASE_ANON_KEY in the server environment for the
    Studio project. Configure VITE_ASR_URL in the editor.
    - `GEMINI_API_KEY` — engine key for the Gemini binding.
-   - Optional: `GEMINI_MODEL` (default `gemini-3.5-flash-lite`).
+   - Optional: `GEMINI_MODEL` (default `gemini-transcribe-1`).
 4. `finch-asr.service` → `/etc/systemd/system/`, enable + start.
 5. TLS/reverse proxy: `nginx-asr.conf` → `/etc/nginx/sites-available/asr` and `certbot --nginx -d asr.finchlearn.com`. DNS: `asr.finchlearn.com` A → the VPS, DNS-only.
 6. Proof: queue a real voice clip, poll until done, and confirm the returned transcript carries word level timestamps and the job's content hash.
