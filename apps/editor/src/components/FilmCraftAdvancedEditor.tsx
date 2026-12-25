@@ -73,6 +73,7 @@ import {
   type NleTrackId,
 } from "../studio-next/nleState";
 import { insertForAsset, type CraftHostBridgeStatus } from "./CraftHostIframeViewport";
+import type { ClipTranscriptionUiState } from "../studio-next/transcriptBridge";
 
 export interface ExternalFilmCraftBridgeState {
   status: CraftHostBridgeStatus;
@@ -122,6 +123,9 @@ export interface FilmCraftAdvancedEditorProps {
   canManageShareReview?: boolean;
   /** Hide the share review entry entirely, for embed contexts. */
   showShareReview?: boolean;
+  /** Clip transcription handler (Studio #641). Omit when ASR is unavailable or flag-disabled. */
+  onTranscribeClip?: ((clipId: string) => void | Promise<void>) | undefined;
+  transcribeState?: ClipTranscriptionUiState | undefined;
 }
 
 const ASPECTS: NleAspect[] = ["16:9", "9:16", "1:1"];
@@ -177,6 +181,8 @@ export function FilmCraftAdvancedEditor({
   externalBridge = null,
   canManageShareReview,
   showShareReview = true,
+  onTranscribeClip,
+  transcribeState,
 }: FilmCraftAdvancedEditorProps) {
   const initialSource =
     libraryItems.find((a) => a.name === "Lab_Demo_4K.mp4") ?? libraryItems[0] ?? null;
@@ -997,6 +1003,8 @@ export function FilmCraftAdvancedEditor({
                 onCommitState((cur) => updateCaptionCue(cur, cueId, { text }))
               }
               onAddCaptionAtPlayhead={handleAddCaptionAtPlayhead}
+              onTranscribeClip={onTranscribeClip}
+              transcribeState={transcribeState}
               onNestSelected={handleNestSelected}
               onOpenNestedSequence={(seqId) =>
                 onEphemeralState((cur) => openNestedSequence(cur, seqId))

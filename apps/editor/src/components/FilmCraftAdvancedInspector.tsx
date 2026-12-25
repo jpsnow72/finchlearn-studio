@@ -21,6 +21,7 @@ import {
   type NleTrimMode,
 } from "../studio-next/nleAdvanced";
 import type { NleClip, NleColorGrade, NleState } from "../studio-next/nleState";
+import type { ClipTranscriptionUiState } from "../studio-next/transcriptBridge";
 
 export type InspectorTab = "clip" | "trim" | "audio" | "captions";
 
@@ -36,6 +37,8 @@ export interface FilmCraftAdvancedInspectorProps {
   onToggleAutoDuck: () => void;
   onCaptionText: (cueId: string, text: string) => void;
   onAddCaptionAtPlayhead: () => void;
+  onTranscribeClip?: ((clipId: string) => void | Promise<void>) | undefined;
+  transcribeState?: ClipTranscriptionUiState | undefined;
   onNestSelected: () => void;
   onOpenNestedSequence: (sequenceId: string) => void;
   onExitNestedSequence: () => void;
@@ -68,6 +71,8 @@ export function FilmCraftAdvancedInspector({
   onToggleAutoDuck,
   onCaptionText,
   onAddCaptionAtPlayhead,
+  onTranscribeClip,
+  transcribeState,
   onNestSelected,
   onOpenNestedSequence,
   onExitNestedSequence,
@@ -81,6 +86,51 @@ export function FilmCraftAdvancedInspector({
   const hasMediaClips = activeClips.length > 0;
   const captionsSynced = hasMediaClips && state.captions.length > 0;
   const autoDuck = state.autoDuckMusic ?? true;
+  const isSpeechClip = clip !== null && (clip.kind === "video" || clip.kind === "audio");
+  const clipTranscribeStatus =
+    transcribeState && clip && transcribeState.clipId === clip.id ? transcribeState : null;
+  const isTranscribing = clipTranscribeStatus?.status === "running";
+
+  const renderTranscribeControl = () => {
+    if (!onTranscribeClip) return null;
+    return (
+      <div className="fc-transcribe-action">
+        <button
+          type="button"
+          className="fc-tp-btn is-accent"
+          data-testid="inspector-transcribe-btn"
+          disabled={!isSpeechClip || isTranscribing}
+          aria-busy={isTranscribing || undefined}
+          title={
+            !isSpeechClip
+              ? "Select a video or audio clip to transcribe"
+              : undefined
+          }
+          onClick={() => clip && void onTranscribeClip(clip.id)}
+        >
+          {isTranscribing ? "Transcribing..." : "Transcribe clip"}
+        </button>
+        {clipTranscribeStatus?.message &&
+          (clipTranscribeStatus.status === "error" ? (
+            <p
+              className="fc-a11y-card-sub"
+              role="alert"
+              data-testid="inspector-transcribe-error"
+            >
+              {clipTranscribeStatus.message}
+            </p>
+          ) : (
+            <p
+              className="fc-a11y-card-sub"
+              aria-live="polite"
+              data-testid="inspector-transcribe-status"
+            >
+              {clipTranscribeStatus.message}
+            </p>
+          ))}
+      </div>
+    );
+  };
 
   const clipSubtitle = (() => {
     if (!clip) return "Select a clip on the timeline";
@@ -299,6 +349,7 @@ export function FilmCraftAdvancedInspector({
                   ? `WebVTT captions synced (${state.captions.length} ${state.captions.length === 1 ? "cue" : "cues"}) · Contrast >= 4.5:1`
                   : "Add WebVTT caption cues covering your timeline clips."}
             </p>
+            {renderTranscribeControl()}
           </div>
         </div>
       )}
@@ -472,6 +523,7 @@ export function FilmCraftAdvancedInspector({
                 + Cue
               </button>
             </div>
+            {renderTranscribeControl()}
             {state.captions.length === 0 ? (
               <p className="fc-inspector-empty">No caption cues yet.</p>
             ) : (

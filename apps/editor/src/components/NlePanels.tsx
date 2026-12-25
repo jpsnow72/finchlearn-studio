@@ -29,6 +29,7 @@ import {
   type NleClip,
   type NleState,
 } from "../studio-next/nleState";
+import type { ClipTranscriptionUiState } from "../studio-next/transcriptBridge";
 import {
   anchorPositionFromElement,
   isKeyboardContextMenuEvent,
@@ -291,6 +292,8 @@ export interface InspectorPanelProps {
   onVolume: (clipId: string, volume: number) => void;
   onCaptionText: (cueId: string, text: string) => void;
   onAddCaptionAtPlayhead?: (() => void) | undefined;
+  onTranscribeClip?: ((clipId: string) => void | Promise<void>) | undefined;
+  transcribeState?: ClipTranscriptionUiState | undefined;
 }
 
 export function InspectorPanel({
@@ -299,10 +302,48 @@ export function InspectorPanel({
   onVolume,
   onCaptionText,
   onAddCaptionAtPlayhead,
+  onTranscribeClip,
+  transcribeState,
 }: InspectorPanelProps) {
   const [tab, setTab] = useState<"clip" | "audio" | "captions">("clip");
   const clip: NleClip | null =
     state.clips.find((item) => item.id === state.selectedClipId) ?? null;
+  const isSpeechClip = clip !== null && (clip.kind === "video" || clip.kind === "audio");
+  const clipTranscribeStatus =
+    transcribeState && clip && transcribeState.clipId === clip.id ? transcribeState : null;
+  const isTranscribing = clipTranscribeStatus?.status === "running";
+
+  const renderTranscribeControl = () => {
+    if (!onTranscribeClip) return null;
+    return (
+      <div style={{ marginTop: "0.5rem", marginBottom: "0.5rem" }}>
+        <button
+          type="button"
+          data-testid="simple-transcribe-btn"
+          disabled={!isSpeechClip || isTranscribing}
+          aria-busy={isTranscribing || undefined}
+          title={
+            !isSpeechClip
+              ? "Select a video or audio clip to transcribe"
+              : undefined
+          }
+          onClick={() => clip && void onTranscribeClip(clip.id)}
+        >
+          {isTranscribing ? "Transcribing..." : "Transcribe clip"}
+        </button>
+        {clipTranscribeStatus?.message &&
+          (clipTranscribeStatus.status === "error" ? (
+            <p className="muted" role="alert" data-testid="simple-transcribe-error">
+              {clipTranscribeStatus.message}
+            </p>
+          ) : (
+            <p className="muted" aria-live="polite" data-testid="simple-transcribe-status">
+              {clipTranscribeStatus.message}
+            </p>
+          ))}
+      </div>
+    );
+  };
   return (
     <section className="nle-inspector" data-testid="inspector-panel" aria-label="Inspector">
       <div className="seg" role="tablist" aria-label="Inspector tabs">
@@ -355,6 +396,7 @@ export function InspectorPanel({
               <p className="muted">
                 Source {clip.sourceInMs} to {clip.sourceOutMs} ms
               </p>
+              {renderTranscribeControl()}
             </>
           ) : (
             <p className="muted">Select a clip on the timeline to inspect it.</p>
@@ -393,6 +435,7 @@ export function InspectorPanel({
               + Add caption at playhead
             </button>
           )}
+          {renderTranscribeControl()}
           {state.captions.length === 0 ? (
             <p className="muted">No caption cues yet.</p>
           ) : (

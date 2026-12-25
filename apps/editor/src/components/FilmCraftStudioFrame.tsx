@@ -31,7 +31,21 @@ import { startTour } from "../studio-next/tour/controller";
 import { StudioNextCustomRiggingPanel } from "./StudioNextCustomRiggingPanel";
 import type { DemoManipulationOverlay } from "./FilmCraftAdvancedTimeline";
 import { isCustomRiggingEnabled } from "../studio-next/customRigging";
-import type { StudioNextFlagOverrides } from "../studio-next/featureFlags";
+import {
+  FILMCRAFT_FEATURE_FLAG_KEYS,
+  isStudioNextFeatureEnabled,
+  type StudioNextFlagOverrides,
+} from "../studio-next/featureFlags";
+import { asrConfigFromEnv, type AsrServiceConfig } from "../transcription";
+import {
+  applyTranscriptCuesToNleState,
+  attachTranscriptToExtension,
+  createFinchAsrTranscriber,
+  fetchAssetMediaBytes,
+  resolveClipContentHash,
+  transcribeFilmCraftClip,
+  type ClipTranscriptionUiState,
+} from "../studio-next/transcriptBridge";
 import {
   DEFAULT_FILMCRAFT_FRAME_BASE,
   type FilmCraftBridge,
@@ -64,6 +78,7 @@ import {
   commitNleHistory,
   createDemoAdvancedState,
   createNleHistory,
+  getActiveClips,
   hasAdvancedEdits,
   historyStepCount,
   redoNleHistory,
@@ -142,6 +157,10 @@ export interface FilmCraftStudioFrameProps {
   standaloneExportEnabled?: boolean;
   /** Admin feature-flag overrides for studio-next parity features. */
   featureFlags?: StudioNextFlagOverrides;
+  /** Optional finch-asr service config override (defaults to asrConfigFromEnv()). */
+  asrConfig?: AsrServiceConfig | null;
+  /** Optional poll interval in ms for finch-asr jobs (defaults to 1500ms). */
+  asrPollIntervalMs?: number;
 }
 
 let exportSeq = 0;
@@ -197,6 +216,8 @@ export function FilmCraftStudioFrame({
   embedEnabled = true,
   standaloneExportEnabled = true,
   featureFlags,
+  asrConfig,
+  asrPollIntervalMs,
 }: FilmCraftStudioFrameProps) {
   const params = readSearchParams();
   const demoParam = params?.get("demo");
@@ -377,6 +398,139 @@ export function FilmCraftStudioFrame({
     [hostBridgeStatus, hostBridgeError, hostBridge],
   );
   const customRiggingEnabled = isCustomRiggingEnabled(featureFlags);
+  const asrFlagEnabled = isStudioNextFeatureEnabled(
+    featureFlags,
+    FILMCRAFT_FEATURE_FLAG_KEYS.asrService,
+  );
+  const resolvedAsrConfig = asrConfig !== undefined ? asrConfig : asrConfigFromEnv();
+  const transcribeAvailable = asrFlagEnabled && resolvedAsrConfig !== null;
+  const [transcribeState, setTranscribeState] = useState<ClipTranscriptionUiState>({
+    clipId: null,
+    status: "idle",
+    message: null,
+  });
+  const transcribeInFlightRef = useRef(false);
+
+  const handleTranscribeClip = useCallback(
+    async (clipId: string) => {
+      if (!transcribeAvailable || !resolvedAsrConfig || transcribeInFlightRef.current) return;
+      const activeClips = getActiveClips(nle);
+      const clip =
+        activeClips.find((item) => item.id === clipId) ??
+        nle.clips.find((item) => item.id === clipId) ??
+        null;
+      if (!clip || (clip.kind !== "video" && clip.kind !== "audio")) {
+        setTranscribeState({
+          clipId,
+          status: "error",
+          message: "Select a video or audio clip to transcribe.",
+        });
+        return;
+      }
+      const asset = libraryItems.find((item) => item.id === clip.assetId) ?? null;
+      if (!asset) {
+        setTranscribeState({
+          clipId: clip.id,
+          status: "error",
+          message: "Could not find the source media for this clip.",
+        });
+        return;
+      }
+
+      transcribeInFlightRef.current = true;
+      setTranscribeState({
+        clipId: clip.id,
+        status: "running",
+        message: "Transcribing clip speech...",
+      });
+
+      try {
+        const { contentHash, bytes } = await resolveClipContentHash(asset, () =>
+          fetchAssetMediaBytes(asset, resolvedAsrConfig.fetchFn ?? fetch),
+        );
+        const transcribe = createFinchAsrTranscriber(resolvedAsrConfig, {
+          pollIntervalMs: asrPollIntervalMs,
+          fetchMediaBytes: bytes
+            ? async () => bytes
+            : (target) => fetchAssetMediaBytes(target, resolvedAsrConfig.fetchFn ?? fetch),
+        });
+        const result = await transcribeFilmCraftClip({
+          asset,
+          contentHash,
+          flags: featureFlags,
+          transcribe,
+        });
+
+        if (result.status === "disabled") {
+          setTranscribeState({
+            clipId: clip.id,
+            status: "error",
+            message: "Transcription is disabled for this workspace.",
+          });
+          return;
+        }
+
+        const previewApplied = applyTranscriptCuesToNleState(nle, clip, result.transcript);
+        if (previewApplied.cueCount === 0) {
+          setTranscribeState({
+            clipId: clip.id,
+            status: "error",
+            message: "No speech cues were found in this clip.",
+          });
+          return;
+        }
+
+        commitNle((current) => applyTranscriptCuesToNleState(current, clip, result.transcript).state);
+        setLibraryItems((items) =>
+          items.map((item) =>
+            item.id === asset.id
+              ? {
+                  ...item,
+                  contentHash: result.transcript.contentHash || contentHash,
+                  extensions: attachTranscriptToExtension(item.extensions, result.transcript),
+                }
+              : item,
+          ),
+        );
+
+        const cueWord = previewApplied.cueCount === 1 ? "cue" : "cues";
+        if (result.status === "cached") {
+          setTranscribeState({
+            clipId: clip.id,
+            status: "cached",
+            message: `Already transcribed (${previewApplied.cueCount} caption ${cueWord} from cached transcript).`,
+          });
+        } else {
+          setTranscribeState({
+            clipId: clip.id,
+            status: "ready",
+            message: `Added ${previewApplied.cueCount} caption ${cueWord} from speech.`,
+          });
+        }
+      } catch (err) {
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : "Could not transcribe this clip. Please try again.";
+        setTranscribeState({
+          clipId: clip.id,
+          status: "error",
+          message,
+        });
+      } finally {
+        transcribeInFlightRef.current = false;
+      }
+    },
+    [
+      asrPollIntervalMs,
+      commitNle,
+      featureFlags,
+      libraryItems,
+      nle,
+      resolvedAsrConfig,
+      transcribeAvailable,
+    ],
+  );
 
   // Auto-persist shared NLE project state and mode when persistKey is
   // active. Studio #618: a failed write keeps the project dirty and
@@ -1213,6 +1367,8 @@ export function FilmCraftStudioFrame({
           externalBridge={externalBridge}
           canManageShareReview={ownerId !== "guest"}
           showShareReview={!embedContext}
+          onTranscribeClip={transcribeAvailable ? handleTranscribeClip : undefined}
+          transcribeState={transcribeState}
         />
       ) : (
         <>
@@ -1299,6 +1455,8 @@ export function FilmCraftStudioFrame({
           onAddCaptionAtPlayhead={() =>
             commitNle((current) => addCaptionCueAt(current, current.playheadMs))
           }
+          onTranscribeClip={transcribeAvailable ? handleTranscribeClip : undefined}
+          transcribeState={transcribeState}
         />
       </div>
       <TimelineArea
